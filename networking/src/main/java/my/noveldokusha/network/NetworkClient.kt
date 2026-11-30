@@ -111,7 +111,7 @@ class ScraperNetworkClient @Inject constructor(
         return OkHttpClient.Builder()
             .apply {
                 if (appInternalState.isDebugMode) {
-                    addInterceptor(okhttpLoggingInterceptor)
+                    okhttpLoggingInterceptor?.let { addInterceptor(it) }
                 }
                 addInterceptor(UserAgentInterceptor(appPreferences))
                 addInterceptor(DecodeResponseInterceptor())

@@ -143,7 +143,6 @@ class DownloadedPageChaptersStore @Inject constructor(
                     throw IOException("HTTP ${response.code} for $fetchUrl")
                 }
                 val bytes = response.body.bytes()
-                    ?: throw IOException("Empty body for $fetchUrl")
                 if (bytes.isEmpty()) throw IOException("Empty body for $fetchUrl")
                 file.writeBytes(bytes)
                 total += bytes.size
