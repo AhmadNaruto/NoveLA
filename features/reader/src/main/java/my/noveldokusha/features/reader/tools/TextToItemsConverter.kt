@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 private val IMG_TAG_REGEX = Regex("<img\\b", RegexOption.IGNORE_CASE)
 private val IMG_ATTR_REGEX = Regex("""([a-zA-Z_:][-a-zA-Z0-9_.:]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
 private val COLLAPSE_SPACES = Regex("[ ]+")
+private val PARAGRAPH_BREAK = Regex("\\n\\s*\\n")
 private val compiledRegexCache = ConcurrentHashMap<String, Regex>()
 
 internal suspend fun textToItemsConverter(

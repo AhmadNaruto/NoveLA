@@ -92,7 +92,6 @@ class DownloadManagerTranslationTest {
 
             // Кэшированное тело главы — translateMode пропускает её в очередь.
             whenever(chapterBodyRepository.getCachedBody(chapterUrl)).thenReturn(body)
-            whenever(downloadedPageChaptersStore.isDownloaded(chapterUrl)).thenReturn(false)
 
             // Переводы: каждый параграф → "TR:<параграф>", заголовок/описание — фиксированные.
             whenever(
