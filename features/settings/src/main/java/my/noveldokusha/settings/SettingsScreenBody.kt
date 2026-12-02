@@ -371,8 +371,6 @@ private fun Preview() {
                 onRequestCleanDatabase = { },
                 onRequestCleanImageFolder = { },
                 onRequestCleanNovelCache = { },
-                onRequestCleanMangaCache = { },
-                onRequestCleanOfflineVideo = { },
                 onConfirmClean = { },
                 onDismissClean = { },
                 onMassAddDelayChange = { },

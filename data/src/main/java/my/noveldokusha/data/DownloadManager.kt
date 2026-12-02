@@ -680,7 +680,7 @@ class DownloadManager @Inject constructor(
                             return@launch
                         }
                         val translated = if (needsTranslation) {
-                            cachedBody?.let { translateWithNetworkWait(bookUrl, chapterUrl, it) }
+                            translateWithNetworkWait(bookUrl, chapterUrl, cachedBody)
                         } else null
                         Timber.d("skip cached: $chapterUrl (translated=$translated)")
                         when (translated) {
