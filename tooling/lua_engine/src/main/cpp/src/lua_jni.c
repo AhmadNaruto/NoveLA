@@ -66,6 +66,7 @@ static jmethodID g_mid_Varargs_of = NULL;
 static jmethodID g_mid_Varargs_toArray = NULL;
 
 #define CALLBACK_SENTINEL_MT "JNICallbackSentinelMT"
+#define NOVELA_RESPONSE_MT "__novela_response_mt"
 
 typedef struct {
     jobject globalRef;
@@ -755,6 +756,72 @@ static int string_call_self(lua_State *L) {
     return 1;
 }
 
+/*
+ * res:toHtml([baseUrl]) / res:to_html([baseUrl])
+ * Parses response.body directly via C html_parse(body[, baseUrl]) so the
+ * returned LuaHtmlDocument userdata stays a native userdata on the Lua stack.
+ */
+static int response_to_html(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+
+    int has_base_uri = 0;
+    if (lua_gettop(L) >= 2 && lua_type(L, 2) == LUA_TSTRING) {
+        size_t arg_len = 0;
+        lua_tolstring(L, 2, &arg_len);
+        if (arg_len > 0) {
+            has_base_uri = 1;
+        }
+    }
+
+    lua_getfield(L, 1, "body");
+    if (lua_type(L, -1) != LUA_TSTRING) {
+        lua_pop(L, 1);
+        lua_pushnil(L);
+        return 1;
+    }
+
+    lua_getglobal(L, "html_parse");
+    if (!lua_isfunction(L, -1)) {
+        lua_pop(L, 2); // pop html_parse, body
+        return luaL_error(L, "html_parse function not available");
+    }
+
+    lua_pushvalue(L, -2); // push body string
+    int nargs = 1;
+    if (has_base_uri) {
+        lua_pushvalue(L, 2);
+        nargs = 2;
+    } else {
+        lua_getfield(L, 1, "_request_url");
+        if (lua_type(L, -1) == LUA_TSTRING) {
+            size_t req_len = 0;
+            lua_tolstring(L, -1, &req_len);
+            if (req_len > 0) {
+                nargs = 2;
+            } else {
+                lua_pop(L, 1);
+            }
+        } else {
+            lua_pop(L, 1);
+        }
+    }
+
+    lua_call(L, nargs, 1);
+    lua_remove(L, -2); // remove fetched body below parsed doc
+    return 1;
+}
+
+static void ensure_novela_response_mt(lua_State *L) {
+    if (luaL_newmetatable(L, NOVELA_RESPONSE_MT)) {
+        lua_newtable(L); // __index table
+        lua_pushcfunction(L, response_to_html);
+        lua_setfield(L, -2, "toHtml");
+        lua_pushcfunction(L, response_to_html);
+        lua_setfield(L, -2, "to_html");
+        lua_setfield(L, -2, "__index");
+    }
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_github_anaruto_lua_Globals_nativeNewState(JNIEnv *env, jclass clazz) {
     (void)env;
@@ -765,6 +832,10 @@ Java_com_github_anaruto_lua_Globals_nativeNewState(JNIEnv *env, jclass clazz) {
         luaL_openlibs(L);
         // Hook print to Android Logcat
         lua_register(L, "print", android_lua_print);
+
+        // Pre-create shared metatable for HTTP response tables (:toHtml / :to_html)
+        ensure_novela_response_mt(L);
+        lua_pop(L, 1);
 
         // Support Shosetsu/NoveLA OOP string getter idiom: ("text"):text() or el:text()
         lua_pushliteral(L, "");
@@ -1160,6 +1231,69 @@ Java_com_github_anaruto_lua_Globals_nativeNewTable(JNIEnv *env, jclass clazz, jl
     lua_newtable(L);
     int ref = luaL_ref(L, LUA_REGISTRYINDEX);
     return (jint)ref;
+}
+
+JNIEXPORT jobject JNICALL
+Java_com_github_anaruto_lua_Globals_nativeTableGetMetatable(JNIEnv *env, jclass clazz, jlong ptr, jint tableRef) {
+    (void)clazz;
+    lua_State *L = to_lua_state(ptr);
+    if (L == NULL || tableRef == -1) {
+        return (*env)->GetStaticObjectField(env, g_class_LuaValue, g_fid_NIL);
+    }
+
+    lua_rawgeti(L, LUA_REGISTRYINDEX, tableRef);
+    if (!lua_istable(L, -1) || !lua_getmetatable(L, -1)) {
+        lua_pop(L, 1);
+        return (*env)->GetStaticObjectField(env, g_class_LuaValue, g_fid_NIL);
+    }
+
+    jobject mt = lua_value_from_stack(env, L, -1, ptr);
+    lua_pop(L, 2); // pop metatable and table
+    return mt;
+}
+
+JNIEXPORT void JNICALL
+Java_com_github_anaruto_lua_Globals_nativeTableSetMetatable(JNIEnv *env, jclass clazz, jlong ptr, jint tableRef, jobject jmt) {
+    (void)clazz;
+    lua_State *L = to_lua_state(ptr);
+    if (L == NULL || tableRef == -1) return;
+
+    lua_rawgeti(L, LUA_REGISTRYINDEX, tableRef);
+    if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        return;
+    }
+
+    if (jmt == NULL || (*env)->IsInstanceOf(env, jmt, g_class_LuaNil)) {
+        lua_pushnil(L);
+        lua_setmetatable(L, -2);
+    } else {
+        push_lua_value(env, L, jmt);
+        if (lua_istable(L, -1)) {
+            lua_setmetatable(L, -2);
+        } else {
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1); // pop table
+}
+
+JNIEXPORT void JNICALL
+Java_com_github_anaruto_lua_Globals_nativeAttachResponseMetatable(JNIEnv *env, jclass clazz, jlong ptr, jint tableRef) {
+    (void)env;
+    (void)clazz;
+    lua_State *L = to_lua_state(ptr);
+    if (L == NULL || tableRef == -1) return;
+
+    lua_rawgeti(L, LUA_REGISTRYINDEX, tableRef);
+    if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        return;
+    }
+
+    ensure_novela_response_mt(L);
+    lua_setmetatable(L, -2);
+    lua_pop(L, 1); // pop table
 }
 
 JNIEXPORT jobjectArray JNICALL

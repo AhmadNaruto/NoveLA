@@ -249,9 +249,9 @@ class LuaEngine @Inject constructor(
 
     private fun registerApi(g: Globals) {
         // HTTP
-        g.set("http_get",               HttpGetFunction()              as LuaValue)
-        g.set("http_post",              HttpPostFunction()             as LuaValue)
-        g.set("http_get_batch",         HttpGetBatchFunction()         as LuaValue)
+        g.set("http_get",               HttpGetFunction(g)              as LuaValue)
+        g.set("http_post",              HttpPostFunction(g)             as LuaValue)
+        g.set("http_get_batch",         HttpGetBatchFunction(g)         as LuaValue)
         // Cookies & Prefs
         g.set("get_cookies",            GetCookiesFunction()           as LuaValue)
         g.set("set_cookies",            SetCookiesFunction()           as LuaValue)
@@ -334,16 +334,38 @@ class LuaEngine @Inject constructor(
         return method
     }
 
+    /** Thread-safe raw HTTP payload materialized as Lua tables on the calling Lua thread. */
+    private class RawHttpResponse(
+        val success: Boolean,
+        val code: Int,
+        val body: String? = null,
+        val binaryBody: ByteArray? = null,
+        val headers: Map<String, List<String>> = emptyMap(),
+        val requestUrl: String? = null,
+    ) {
+        companion object {
+            fun error(e: Exception) = RawHttpResponse(
+                success = false,
+                code = -1,
+                body = e.message ?: "Unknown error",
+            )
+
+            fun ssrfError(url: String) = RawHttpResponse(
+                success = false,
+                code = -1,
+                body = "SSRF blocked: private/loopback address not allowed ($url)",
+            )
+        }
+    }
+
     /**
      * Shared executor behind http_get and http_get_batch: header merge (defaultHeaders +
      * config headers), SSRF gate, `source:$sourceId` tag, force-network Cache-Control,
      * method/HEAD (empty body, cache never written), timeout → callWithTimeout, TTL cache
      * read/write with the same rules, body decoded by charset (binary stays bytes).
-     * Throws on network failure — each caller maps the failure to a Lua table itself.
-     * [sourceId] and [forceNetwork] are ThreadLocal-backed: the caller must read them on
-     * the lua thread, before any dispatcher hop.
+     * Returns raw payload so parallel IO batches never mutate Lua state across threads.
      */
-    private suspend fun executeHttpGet(params: HttpGetParams, sourceId: String?, forceNetwork: Boolean): LuaValue {
+    private suspend fun executeHttpGet(params: HttpGetParams, sourceId: String?, forceNetwork: Boolean): RawHttpResponse {
         val isHead  = params.method == "HEAD"
         val headers = defaultHeaders(params.url) + params.pluginHeaders
         // Бинарь и forceNetwork кэш пропускают — флаги в AppCacheConfig.
@@ -359,11 +381,17 @@ class LuaEngine @Inject constructor(
             httpGetCache[cacheKey]?.let { entry ->
                 if (System.currentTimeMillis() - entry.storedAt < httpGetCacheTtlMs) {
                     Timber.d("${params.logTag} cache hit: ${params.url}")
-                    return responseTable(entry.success, entry.body, entry.code, entry.headers)
+                    return RawHttpResponse(
+                        success = entry.success,
+                        code = entry.code,
+                        body = entry.body,
+                        headers = entry.headers,
+                        requestUrl = params.url,
+                    )
                 }
             }
         }
-        if (!isSsrfSafe(params.url)) return ssrfErrorTable(params.url)
+        if (!isSsrfSafe(params.url)) return RawHttpResponse.ssrfError(params.url)
         return withContext(Dispatchers.IO) {
             val builder = getRequest(params.url)
             headers.forEach { (k, v) -> builder.header(k, v) }
@@ -390,13 +418,25 @@ class LuaEngine @Inject constructor(
                 // и здесь: проба живости возвращает пустой body по определению.
                 val bytes = if (isHead) ByteArray(0) else r.body.bytes()
                 if (params.binary) {
-                    responseTableBinary(bytes, r.code, r.headers.toMultimap())
+                    RawHttpResponse(
+                        success = r.code in 200..299,
+                        code = r.code,
+                        binaryBody = bytes,
+                        headers = r.headers.toMultimap(),
+                        requestUrl = params.url,
+                    )
                 } else {
                     val body = String(bytes, java.nio.charset.Charset.forName(params.charset))
                     if (!isHead && AppCacheConfig.isCacheableStatus(r.code)) {
                         putHttpGetCache(cacheKey, HttpGetCacheEntry(body, true, r.code, r.headers.toMultimap(), System.currentTimeMillis()))
                     }
-                    responseTable(r.isSuccessful, body, r.code, r.headers.toMultimap())
+                    RawHttpResponse(
+                        success = r.isSuccessful,
+                        code = r.code,
+                        body = body,
+                        headers = r.headers.toMultimap(),
+                        requestUrl = params.url,
+                    )
                 }
             }
         }
@@ -406,19 +446,10 @@ class LuaEngine @Inject constructor(
      * http_get(url [, config])
      * config = { headers = {}, charset = "UTF-8", binary = false, followRedirects = true,
      *            timeout = 0, method = "GET" }
-     * returns { success, body, code }
-     * body — string по умолчанию; при binary=true — таблица байтов {0x00, 0x3F, ...}.
-     * Binary-ответы не кэшируются.
-     * followRedirects=false — не переходить по 3xx: r.code=3xx, r.headers.location
-     * содержит цель. Нужно, когда цель редиректа — сам ответ (хостер-гейты).
-     * timeout — бюджет запроса в мс (нативные таймауты OkHttp, одна попытка без
-     * ретраев); не задан или <= 0 — прежнее поведение клиента (3+3+3+3+15с).
-     * method — "GET" | "HEAD" (регистр не важен): HEAD ходит тем же клиентом и с теми
-     * же заголовками, тело ответа пустое, кэш http_get не читается и не пишется —
-     * дешёвая проба живости ссылки. Иное значение → IllegalArgumentException.
+     * returns { success, body, code, headers } with `:toHtml([baseUrl])` / `:to_html([baseUrl])`.
      */
-    private inner class HttpGetFunction : TwoArgFunction() {
-        override fun call(a1: LuaValue, a2: LuaValue): LuaValue = runBlocking {
+    private inner class HttpGetFunction(private val globals: Globals) : TwoArgFunction() {
+        override fun call(a1: LuaValue, a2: LuaValue): LuaValue {
             val url           = a1.checkjstring()
             val config        = if (a2.istable()) a2.checktable() else LuaTable()
             val pluginHeaders = convertHeaders(config.get("headers").opttable(LuaTable()))
@@ -441,27 +472,30 @@ class LuaEngine @Inject constructor(
                 timeoutMs = timeoutMs,
                 logTag = "http_get",
             )
-            try {
-                executeHttpGet(params, sourceId, forceNetwork)
-            } catch (e: CancellationException) {
-                Timber.e(e, "http_get cancelled: $url")
-                throw e
-            } catch (e: Exception) {
-                Timber.e(e, "http_get failed: $url")
-                errorTable(e)
+            val raw = runBlocking {
+                try {
+                    executeHttpGet(params, sourceId, forceNetwork)
+                } catch (e: CancellationException) {
+                    Timber.e(e, "http_get cancelled: $url")
+                    throw e
+                } catch (e: Exception) {
+                    Timber.e(e, "http_get failed: $url")
+                    RawHttpResponse.error(e)
+                }
             }
+            return buildResponseTable(globals, raw)
         }
     }
 
     /**
      * http_post(url, body [, config])
      * config = { headers = {}, charset = "UTF-8" }
-     * returns { success, body, code }
+     * returns { success, body, code, headers } with `:toHtml([baseUrl])` / `:to_html([baseUrl])`.
      */
-    private inner class HttpPostFunction : ThreeArgFunction() {
-        override fun call(a1: LuaValue, a2: LuaValue, a3: LuaValue): LuaValue = runBlocking {
+    private inner class HttpPostFunction(private val globals: Globals) : ThreeArgFunction() {
+        override fun call(a1: LuaValue, a2: LuaValue, a3: LuaValue): LuaValue {
             val url           = a1.checkjstring()
-            if (!isSsrfSafe(url)) return@runBlocking ssrfErrorTable(url)
+            if (!isSsrfSafe(url)) return buildResponseTable(globals, RawHttpResponse.ssrfError(url))
             val bodyStr       = a2.checkjstring()
             val config        = if (a3.istable()) a3.checktable() else LuaTable()
             val pluginHeaders = convertHeaders(config.get("headers").opttable(LuaTable()))
@@ -470,65 +504,100 @@ class LuaEngine @Inject constructor(
             val sourceId      = currentSourceId.get()
             // Force-network flag is captured here for the same reason, before withContext(IO).
             val forceNetwork  = forceNetworkFlag.get() == true
-            try {
-                withContext(Dispatchers.IO) {
-                    val mediaType = (headers["Content-Type"] ?: detectContentType(bodyStr)).toMediaType()
-                    val body = bodyStr.toRequestBody(mediaType)
-                    val builder = postRequest(url, body = body, headers = headers.toHeaders())
-                    if (forceNetwork) builder.header("Cache-Control", "no-cache")
-                    sourceId?.let { sid -> if (sid.isNotBlank()) builder.tag(String::class.java, "source:$sid") }
-                    networkClient.call(builder).use { r ->
-                        val bytes = r.body.bytes()
-                        val s     = String(bytes, java.nio.charset.Charset.forName(charset))
-                        responseTable(r.isSuccessful, s, r.code, r.headers.toMultimap())
+            val raw = runBlocking {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val mediaType = (headers["Content-Type"] ?: detectContentType(bodyStr)).toMediaType()
+                        val body = bodyStr.toRequestBody(mediaType)
+                        val builder = postRequest(url, body = body, headers = headers.toHeaders())
+                        if (forceNetwork) builder.header("Cache-Control", "no-cache")
+                        sourceId?.let { sid -> if (sid.isNotBlank()) builder.tag(String::class.java, "source:$sid") }
+                        networkClient.call(builder).use { r ->
+                            val bytes = r.body.bytes()
+                            val s     = String(bytes, java.nio.charset.Charset.forName(charset))
+                            RawHttpResponse(
+                                success = r.isSuccessful,
+                                code = r.code,
+                                body = s,
+                                headers = r.headers.toMultimap(),
+                                requestUrl = url,
+                            )
+                        }
                     }
+                } catch (e: CancellationException) {
+                    Timber.e(e, "http_post cancelled: $url")
+                    throw e
+                } catch (e: Exception) {
+                    Timber.e(e, "http_post failed: $url")
+                    RawHttpResponse.error(e)
                 }
-            } catch (e: CancellationException) {
-                Timber.e(e, "http_post cancelled: $url")
-                throw e
-            } catch (e: Exception) {
-                Timber.e(e, "http_post failed: $url")
-                errorTable(e)
+            }
+            return buildResponseTable(globals, raw)
+        }
+    }
+
+    private fun buildHeadersTable(headers: Map<String, List<String>>): LuaTable = LuaTable().also { h ->
+        headers.forEach { (k, values) ->
+            val vt = LuaTable()
+            values.forEachIndexed { i, v -> vt.set(i + 1, LuaValue.valueOf(v)) }
+            h.set(k.lowercase(), vt)
+        }
+    }
+
+    private fun getOrCreateResponseMetatable(globals: Globals): LuaTable {
+        val existing = globals.get(RESPONSE_MT_KEY)
+        if (existing.istable()) return existing.checktable()
+        val toHtml = object : TwoArgFunction() {
+            override fun call(self: LuaValue, baseUrlArg: LuaValue): LuaValue {
+                val bodyVal = self.get("body")
+                if (bodyVal.type() != LuaValue.TSTRING) return LuaValue.NIL
+                val parseFunc = globals.get("html_parse")
+                if (!parseFunc.isfunction()) return LuaValue.NIL
+                val baseUri = baseUrlArg.optjstring(null)?.takeIf { it.isNotEmpty() }
+                    ?: self.get("_request_url").optjstring(null)?.takeIf { it.isNotEmpty() }
+                return if (baseUri != null) {
+                    parseFunc.call(bodyVal, LuaValue.valueOf(baseUri))
+                } else {
+                    parseFunc.call(bodyVal)
+                }
             }
         }
-    }
-
-    private fun responseTable(success: Boolean, body: String, code: Int, headers: Map<String, List<String>> = emptyMap()) = LuaTable().also { t ->
-        t.set("success", LuaValue.valueOf(success))
-        t.set("body",    LuaValue.valueOf(body))
-        t.set("code",    LuaValue.valueOf(code))
-        val h = LuaTable()
-        headers.forEach { (k, values) ->
-            val vt = LuaTable()
-            values.forEachIndexed { i, v -> vt.set(i + 1, LuaValue.valueOf(v)) }
-            h.set(k.lowercase(), vt)
+        val indexTable = LuaTable().apply {
+            set("toHtml", toHtml)
+            set("to_html", toHtml)
         }
-        t.set("headers", h)
-    }
-
-    /**
-     * responseTable для бинарных данных: body — Lua-таблица байтов {0x00, 0x3F, ...}.
-     * Индексы 1-based (Lua-конвенция).
-     */
-    private fun responseTableBinary(bytes: ByteArray, code: Int, headers: Map<String, List<String>> = emptyMap()) = LuaTable().also { t ->
-        t.set("success", LuaValue.valueOf(code in 200..299))
-        val bodyTable = LuaTable()
-        for (i in bytes.indices) bodyTable.set(i + 1, LuaValue.valueOf(bytes[i].toInt() and 0xFF))
-        t.set("body", bodyTable)
-        t.set("code", LuaValue.valueOf(code))
-        val h = LuaTable()
-        headers.forEach { (k, values) ->
-            val vt = LuaTable()
-            values.forEachIndexed { i, v -> vt.set(i + 1, LuaValue.valueOf(v)) }
-            h.set(k.lowercase(), vt)
+        return LuaTable().apply {
+            set(LuaValue.INDEX, indexTable)
+            globals.set(RESPONSE_MT_KEY, this)
         }
-        t.set("headers", h)
     }
 
-    private fun errorTable(e: Exception) = LuaTable().also { t ->
-        t.set("success", LuaValue.FALSE)
-        t.set("body",    LuaValue.valueOf(e.message ?: "Unknown error"))
-        t.set("code",    LuaValue.valueOf(-1))
+    /** Materializes [raw] as a Lua response table with headers and `:toHtml()`/`:to_html()`. */
+    private fun buildResponseTable(globals: Globals, raw: RawHttpResponse): LuaTable {
+        val bodyValue: LuaValue = if (raw.binaryBody != null) {
+            LuaTable().also { byteTable ->
+                for (i in raw.binaryBody.indices) {
+                    byteTable.set(i + 1, LuaValue.valueOf(raw.binaryBody[i].toInt() and 0xFF))
+                }
+            }
+        } else {
+            LuaValue.valueOf(raw.body ?: "")
+        }
+        val headersTable = buildHeadersTable(raw.headers)
+        val table = if (globals.isNativeEngine) globals.newTable() else LuaTable()
+        table.set("success", LuaValue.valueOf(raw.success))
+        table.set("body", bodyValue)
+        table.set("code", LuaValue.valueOf(raw.code))
+        if (!raw.requestUrl.isNullOrEmpty()) {
+            table.set("_request_url", LuaValue.valueOf(raw.requestUrl))
+        }
+        table.set("headers", headersTable)
+        if (globals.isNativeEngine) {
+            globals.attachResponseMetatable(table)
+        } else {
+            table.setmetatable(getOrCreateResponseMetatable(globals))
+        }
+        return table
     }
 
     // ── Дефолтные заголовки для Lua HTTP-функций ─────────────────────────────
@@ -590,11 +659,7 @@ class LuaEngine @Inject constructor(
         }
     }
 
-    private fun ssrfErrorTable(url: String) = LuaTable().also { t ->
-        t.set("success", LuaValue.FALSE)
-        t.set("body", LuaValue.valueOf("SSRF blocked: private/loopback address not allowed ($url)"))
-        t.set("code", LuaValue.valueOf(-1))
-    }
+    /** SSRF errors carry the same payload shape as network errors. */
 
     /**
      * Определяет Content-Type по телу запроса если плагин его не указал.
@@ -637,7 +702,7 @@ class LuaEngine @Inject constructor(
      * Malformed items (non-string/non-table element, missing url, unsupported method) throw
      * IllegalArgumentException before any request is sent.
      */
-    private inner class HttpGetBatchFunction : TwoArgFunction() {
+    private inner class HttpGetBatchFunction(private val globals: Globals) : TwoArgFunction() {
         override fun call(arg1: LuaValue, arg2: LuaValue): LuaValue {
             val itemsTable = arg1.checktable()
             val config = arg2.opttable(LuaTable())
@@ -679,20 +744,20 @@ class LuaEngine @Inject constructor(
                             // rethrowing it escapes async → awaitAll → runBlocking and kills the
                             // whole batch instead of just this slot (see KDoc above).
                             Timber.e(e, "http_get_batch timeout: ${params.url}")
-                            errorTable(e)
+                            RawHttpResponse.error(e)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             // One dead URL must not sink the batch: error table for this slot only.
                             Timber.e(e, "http_get_batch failed: ${params.url}")
-                            errorTable(e)
+                            RawHttpResponse.error(e)
                         }
                     }
                 }.awaitAll()
             }
             return LuaTable().also { out ->
-                results.forEachIndexed { i, table ->
-                    out.set(i + 1, withHeadersFallback(table))
+                results.forEachIndexed { i, raw ->
+                    out.set(i + 1, buildResponseTable(globals, raw))
                 }
             }
         }
@@ -745,11 +810,6 @@ class LuaEngine @Inject constructor(
             )
         }
 
-        /** Error tables carry no headers field; the batch contract always exposes it. */
-        private fun withHeadersFallback(table: LuaValue): LuaValue {
-            if (table.get("headers").isnil()) table.set("headers", LuaTable())
-            return table
-        }
     }
 
     // ── Preferences ───────────────────────────────────────────────────────────
@@ -848,16 +908,40 @@ class LuaEngine @Inject constructor(
     // ── HTML ──────────────────────────────────────────────────────────────────
 
     /**
-     * html_parse(html) → { text, html, title, body }
+     * html_parse(html [, base_uri]) → { text, html, title, body, select, selectFirst, select_first, ... }
      */
-    private inner class HtmlParseFunction : OneArgFunction() {
-        override fun call(arg: LuaValue): LuaValue = try {
-            val doc = Jsoup.parse(arg.checkjstring())
+    private inner class HtmlParseFunction : TwoArgFunction() {
+        override fun call(a1: LuaValue, a2: LuaValue): LuaValue = try {
+            val html = a1.checkjstring()
+            val baseUri = a2.optjstring("")
+            val doc = if (baseUri.isNotEmpty()) Jsoup.parse(html, baseUri) else Jsoup.parse(html)
             LuaTable().also { t ->
-                t.set("text",  LuaValue.valueOf(doc.text()))
-                t.set("html",  LuaValue.valueOf(doc.html()))
+                t.set("text", LuaValue.valueOf(doc.text()))
+                t.set("html", LuaValue.valueOf(doc.html()))
                 t.set("title", LuaValue.valueOf(doc.title()))
                 t.set("body", elementToTable(doc.body()))
+                t.set("select", selectorListMethod(doc))
+                val selectFirstFn = selectorFirstMethod(doc)
+                t.set("selectFirst", selectFirstFn)
+                t.set("select_first", selectFirstFn)
+                val rootFn = object : ZeroArgFunction() {
+                    override fun call(): LuaValue = elementToTable(doc)
+                }
+                t.set("root", rootFn)
+                val baseUriFn = object : ZeroArgFunction() {
+                    override fun call(): LuaValue = LuaValue.valueOf(doc.baseUri())
+                }
+                t.set("baseUri", baseUriFn)
+                t.set("base_uri", baseUriFn)
+                val setBaseUriFn = object : VarArgFunction() {
+                    override fun invoke(args: Varargs): Varargs {
+                        val uri = (if (args.narg() >= 2) args.arg(2) else args.arg(1)).optjstring("")
+                        doc.setBaseUri(uri)
+                        return LuaValue.NIL
+                    }
+                }
+                t.set("setBaseUri", setBaseUriFn)
+                t.set("set_base_uri", setBaseUriFn)
             }
         } catch (e: Exception) { Timber.e(e, "html_parse"); LuaValue.NIL }
     }
@@ -986,6 +1070,29 @@ class LuaEngine @Inject constructor(
         return null
     }
 
+    private fun selectorListMethod(target: Element): LuaFunction = object : VarArgFunction() {
+        override fun invoke(args: Varargs): Varargs {
+            val selector = (if (args.narg() >= 2) args.arg(2) else args.arg(1)).checkjstring()
+            return try {
+                val elems = target.select(selector)
+                LuaTable().also { list -> elems.forEachIndexed { i, e -> list.set(i + 1, elementToTable(e)) } }
+            } catch (_: Exception) {
+                LuaTable()
+            }
+        }
+    }
+
+    private fun selectorFirstMethod(target: Element): LuaFunction = object : VarArgFunction() {
+        override fun invoke(args: Varargs): Varargs {
+            val selector = (if (args.narg() >= 2) args.arg(2) else args.arg(1)).checkjstring()
+            return try {
+                target.selectFirst(selector)?.let { elementToTable(it) } ?: LuaValue.NIL
+            } catch (_: Exception) {
+                LuaValue.NIL
+            }
+        }
+    }
+
     // Converts a Jsoup Element to a LuaTable lazily using Lua metatables.
     // Eagerly extracting text/html for all elements on every select call created severe GC pressure
     // and slow JVM execution. Now properties are evaluated on-demand and cached in the table.
@@ -1020,15 +1127,8 @@ class LuaEngine @Inject constructor(
                     "remove" -> object : ZeroArgFunction() {
                         override fun call(): LuaValue { el.remove(); return LuaValue.NIL }
                     }
-                    "select" -> object : VarArgFunction() {
-                        override fun invoke(args: Varargs): Varargs {
-                            val selector = if (args.narg() >= 2) args.arg(2) else args.arg(1)
-                            return try {
-                                val elems = el.select(selector.checkjstring())
-                                LuaTable().also { t2 -> elems.forEachIndexed { i, e -> t2.set(i + 1, elementToTable(e)) } }
-                            } catch (_: Exception) { LuaTable() }
-                        }
-                    }
+                    "select" -> selectorListMethod(el)
+                    "selectFirst", "select_first" -> selectorFirstMethod(el)
                     else -> LuaValue.NIL
                 }
                 if (value != LuaValue.NIL) {
@@ -1221,6 +1321,7 @@ class LuaEngine @Inject constructor(
     companion object {
         private const val LUA_BYTECODE_DIR = "lua_bytecode"
         private const val SCRIPT_CHUNK_NAME = "script"
+        private const val RESPONSE_MT_KEY = "__novela_response_mt"
 
         // Тег версии LuaJ в имени .lbc-файла: апгрейд движка меняет формат байткода,
         // поэтому все закэшированные файлы инвалидируются автоматически.

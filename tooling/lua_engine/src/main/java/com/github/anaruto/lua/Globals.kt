@@ -154,6 +154,18 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         external fun nativeNewTable(ptr: Long): Int
 
         @JvmStatic
+        @JvmName("nativeTableGetMetatable")
+        external fun nativeTableGetMetatable(ptr: Long, tableRef: Int): LuaValue
+
+        @JvmStatic
+        @JvmName("nativeTableSetMetatable")
+        external fun nativeTableSetMetatable(ptr: Long, tableRef: Int, metatable: LuaValue)
+
+        @JvmStatic
+        @JvmName("nativeAttachResponseMetatable")
+        external fun nativeAttachResponseMetatable(ptr: Long, tableRef: Int)
+
+        @JvmStatic
         @JvmName("nativeDoString")
         external fun nativeDoString(ptr: Long, script: String): Array<LuaValue>?
 
@@ -247,6 +259,16 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         checkState()
         val ref = nativeNewTable(statePtr)
         NativeLuaTable(statePtr, ref)
+    }
+
+    /**
+     * Attaches the shared native response metatable (`toHtml` / `to_html`) to [table].
+     */
+    fun attachResponseMetatable(table: LuaTable) = synchronized(this) {
+        checkState()
+        if (table is NativeLuaTable) {
+            nativeAttachResponseMetatable(statePtr, table.ref)
+        }
     }
 
     // --- Global Variable Access (LuaJ Globals as environment table) ---

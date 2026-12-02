@@ -108,31 +108,47 @@ class NativeLuaTable internal constructor(
         globals?.registerAutoUnref(this, ref)
     }
 
-    override operator fun get(key: LuaValue): LuaValue {
+    private inline fun <T> withNativeRead(fallback: T, block: (Long) -> T): T {
         val g = globals
         if (g != null) {
             return synchronized(g) {
                 g.drainUnrefs()
-                if (g.isClosed || ref == -1 || closed.get()) NIL
-                else Globals.nativeTableGet(g.statePtr, ref, key)
+                if (g.isClosed || ref == -1 || closed.get()) fallback else block(g.statePtr)
             }
         }
-        if (statePtr == 0L || ref == -1 || closed.get()) return NIL
-        return Globals.nativeTableGet(statePtr, ref, key)
+        if (statePtr == 0L || ref == -1 || closed.get()) return fallback
+        return block(statePtr)
     }
 
-    override operator fun set(key: LuaValue, value: LuaValue) {
+    private inline fun withNativeWrite(block: (Long) -> Unit) {
         val g = globals
         if (g != null) {
             synchronized(g) {
                 g.drainUnrefs()
                 if (g.isClosed || ref == -1 || closed.get()) throw LuaError("Native table is closed or invalid")
-                Globals.nativeTableSet(g.statePtr, ref, key, value)
+                block(g.statePtr)
             }
             return
         }
         if (statePtr == 0L || ref == -1 || closed.get()) throw LuaError("Native table is closed or invalid")
-        Globals.nativeTableSet(statePtr, ref, key, value)
+        block(statePtr)
+    }
+
+    override fun getmetatable(): LuaValue = withNativeRead(NIL) { ptr ->
+        Globals.nativeTableGetMetatable(ptr, ref)
+    }
+
+    override fun setmetatable(metatable: LuaValue): LuaValue {
+        withNativeWrite { ptr -> Globals.nativeTableSetMetatable(ptr, ref, metatable) }
+        return this
+    }
+
+    override operator fun get(key: LuaValue): LuaValue = withNativeRead(NIL) { ptr ->
+        Globals.nativeTableGet(ptr, ref, key)
+    }
+
+    override operator fun set(key: LuaValue, value: LuaValue) {
+        withNativeWrite { ptr -> Globals.nativeTableSet(ptr, ref, key, value) }
     }
 
     override fun rawget(key: LuaValue): LuaValue = get(key)
@@ -142,30 +158,12 @@ class NativeLuaTable internal constructor(
         return this
     }
 
-    override fun length(): Int {
-        val g = globals
-        if (g != null) {
-            return synchronized(g) {
-                g.drainUnrefs()
-                if (g.isClosed || ref == -1 || closed.get()) 0
-                else Globals.nativeTableLength(g.statePtr, ref)
-            }
-        }
-        if (statePtr == 0L || ref == -1 || closed.get()) return 0
-        return Globals.nativeTableLength(statePtr, ref)
+    override fun length(): Int = withNativeRead(0) { ptr ->
+        Globals.nativeTableLength(ptr, ref)
     }
 
-    override fun keys(): List<LuaValue> {
-        val g = globals
-        if (g != null) {
-            return synchronized(g) {
-                g.drainUnrefs()
-                if (g.isClosed || ref == -1 || closed.get()) emptyList()
-                else Globals.nativeTableKeys(g.statePtr, ref).toList()
-            }
-        }
-        if (statePtr == 0L || ref == -1 || closed.get()) return emptyList()
-        return Globals.nativeTableKeys(statePtr, ref).toList()
+    override fun keys(): List<LuaValue> = withNativeRead(emptyList()) { ptr ->
+        Globals.nativeTableKeys(ptr, ref).toList()
     }
 
     override fun toMap(): Map<LuaValue, LuaValue> {

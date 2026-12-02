@@ -102,8 +102,12 @@ object NovelASupport {
         }
         table.set("headers", headersTable)
 
-        val mt = getOrCreateResponseMetatable(globals)
-        table.setmetatable(mt)
+        if (globals.isNativeEngine) {
+            globals.attachResponseMetatable(table)
+        } else {
+            val mt = getOrCreateResponseMetatable(globals)
+            table.setmetatable(mt)
+        }
 
         return table
     }
