@@ -28,6 +28,5 @@ dependencies {
     implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.compose.coil)
 
-    implementation(libs.androidx.appcompat)
     implementation(libs.timber)
 }

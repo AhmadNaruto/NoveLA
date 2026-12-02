@@ -24,5 +24,4 @@ dependencies {
     implementation(libs.compose.material3.android)
     implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.compose.coil)
-    implementation(libs.androidx.appcompat)
 }

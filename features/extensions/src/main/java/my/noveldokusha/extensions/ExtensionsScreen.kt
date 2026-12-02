@@ -66,8 +66,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import my.noveldokusha.coreui.components.ImageView
 import my.noveldokusha.core.Extension
 import my.noveldokusha.coreui.components.MyButton
@@ -89,7 +89,7 @@ fun ExtensionsScreen(
     onRefresh: (() -> Unit)? = null,
     onImportLua: () -> Unit = {}
 ) {
-    val viewModel = hiltViewModel<ExtensionsManagerViewModel>()
+    val viewModel: ExtensionsManagerViewModel = viewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     UnifiedExtensionsScreen(

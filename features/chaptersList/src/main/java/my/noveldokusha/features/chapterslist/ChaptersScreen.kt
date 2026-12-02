@@ -70,7 +70,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import my.nanihadesuka.compose.InternalLazyColumnScrollbar
+import my.noveldokusha.coreui.components.LazyColumnScrollbar
 import my.noveldokusha.coreui.theme.isAtTop
 import my.noveldokusha.coreui.theme.textPadding
 import my.noveldokusha.chapterslist.R
@@ -300,7 +300,7 @@ internal fun ChaptersScreen(
                 scraper = scraper,
             )
             Box(Modifier.padding(innerPadding)) {
-                InternalLazyColumnScrollbar(state = lazyListState)
+                LazyColumnScrollbar(state = lazyListState)
             }
         },
         bottomBar = {

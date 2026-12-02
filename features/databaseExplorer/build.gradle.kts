@@ -18,11 +18,8 @@ dependencies {
     implementation(projects.networking)
     implementation(projects.tooling.localDatabase)
 
-    implementation(libs.material)
-    implementation(libs.androidx.lifecycle.livedata.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
     implementation(libs.timber)
 
     implementation(libs.compose.androidx.activity)

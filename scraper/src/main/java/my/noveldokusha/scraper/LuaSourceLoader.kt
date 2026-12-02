@@ -27,12 +27,12 @@ import org.jsoup.nodes.Element
 import okhttp3.Headers.Companion.toHeaders
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import com.github.anaruto.lua.*
-import org.yaml.snakeyaml.Yaml
 import androidx.core.os.ConfigurationCompat
 import timber.log.Timber
 import my.noveldokusha.core.atomicWrite
 import my.noveldokusha.core.utils.AppJson
 import my.noveldokusha.core.utils.parseJsonObjectMap
+import my.noveldokusha.core.utils.parseYamlMap
 import my.noveldokusha.core.utils.toAny
 import my.noveldokusha.core.utils.toJsonElement
 import my.noveldokusha.core.utils.toJsonString
@@ -1432,8 +1432,7 @@ class LuaSourceLoader @Inject constructor(
                 parseJsonObjectMap(raw)
             } else {
                 // Миграция со старого YAML-формата на JSON
-                @Suppress("UNCHECKED_CAST")
-                val legacy = Yaml().loadAs(raw, Map::class.java) as? Map<String, Any>
+                val legacy = parseYamlMap(raw)
                 if (legacy != null) {
                     extensionRepository.updateExtensionSettings(ext.id, legacy.toJsonString())
                 }

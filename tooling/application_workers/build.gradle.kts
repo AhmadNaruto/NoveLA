@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.noveldokusha.android.library)
-    alias(libs.plugins.noveldokusha.android.compose)
 }
 
 android {
@@ -22,8 +21,6 @@ dependencies {
     implementation(libs.androidx.workmanager)
     implementation(libs.hilt.workmanager)
 
-    implementation(libs.compose.androidx.activity)
-    implementation(libs.compose.material3.android)
     implementation(libs.coil)
     implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.core.ktx)

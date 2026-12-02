@@ -12,11 +12,9 @@
 # ИСПРАВЛЕНИЕ ОШИБОК СБОРКИ (R8 / MISSING CLASSES)
 # =============================================================================
 
--dontwarn java.beans.**
 -dontwarn javax.script.**
 -dontwarn org.apache.bcel.**
 -dontwarn org.jspecify.**
--dontwarn org.yaml.snakeyaml.**
 
 # =============================================================================
 # LUA И СИСТЕМА ПЛАГИНОВ (Lua Native) — грузится динамически, держим целиком
@@ -33,11 +31,10 @@
 -keep interface my.noveldokusha.scraper.SourceInterface** { *; }
 
 # =============================================================================
-# МОДЕЛИ ДАННЫХ — цели SnakeYAML-рефлексии (имена полей должны сохраниться)
+# МОДЕЛИ ДАННЫХ ПЛАГИНОВ
 # =============================================================================
 
 -keep class my.noveldokusha.scraper.domain.** { *; }
--keep class my.noveldokusha.scraper.configs.** { *; }
 
 # core сериализуется через kotlinx.serialization (покрыто правилами ниже),
 # тотальный keep всего пакета убран — иначе R8 не сожмёт/не обфусцирует core.
@@ -48,9 +45,6 @@
 
 # Jsoup — статический API, рефлексии нет: держать весь jsoup не нужно.
 -dontwarn org.jsoup.**
-
-# SnakeYAML — рефлективен, оставлен целиком (консервативно).
--keep class org.yaml.snakeyaml.** { *; }
 
 # OkHttp
 -dontwarn okhttp3.**

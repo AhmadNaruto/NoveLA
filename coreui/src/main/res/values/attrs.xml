@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <declare-styleable name="myFastScroll">
-        <attr name="attachedRecyclerView" format="reference|enum" />
-    </declare-styleable>
-
     <attr name="colorAccentTransparent" format="color" />
-
+    <attr name="colorOnPrimary" format="color|reference" />
 </resources>

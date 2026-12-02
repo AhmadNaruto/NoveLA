@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
-import androidx.preference.PreferenceManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
 import kotlinx.coroutines.CoroutineScope
@@ -277,7 +276,8 @@ internal fun migrateLegacyEnabledToPairs(
 class AppPreferences @Inject constructor(
     @ApplicationContext val context: Context,
 ) {
-    private val preferences = PreferenceManager.getDefaultSharedPreferences(context)
+    private val preferences =
+        context.getSharedPreferences("${context.packageName}_preferences", Context.MODE_PRIVATE)
     private val preferencesChangeListeners =
         java.util.Collections.synchronizedSet(
             mutableSetOf<SharedPreferences.OnSharedPreferenceChangeListener>()

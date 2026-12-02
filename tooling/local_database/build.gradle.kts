@@ -38,9 +38,6 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     androidTestImplementation(libs.androidx.room.testing)
 
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.material)
     androidTestImplementation(libs.test.androidx.espresso.core)
 
     testImplementation(libs.test.junit)

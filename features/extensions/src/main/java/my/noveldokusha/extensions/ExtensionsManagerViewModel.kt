@@ -28,6 +28,7 @@ import kotlinx.serialization.json.put
 import my.noveldokusha.core.ExtensionManager
 import my.noveldokusha.core.isNovelContentType
 import my.noveldokusha.core.utils.parseJsonObjectMap
+import my.noveldokusha.core.utils.parseYamlMap
 import my.noveldokusha.core.utils.toJsonString
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.ExtensionInfoCached
@@ -35,7 +36,6 @@ import my.noveldokusha.network.NetworkClient
 import my.noveldokusha.scraper.LuaSourceLoader
 import my.noveldokusha.scraper.LuaSourceProvider
 import my.noveldokusha.data.ScraperRepository
-import org.yaml.snakeyaml.Yaml
 import timber.log.Timber
 import my.noveldokusha.core.getLanguageDisplayName
 import my.noveldokusha.text_translator.domain.TranslationManager
@@ -143,10 +143,10 @@ class ExtensionsManagerViewModel @Inject constructor(
                     }
                     response.body.string()
                 }
-                @Suppress("UNCHECKED_CAST")
                 val repoIndex = withContext(Dispatchers.Default) {
-                    Yaml().loadAs(responseBody, Map::class.java)
-                } as Map<String, Any>
+                    parseYamlMap(responseBody)
+                        ?: error("Invalid repository YAML index")
+                }
 
                 @Suppress("UNCHECKED_CAST")
                 val languages = repoIndex["languages"] as Map<String, Map<String, Any>>
@@ -166,10 +166,10 @@ class ExtensionsManagerViewModel @Inject constructor(
                                         }
                                         resp.body.string()
                                     }
-                                    @Suppress("UNCHECKED_CAST")
                                     val langData = withContext(Dispatchers.Default) {
-                                        Yaml().loadAs(langBody, Map::class.java)
-                                    } as Map<String, Any>
+                                        parseYamlMap(langBody)
+                                            ?: error("Invalid language YAML index")
+                                    }
 
                                     @Suppress("UNCHECKED_CAST")
                                     val sources = langData["sources"] as List<Map<String, Any>>
@@ -415,8 +415,7 @@ class ExtensionsManagerViewModel @Inject constructor(
                 parseJsonObjectMap(raw)
             } else {
                 // Миграция со старого YAML-формата на JSON
-                @Suppress("UNCHECKED_CAST")
-                val legacy = Yaml().loadAs(raw, Map::class.java) as? Map<String, Any>
+                val legacy = parseYamlMap(raw)
                 if (legacy != null) {
                     extensionManager.updateExtensionSettings(extensionId, legacy.toJsonString())
                 }

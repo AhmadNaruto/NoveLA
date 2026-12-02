@@ -23,7 +23,6 @@ dependencies {
     implementation(projects.tooling.textTranslator.domain)
     implementation(projects.networking)
 
-    implementation(libs.material)
     implementation(libs.androidx.media)
     implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.androidx.lifecycle.livedata.ktx)

@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.noveldokusha.android.library)
-    alias(libs.plugins.noveldokusha.android.compose)
     alias(libs.plugins.kotlin.serialization)
 }
 
@@ -22,9 +21,6 @@ dependencies {
 
     implementation(libs.jsoup)
     implementation(libs.kotlinx.serialization.json)
-
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
 
     testImplementation(libs.test.junit)
 }

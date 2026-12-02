@@ -54,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import my.noveldokusha.strings.R
 import my.noveldokusha.strings.R as StringsR
 import androidx.compose.ui.zIndex
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import my.noveldokusha.coreui.components.ChipOption
 import my.noveldokusha.coreui.components.LanguageFilterChips
@@ -75,7 +74,7 @@ fun CatalogExplorerScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val availableLanguages by viewModel.availableLanguages.collectAsStateWithLifecycle()
 
-    val extensionsViewModel = hiltViewModel<ExtensionsManagerViewModel>()
+    val extensionsViewModel: ExtensionsManagerViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val extensionsState by extensionsViewModel.state.collectAsStateWithLifecycle()
     val pluginEnabledMap by extensionsViewModel.pluginEnabledMap.collectAsStateWithLifecycle()
 

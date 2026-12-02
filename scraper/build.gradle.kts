@@ -24,9 +24,8 @@ dependencies {
     implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.kotlinx.serialization.json)
 
-    // Lua and YAML support
+    // Lua native engine
     implementation(projects.tooling.luaEngine)
-    implementation(libs.snakeyaml)
 
     // Hilt
     implementation(libs.hilt.android)

@@ -25,7 +25,6 @@ dependencies {
     implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.compose.coil)
     implementation(libs.coil.network.okhttp)
-    implementation(libs.compose.lazyColumnScrollbar)
 
     implementation(libs.timber)
     implementation(libs.androidx.room.runtime) // ponytail: SimpleSQLiteQuery for @RawQuery

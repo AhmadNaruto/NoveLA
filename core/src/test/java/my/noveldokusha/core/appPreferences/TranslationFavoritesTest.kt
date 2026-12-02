@@ -1,7 +1,6 @@
 package my.noveldokusha.core.appPreferences
 
 import android.content.Context
-import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -195,7 +194,7 @@ class TranslationFavoritesTest {
     fun `malformed recent pairs value yields empty list`() {
         // Кладём мусорную строку напрямую в тот же SharedPreferences, что читает AppPreferences.
         // Декодер оборачивается в runCatching и должен вернуть пустой список по умолчанию.
-        PreferenceManager.getDefaultSharedPreferences(context)
+        context.getSharedPreferences("${context.packageName}_preferences", Context.MODE_PRIVATE)
             .edit()
             .putString("TRANSLATION_RECENT_PAIRS", "not json at all {")
             .apply()

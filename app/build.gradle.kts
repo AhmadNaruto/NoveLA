@@ -133,9 +133,6 @@ dependencies {
 
     // Lifecycle components
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
-    implementation(libs.androidx.lifecycle.livedata.ktx)
-    // Local storage directory access
-    implementation(libs.androidx.documentfile)
 
     // Android SDK
     implementation(libs.androidx.workmanager)
@@ -145,8 +142,6 @@ dependencies {
     // UI
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.activity.ktx)
-    implementation(libs.androidx.fragment.ktx)
-    implementation(libs.material)
 
     // Test
     testImplementation(libs.test.junit)
@@ -177,13 +172,11 @@ dependencies {
     // Jetpack compose
     implementation(libs.compose.androidx.activity)
     implementation(libs.compose.androidx.animation)
-    implementation(libs.compose.androidx.runtime.livedata)
     implementation(libs.compose.androidx.lifecycle.viewmodel)
     implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.compose.material3.android)
     implementation(libs.compose.coil)
     implementation(libs.coil.network.okhttp)
-    implementation(libs.compose.lazyColumnScrollbar)
 
     // Networking
     implementation(libs.okhttp)
@@ -191,8 +184,10 @@ dependencies {
     // Logging
     implementation(libs.timber)
 
-    // Force concurrent-futures to 1.2.0 for consistent resolution with test deps
-    implementation("androidx.concurrent:concurrent-futures-ktx:1.2.0")
+    constraints {
+        // Force concurrent-futures to 1.2.0 for consistent resolution with test deps
+        implementation("androidx.concurrent:concurrent-futures-ktx:1.2.0")
+    }
 }
 
 hilt {

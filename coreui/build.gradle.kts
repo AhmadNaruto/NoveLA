@@ -19,19 +19,15 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.material)
-    implementation(libs.androidx.lifecycle.livedata.ktx)
+    api(libs.androidx.appcompat)
 
     implementation(libs.compose.androidx.activity)
     implementation(libs.compose.androidx.animation)
-    implementation(libs.compose.androidx.runtime.livedata)
     implementation(libs.compose.androidx.lifecycle.viewmodel)
     implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.compose.material3.android)
     implementation(libs.compose.coil)
     implementation(libs.coil.network.okhttp)
-    implementation(libs.compose.lazyColumnScrollbar)
 
     // Sora Editor — LGPL v2.1, (C) 2020-2026 Rosemoe (https://github.com/Rosemoe/sora-editor)
     implementation(platform(libs.sora.editor.bom))
