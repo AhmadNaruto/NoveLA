@@ -40,9 +40,6 @@ dependencies {
     implementation(libs.jsoup)
     implementation(libs.timber)
 
-    // Kotlin reflection for dynamic batch translator lookup
-    implementation(kotlin("reflect"))
-
     testImplementation(libs.test.junit)
     testImplementation(libs.test.mockito.kotlin)
     testImplementation(libs.kotlinx.coroutines.test)

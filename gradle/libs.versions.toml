@@ -74,6 +74,7 @@ compose-androidx-runtime-livedata = { module = "androidx.compose.runtime:runtime
 compose-androidx-ui = { module = "androidx.compose.ui:ui" }
 compose-androidx-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 compose-androidx-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
+compose-androidx-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 compose-lazyColumnScrollbar = { module = "com.github.nanihadesuka:LazyColumnScrollbar", version.ref = "compose-lazyColumnScrollbar" }
 compose-coil = { module = "io.coil-kt.coil3:coil-compose", version.ref = "compose-coil" }
 coil = { module = "io.coil-kt.coil3:coil", version.ref = "compose-coil" }
