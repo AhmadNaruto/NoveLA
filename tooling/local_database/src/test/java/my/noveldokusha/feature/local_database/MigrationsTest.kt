@@ -272,6 +272,7 @@ class MigrationsTest {
     }
 
     @Test
+    @Config(sdk = [33])
     fun `v35 to v36 drops manga page tables and video columns while preserving chapters`() {
         dbFile.parentFile?.mkdirs()
         dbFile.delete()

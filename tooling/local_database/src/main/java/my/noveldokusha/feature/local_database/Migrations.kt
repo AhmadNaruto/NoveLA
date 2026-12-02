@@ -440,11 +440,31 @@ internal fun databaseMigrations() = arrayOf(
         // и добавляем индекс истории чтения по дате последнего открытия.
         it.execSQL("DROP TABLE IF EXISTS ChapterPages")
         it.execSQL("DROP TABLE IF EXISTS DownloadedPageChapter")
-        if (it.columnExists("Chapter", "videoPositionMs")) {
-            it.execSQL("ALTER TABLE Chapter DROP COLUMN videoPositionMs")
-        }
-        if (it.columnExists("Chapter", "videoDurationMs")) {
-            it.execSQL("ALTER TABLE Chapter DROP COLUMN videoDurationMs")
+        if (it.columnExists("Chapter", "videoPositionMs") || it.columnExists("Chapter", "videoDurationMs")) {
+            // Recreate Chapter instead of ALTER TABLE DROP COLUMN (unsupported on SQLite < 3.35, e.g. Android 13)
+            it.execSQL("DROP TABLE IF EXISTS Chapter_new")
+            it.execSQL("""
+                CREATE TABLE Chapter_new (
+                    title TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    bookUrl TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    read INTEGER NOT NULL,
+                    lastReadPosition INTEGER NOT NULL,
+                    lastReadOffset INTEGER NOT NULL,
+                    uploaded INTEGER,
+                    volume TEXT,
+                    PRIMARY KEY(url)
+                )
+            """)
+            it.execSQL("""
+                INSERT INTO Chapter_new (title, url, bookUrl, position, read, lastReadPosition, lastReadOffset, uploaded, volume)
+                SELECT title, url, bookUrl, position, read, lastReadPosition, lastReadOffset, uploaded, volume
+                FROM Chapter
+            """)
+            it.execSQL("DROP TABLE Chapter")
+            it.execSQL("ALTER TABLE Chapter_new RENAME TO Chapter")
+            it.execSQL("CREATE INDEX IF NOT EXISTS index_Chapter_bookUrl ON Chapter (bookUrl)")
         }
         it.execSQL(
             "CREATE INDEX IF NOT EXISTS index_ReadingHistory_lastReadEpochTimeMilli " +
