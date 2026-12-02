@@ -30,7 +30,7 @@ jobs:
           java-version: 21
 
       - name: Cache Android NDK & CMake
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             /usr/local/lib/android/sdk/ndk/28.2.13676358
