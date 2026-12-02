@@ -5,8 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoMode
-import androidx.compose.material.icons.outlined.DoubleArrow
+import my.noveldokusha.coreui.icons.outlined.AutoMode
+import my.noveldokusha.coreui.icons.outlined.DoubleArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme

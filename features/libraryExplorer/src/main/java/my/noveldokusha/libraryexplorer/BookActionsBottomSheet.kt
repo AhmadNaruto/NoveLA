@@ -36,7 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.AltRoute
+import my.noveldokusha.coreui.icons.automirrored.filled.AltRoute
 import my.noveldokusha.coreui.R
 import my.noveldokusha.strings.R as StringsR
 import my.noveldokusha.coreui.components.ImageView

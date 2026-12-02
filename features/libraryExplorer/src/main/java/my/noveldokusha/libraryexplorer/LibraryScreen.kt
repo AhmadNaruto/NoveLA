@@ -1,15 +1,15 @@
 package my.noveldokusha.libraryexplorer
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Sort
+import my.noveldokusha.coreui.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Checklist
+import my.noveldokusha.coreui.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.SelectAll
+import my.noveldokusha.coreui.icons.filled.FolderOpen
+import my.noveldokusha.coreui.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import my.noveldokusha.coreui.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.LinearProgressIndicator

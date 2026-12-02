@@ -67,7 +67,7 @@ suspend fun fetchJson(
     url: String,
     headers: Map<String, String> = emptyMap(),
     networkClient: NetworkClient
-): com.google.gson.JsonElement {
+): kotlinx.serialization.json.JsonElement {
     val requestHeaders = Headers.Builder().apply {
         headers.forEach { (key, value) -> add(key, value) }
     }.build()
@@ -84,7 +84,7 @@ suspend fun postJson(
     data: Map<String, String> = emptyMap(),
     headers: Map<String, String> = emptyMap(),
     networkClient: NetworkClient
-): com.google.gson.JsonElement {
+): kotlinx.serialization.json.JsonElement {
     val requestHeaders = Headers.Builder().apply {
         headers.forEach { (key, value) -> add(key, value) }
     }.build()

@@ -53,11 +53,11 @@ private val MANUAL_TIMEOUT = 35.seconds
 private val CLOUDFLARE_WHITELIST = listOf(
     "github.com",
     "raw.githubusercontent.com",
-    // Картинки манхвы/манги через weserv-прокси: исходный CDN отвечает
-    // челленджем 403/503/429, и прокси пробрасывает тело ответа как есть.
+    // Картинки, загружаемые через weserv-прокси: если исходный CDN отвечает
+    // челленджем 403/503/429, прокси пробрасывает тело ответа как есть.
     // WebView-обход здесь бессмысленен (cf_clearance выпекается не для
-    // images.weserv.nl), а flow «челлендж → WebView → cooldown» вешал
-    // чтение главы на 35с таймаут и 120с кулдаун хоста.
+    // images.weserv.nl), а flow «челлендж → WebView → cooldown» вешал бы
+    // загрузку картинок на 35с таймаут и 120с кулдаун хоста.
     "images.weserv.nl",
     "wsrv.nl",
 )
@@ -185,6 +185,9 @@ internal class CloudFareVerificationInterceptor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
+        if (!appPreferences.CLOUDFLARE_BYPASS_ENABLED.value) {
+            return chain.proceed(originalRequest)
+        }
 
         val bufferedRequest = if (originalRequest.body != null) {
             val buffer = Buffer()

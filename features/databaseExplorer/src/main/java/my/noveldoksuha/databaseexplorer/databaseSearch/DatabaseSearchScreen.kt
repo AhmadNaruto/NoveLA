@@ -6,9 +6,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.LibraryBooks
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Title
+import my.noveldokusha.coreui.icons.automirrored.filled.LibraryBooks
+import my.noveldokusha.coreui.icons.filled.FilterList
+import my.noveldokusha.coreui.icons.filled.Title
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults

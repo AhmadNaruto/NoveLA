@@ -20,14 +20,13 @@ dependencies {
     implementation(projects.tooling.textTranslator.domain)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.snakeyaml)
-    implementation(libs.gson)
 
     // Compose
     implementation(libs.compose.androidx.activity)
     implementation(libs.compose.androidx.lifecycle.viewmodel)
     implementation(libs.compose.androidx.runtime.livedata)
     implementation(libs.compose.material3.android)
-    implementation(libs.compose.androidx.material.icons.extended)
+    implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.okhttp)
 
     // AndroidX

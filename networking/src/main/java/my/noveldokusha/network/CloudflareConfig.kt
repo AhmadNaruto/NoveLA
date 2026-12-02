@@ -1,24 +1,24 @@
 package my.noveldokusha.network
 
-import com.google.gson.Gson
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import my.noveldokusha.core.utils.AppJson
 
 /**
  * Configuration for Cloudflare bypass detection.
  * Defines rules for detecting when Cloudflare Turnstile has blocked content.
  */
+@Serializable
 data class CloudflareConfig(
     val detectionRules: List<DetectionRule> = emptyList()
 ) {
-    fun toJson(): String = gson.toJson(this)
-
-    companion object {
-        private val gson = Gson()
-    }
+    fun toJson(): String = AppJson.encodeToString(this)
 }
 
 /**
  * A rule for detecting Cloudflare blocking.
  */
+@Serializable
 data class DetectionRule(
     val urlPattern: String,           // URL pattern to match (e.g., "search.php")
     val responseCode: Int = 200,      // Expected HTTP response code (usually 200)

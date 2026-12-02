@@ -116,9 +116,7 @@ class ScraperNetworkClient @Inject constructor(
                 addInterceptor(UserAgentInterceptor(appPreferences))
                 addInterceptor(DecodeResponseInterceptor())
                 addInterceptor(ServerErrorRetryInterceptor())
-                if (appPreferences.CLOUDFLARE_BYPASS_ENABLED.value) {
-                    addInterceptor(CloudFareVerificationInterceptor(appContext, appPreferences, cfConnectionPool))
-                }
+                addInterceptor(CloudFareVerificationInterceptor(appContext, appPreferences, cfConnectionPool))
                 // Chrome-like header set/order on the wire (runs after BridgeInterceptor)
                 addNetworkInterceptor(ChromeHeadersInterceptor())
                 dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })

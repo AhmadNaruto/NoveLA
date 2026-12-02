@@ -19,10 +19,9 @@ dependencies {
     implementation(libs.compose.material3.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.jsoup)
-    implementation(libs.gson)
     implementation(libs.okhttp)
     implementation(libs.timber)
-    implementation(libs.compose.androidx.material.icons.extended)
+    implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.kotlinx.serialization.json)
 
     // Lua and YAML support

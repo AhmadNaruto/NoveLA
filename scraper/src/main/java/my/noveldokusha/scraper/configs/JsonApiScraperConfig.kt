@@ -1,6 +1,6 @@
 package my.noveldokusha.scraper.configs
 
-import com.google.gson.JsonObject
+import kotlinx.serialization.json.JsonObject
 import my.noveldokusha.core.LanguageCode
 
 /**

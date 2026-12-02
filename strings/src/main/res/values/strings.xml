@@ -53,12 +53,9 @@
     <string name="open_in_browser">Open in browser</string>
     <string name="sources">Sources</string>
     <string name="search_for_sources">Search for sources</string>
-    <string name="import_epub">Import book</string>
     <string name="failed_get_file">Failed to get the file</string>
     <string name="local_book_nothing_to_update">Local book, nothing to update</string>
-    <string name="failed_to_import_epub">Failed to import book</string>
     <string name="image">image</string>
-    <string name="importing_epub">Importing book</string>
     <string name="no_results_found">No results found</string>
     <string name="updating_library_notice">Updating library</string>
     <string name="chapter_downloaded">Chapter downloaded</string>
@@ -85,12 +82,9 @@
     <string name="images_total_size">Images total size:</string>
     <string name="follow_system">Follow system</string>
     <string name="sources_languages">Sources languages</string>
-    <string name="epub_added_to_library">Epub added to library</string>
     <string name="invalid_chapter">Invalid chapter</string>
     <string name="filter">Filter</string>
-    <string name="content_type_manga">Manga</string>
     <string name="content_type_novel">Novel</string>
-    <string name="content_type_video">Video</string>
     <string name="filter_all">All</string>
     <string name="read">Read</string>
     <string name="type">Type</string>
@@ -366,7 +360,6 @@
     <string name="delete_voice">Delete voice</string>
     <string name="translate">Translate</string>
     <string name="size">Size</string>
-    <string name="add_local_directory">Add local directory</string>
     <string name="add_by_url">Add by URL</string>
     <string name="enter_novel_urls">Enter novel URLs (one per line)</string>
     <string name="urls">URLs</string>
@@ -378,8 +371,6 @@
     <string name="plugin_error_open">Open</string>
     <string name="no_directories_added_please_add_them_to_see_them_in_the_source_catalog_list">No directories added, please add them to see them in the source catalog list</string>
     <string name="import_all_books">Import all books</string>
-    <string name="auto_import_local_books">Auto import local books</string>
-    <string name="auto_import_local_books_description">Automatically import all books from a selected directory into your library</string>
     <string name="auto_import_select_directory">Select directory</string>
     <string name="auto_import_directory_selected">Directory selected: %s</string>
     <string name="importing_books_progress">Importing %1$d / %2$d…</string>
@@ -407,10 +398,8 @@
     <string name="notification_channel_name_new_chapters">New chapters</string>
     <string name="notification_channel_name_failed_updates">Failed updates</string>
     <string name="notification_channel_name_backup">Backup</string>
-    <string name="notification_channel_name_import_epub">Import book</string>
     <string name="notification_channel_name_restore_backup">Restore backup</string>
     <string name="notification_channel_name_app_updates_checker">Updates checker</string>
-    <string name="notification_channel_name_video_downloads_paused">Video downloads paused</string>
     <string name="new_app_version_available">New app version available</string>
     <string name="backup_restored">Backup restored</string>
     <string name="keep_screen_on">Keep screen on</string>
@@ -434,7 +423,6 @@
     <string name="features_reader_full_screen">Full screen</string>
     <string name="single_tap_to_open_settings">Single tap to open menu</string>
     <string name="source_name_local">Local EPUB/FB2</string>
-    <string name="source_name_local_manga">Local CBZ</string>
     <string name="source_not_found">Source not found</string>
 
     <string name="delete_novel">Delete novel</string>
@@ -631,15 +619,6 @@
     <string name="cleaning_novel_cache">Clearing offline texts…</string>
     <string name="novel_cache_cleaned">Offline texts cleared</string>
     <string name="novel_cache_clean_failed">Failed to clear offline texts</string>
-    <string name="clean_manga_cache">Clear offline manga</string>
-    <string name="clean_manga_cache_confirmation">This will remove downloaded manga chapters. You will need to download them again for offline reading.</string>
-    <string name="cleaning_manga_cache">Clearing offline manga…</string>
-    <string name="manga_cache_cleaned">Offline manga cleared</string>
-    <string name="manga_cache_clean_failed">Failed to clear offline manga</string>
-    <string name="clean_offline_video">Delete offline videos</string>
-    <string name="clean_offline_video_confirmation">This will remove downloaded videos. You will need to download them again for offline viewing.</string>
-    <string name="cleaning_offline_video">Deleting offline videos…</string>
-    <string name="offline_video_clean_failed">Failed to delete offline videos</string>
     <string name="all_sources">All sources</string>
     <string name="reset_filters">Reset</string>
 
@@ -779,58 +758,11 @@
     <string name="time_months_ago">%dmo ago</string>
     <string name="time_years_ago">%dy ago</string>
 
-    <string name="manga_reader_chapter_failed">Failed to load chapter. Check connection and try again.</string>
-    <string name="manga_reader_no_pages">No pages in this chapter</string>
-    <string name="manga_reader_retry">Retry</string>
-    <string name="manga_mode_paged">Paged</string>
-    <string name="manga_mode_webtoon">Long strip (webtoon)</string>
-    <string name="manga_nav_swipe">Swipe</string>
-    <string name="manga_nav_tap_edges">Edge taps</string>
-    <string name="manga_nav_both">Swipe and taps</string>
-    <string name="manga_reader_tapping_inverted">Invert taps</string>
-    <string name="manga_zoom_start_automatic">Automatic</string>
-    <string name="manga_zoom_start_left">Left</string>
-    <string name="manga_zoom_start_center">Center</string>
-    <string name="manga_zoom_start_right">Right</string>
-    <string name="manga_reader_settings">Reader settings</string>
-    <string name="manga_reader_general">General</string>
-    <string name="manga_reader_controls">Controls</string>
     <string name="reader_auto_scroll">Auto-scroll</string>
-    <string name="manga_reader_reading_mode">Reading mode</string>
-    <string name="manga_reader_transitions_pager">Page transitions (pager)</string>
-    <string name="manga_reader_transitions_webtoon">Page transitions (webtoon)</string>
-    <string name="manga_reader_show_page_number">Show page number</string>
-    <string name="manga_reader_keep_screen_on">Keep screen on</string>
-    <string name="manga_reader_fullscreen">Fullscreen</string>
-    <string name="manga_reader_prev_chapter">Previous chapter</string>
-    <string name="manga_reader_next_chapter">Next chapter</string>
-    <string name="manga_reader_chapter_loading">Loading chapter…</string>
-    <string name="manga_reader_page_of">%1$d / %2$d</string>
-    <string name="manga_reader_end_of_book">You have reached the end of the book</string>
-    <string name="manga_reader_invalid_chapter">This chapter can\'t be opened in the manga reader.</string>
-    <string name="manga_reader_download_on_open">Download chapter when opening</string>
-    <string name="manga_webtoon_side_padding">Side padding</string>
-    <string name="manga_custom_color_filter">Custom color filter</string>
-    <string name="manga_color_filter_mode">Filter mode</string>
-    <string name="manga_color_filter_mode_normal">Normal</string>
-    <string name="manga_color_filter_mode_multiply">Multiply</string>
-    <string name="manga_color_filter_mode_screen">Screen</string>
-    <string name="manga_color_filter_mode_overlay">Overlay</string>
-    <string name="manga_color_filter_mode_lighten">Lighten</string>
-    <string name="manga_color_filter_mode_darken">Darken</string>
-    <string name="manga_color_filter_alpha">Alpha</string>
     <string name="color_filter_red">Red</string>
     <string name="color_filter_green">Green</string>
     <string name="color_filter_blue">Blue</string>
-    <string name="manga_color_filter_custom">Custom filter</string>
-    <string name="manga_custom_brightness">Custom brightness</string>
-    <string name="manga_reader_chapter_list">Chapter list</string>
-    <string name="manga_reader_chapter_list_current">Current</string>
-    <string name="manga_reader_chapter_list_empty">No chapters</string>
-    <string name="manga_reader_open_in_browser">Open in browser</string>
     <string name="reader_autoscroll_speed_value">%1$d dp/s</string>
-    <string name="manga_grayscale">Grayscale</string>
-    <string name="manga_inverted_colors">Inverted colors</string>
 
     <!-- Book Export -->
     <string name="export">Export</string>
@@ -878,46 +810,6 @@
     <string name="report_issue_description">Create a bug report on GitHub</string>
 
     <!-- Video player -->
-    <string name="video_loading_sources">Getting sources…</string>
-    <string name="video_open_in_other">Open in another app</string>
-    <string name="video_no_app_to_play">No app available to play this video</string>
-    <string name="video_quality">Quality</string>
-    <string name="video_resolution">Resolution</string>
-    <string name="video_voiceover">Voiceover</string>
-    <string name="video_variant_title">Select variant</string>
-    <string name="video_variant_fallback">Variant %1$d</string>
-    <string name="video_sources_not_found">Sources not found</string>
-    <string name="video_source_not_found">Source not found</string>
-    <string name="video_source_no_video">Source does not support video</string>
-    <string name="video_translate_unavailable">Translation is not available for video</string>
-    <string name="video_settings_title">Settings</string>
-    <string name="video_playback_error">Playback error</string>
-    <string name="video_playback_error_codec">Device codecs cannot decode this stream</string>
-    <string name="video_playback_error_source">Source unavailable: server problem or damaged file</string>
-    <string name="video_variant_badge_dead">Unavailable</string>
-    <string name="video_playback_speed">Speed</string>
-    <string name="video_audio_track">Audio track</string>
-    <string name="video_subtitles">Subtitles</string>
-    <string name="video_subtitles_none">No subtitles</string>
-    <string name="video_subtitles_off">Off</string>
-    <string name="video_keep_screen_on">Keep screen on</string>
     <!-- Video player: sections of the settings panel -->
-    <string name="video_section_playback">Playback</string>
-    <string name="video_section_video">Video</string>
-    <string name="video_section_gestures">Gestures</string>
-    <string name="video_section_audio">Audio</string>
-    <string name="video_section_subtitles">Subtitles</string>
-    <string name="video_section_screen">Screen</string>
     <!-- Video player: settings panel controls -->
-    <string name="video_seek_step">Seek step</string>
-    <string name="video_seconds_value">%1$d s</string>
-    <string name="video_controller_auto_hide">Auto-hide controls</string>
-    <string name="video_auto_hide_never">Never</string>
-    <string name="video_variant">Variant</string>
-    <string name="video_gesture_double_tap">Double-tap to seek</string>
-    <string name="video_gesture_vertical_swipe">Vertical swipe: volume and brightness</string>
-    <string name="video_gesture_long_press">Long press for 2× speed</string>
-    <string name="video_gesture_swap_sides">Swap screen halves</string>
-    <string name="video_gesture_sensitivity">Swipe sensitivity</string>
-    <string name="video_subtitle_track">Subtitle track</string>
 </resources>

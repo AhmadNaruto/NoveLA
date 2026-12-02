@@ -144,11 +144,8 @@ dependencies {
 
     // UI
     implementation(libs.androidx.appcompat)
-    implementation(libs.androidx.navigation.fragment.ktx)
-    implementation(libs.androidx.navigation.ui.ktx)
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.fragment.ktx)
-    implementation(libs.androidx.constraintlayout)
     implementation(libs.material)
 
     // Test
@@ -165,7 +162,6 @@ dependencies {
     androidTestUtil(libs.test.androidx.orchestrator)
 
     // Serialization
-    implementation(libs.gson)
     implementation(libs.kotlinx.serialization.json)
 
     // Dependency injection
@@ -183,7 +179,7 @@ dependencies {
     implementation(libs.compose.androidx.animation)
     implementation(libs.compose.androidx.runtime.livedata)
     implementation(libs.compose.androidx.lifecycle.viewmodel)
-    implementation(libs.compose.androidx.material.icons.extended)
+    implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.compose.material3.android)
     implementation(libs.compose.coil)
     implementation(libs.coil.network.okhttp)

@@ -67,12 +67,12 @@ internal class ChaptersIsReadRoutine(
      */
     fun sync() = runBlocking(Dispatchers.IO) {
         Timber.d("sync: flushing ${chapterRead.size} chapters")
-        chapterRead.forEach { (chapterUrl, status) ->
-            Timber.d("sync: $chapterUrl startSeen=${status.startSeen} endSeen=${status.endSeen}")
-            if (status.startSeen && status.endSeen) {
-                Timber.d("sync: setAsRead($chapterUrl)")
-                appRepository.bookChapters.setAsRead(chapterUrl, true)
-            }
+        val urlsToMarkRead = chapterRead.entries
+            .filter { (_, status) -> status.startSeen && status.endSeen }
+            .map { (chapterUrl, _) -> chapterUrl }
+        if (urlsToMarkRead.isNotEmpty()) {
+            Timber.d("sync: batch setAsRead(${urlsToMarkRead.size} chapters)")
+            appRepository.bookChapters.setAsRead(urlsToMarkRead)
         }
     }
 

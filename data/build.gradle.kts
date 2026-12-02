@@ -17,7 +17,7 @@ dependencies {
 
     implementation(libs.jsoup)
     implementation(libs.readability4j)
-    implementation(libs.gson)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.timber)
 

@@ -270,4 +270,47 @@ class MigrationsTest {
             }
         }
     }
+
+    @Test
+    fun `v35 to v36 drops manga page tables and video columns while preserving chapters`() {
+        dbFile.parentFile?.mkdirs()
+        dbFile.delete()
+
+        helper.createDatabase(35).use { connection ->
+            val db = (connection as SupportSQLiteConnection).db
+            db.execSQL(
+                "INSERT INTO Chapter (title, url, bookUrl, position, read, lastReadPosition, lastReadOffset, " +
+                    "videoPositionMs, videoDurationMs, volume) " +
+                    "VALUES ('Ch1', 'https://book/1/ch/1', 'https://book/1', 0, 0, 7, 11, 5, 9, 'Vol.1')"
+            )
+            db.execSQL(
+                "INSERT INTO ReadingHistory (bookUrl, bookTitle, bookCoverUrl, lastReadEpochTimeMilli, totalChapters, readChapters) " +
+                    "VALUES ('https://book/1', 'Novel', '', 123456, 10, 1)"
+            )
+        }
+
+        val migrated = helper.runMigrationsAndValidate(
+            36,
+            databaseMigrations().toList()
+        )
+        migrated.use { connection ->
+            val db = (connection as SupportSQLiteConnection).db
+            db.query(
+                "SELECT url, lastReadPosition, lastReadOffset, volume FROM Chapter LIMIT 1"
+            ).use { c ->
+                c.moveToFirst()
+                assertTrue("chapter row lost", c.getString(0) == "https://book/1/ch/1")
+                assertTrue("lastReadPosition damaged", c.getInt(1) == 7)
+                assertTrue("lastReadOffset damaged", c.getInt(2) == 11)
+                assertTrue("volume damaged", c.getString(3) == "Vol.1")
+                assertTrue("videoPositionMs should be dropped", c.getColumnIndex("videoPositionMs") == -1)
+                assertTrue("videoDurationMs should be dropped", c.getColumnIndex("videoDurationMs") == -1)
+            }
+            db.query(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('ChapterPages', 'DownloadedPageChapter')"
+            ).use { c ->
+                assertTrue("legacy manga tables should be dropped", !c.moveToFirst())
+            }
+        }
+    }
 }

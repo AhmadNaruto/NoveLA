@@ -1,10 +1,12 @@
 package my.noveldokusha.scraper
 
 import androidx.annotation.StringRes
+import kotlinx.serialization.Serializable
 import my.noveldokusha.core.PagedList
 import my.noveldokusha.core.Response
 import my.noveldokusha.scraper.domain.BookResult
 
+@Serializable
 data class SearchGenre(val id: String, val genreName: String)
 
 interface DatabaseInterface {

@@ -14,13 +14,21 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import com.google.gson.Gson
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import my.noveldokusha.core.ExtensionManager
 import my.noveldokusha.core.isNovelContentType
+import my.noveldokusha.core.utils.parseJsonObjectMap
+import my.noveldokusha.core.utils.toJsonString
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.ExtensionInfoCached
 import my.noveldokusha.network.NetworkClient
@@ -126,67 +134,79 @@ class ExtensionsManagerViewModel @Inject constructor(
                 return@launch
             }
             try {
+                val noCacheHeaders = if (forceRefresh) mapOf("Cache-Control" to "no-cache") else null
                 val responseBody = withContext(Dispatchers.IO) {
-                    val response = if (forceRefresh) {
-                        httpClient.getWithHeaders(repoUrl, mapOf("Cache-Control" to "no-cache"))
+                    val response = if (noCacheHeaders != null) {
+                        httpClient.getWithHeaders(repoUrl, noCacheHeaders)
                     } else {
                         httpClient.get(repoUrl)
                     }
                     response.body.string()
                 }
-                val yaml     = Yaml()
                 @Suppress("UNCHECKED_CAST")
                 val repoIndex = withContext(Dispatchers.Default) {
-                    yaml.loadAs(responseBody, Map::class.java)
+                    Yaml().loadAs(responseBody, Map::class.java)
                 } as Map<String, Any>
 
                 @Suppress("UNCHECKED_CAST")
                 val languages = repoIndex["languages"] as Map<String, Map<String, Any>>
-                val allExt = mutableListOf<ExtensionInfo>()
+                val fetchSemaphore = Semaphore(6)
+                val allExt = coroutineScope {
+                    languages.entries.map { (langCode, langInfo) ->
+                        async {
+                            fetchSemaphore.withPermit {
+                                val list = mutableListOf<ExtensionInfo>()
+                                try {
+                                    val langUrl = langInfo["url"] as String
+                                    val langBody = withContext(Dispatchers.IO) {
+                                        val resp = if (noCacheHeaders != null) {
+                                            httpClient.getWithHeaders(langUrl, noCacheHeaders)
+                                        } else {
+                                            httpClient.get(langUrl)
+                                        }
+                                        resp.body.string()
+                                    }
+                                    @Suppress("UNCHECKED_CAST")
+                                    val langData = withContext(Dispatchers.Default) {
+                                        Yaml().loadAs(langBody, Map::class.java)
+                                    } as Map<String, Any>
 
-                languages.forEach { (langCode, langInfo) ->
-                    try {
-                        val langUrl = langInfo["url"] as String
-                        val langBody = withContext(Dispatchers.IO) {
-                            httpClient.get(langUrl).body.string()
+                                    @Suppress("UNCHECKED_CAST")
+                                    val sources = langData["sources"] as List<Map<String, Any>>
+                                    sources.forEach { src ->
+                                        val contentType = (src["content_type"] as? String).orEmpty()
+                                        if (!isNovelContentType(contentType)) return@forEach
+                                        val id = src["id"] as String
+                                        val installedVer = getInstalledVersion(id)
+                                        val remoteVer = src["version"] as? String ?: "1.0.0"
+                                        Timber.d("Processing extension: $id, installed: $installedVer, remote: $remoteVer")
+                                        list.add(
+                                            ExtensionInfo(
+                                                id               = id,
+                                                name             = src["name"] as? String ?: "Unknown",
+                                                description      = src.get("description") as? String ?: "",
+                                                author           = src.get("author") as? String ?: "",
+                                                version          = installedVer ?: remoteVer,
+                                                remoteVersion    = remoteVer,
+                                                codeUrl          = src["url"] as String,
+                                                iconUrl          = src["icon"] as String,
+                                                language         = langCode,
+                                                isInstalled      = installedVer != null,
+                                                isEnabled        = isEnabled(id),
+                                                isUpdateAvailable = isUpdateAvailable(remoteVer, installedVer),
+                                                contentType      = contentType
+                                            )
+                                        )
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Timber.w(e, "Failed to load language $langCode")
+                                }
+                                list
+                            }
                         }
-                        @Suppress("UNCHECKED_CAST")
-                        val langData = withContext(Dispatchers.Default) {
-                            yaml.loadAs(langBody, Map::class.java)
-                        } as Map<String, Any>
-
-                        @Suppress("UNCHECKED_CAST")
-                        val sources = langData["sources"] as List<Map<String, Any>>
-                        sources.forEach { src ->
-                            val contentType = (src["content_type"] as? String).orEmpty()
-                            if (!isNovelContentType(contentType)) return@forEach
-                            val id = src["id"] as String
-                            val installedVer = getInstalledVersion(id)
-                            val remoteVer = src["version"] as? String ?: "1.0.0"
-                            Timber.d("Processing extension: $id, installed: $installedVer, remote: $remoteVer")
-                            allExt.add(
-                                ExtensionInfo(
-                                    id               = id,
-                                    name             = src["name"] as? String ?: "Unknown",
-                                    description      = src.get("description") as? String ?: "",
-                                    author           = src.get("author") as? String ?: "",
-                                    version          = installedVer ?: remoteVer,
-                                    remoteVersion    = remoteVer,
-                                    codeUrl          = src["url"] as String,
-                                    iconUrl          = src["icon"] as String,
-                                    language         = langCode,
-                                    isInstalled      = installedVer != null,
-                                    isEnabled        = isEnabled(id),
-                                    isUpdateAvailable = isUpdateAvailable(remoteVer, installedVer),
-                                    contentType      = contentType
-                                )
-                            )
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Timber.w(e, "Failed to load language $langCode")
-                    }
+                    }.awaitAll().flatten()
                 }
 
                 cachedAvailableExtensions = allExt
@@ -331,7 +351,10 @@ class ExtensionsManagerViewModel @Inject constructor(
                 )
                 // Шаг 2б: Сохранить codeUrl и content_type в settings как JSON,
                 // чтобы LuaSourceLoader знал откуда перескачать при следующем запуске
-                val settingsJson = Gson().toJson(mapOf("codeUrl" to extInfo.codeUrl, "content_type" to extInfo.contentType))
+                val settingsJson = buildJsonObject {
+                    put("codeUrl", extInfo.codeUrl)
+                    put("content_type", extInfo.contentType)
+                }.toString()
                 extensionManager.updateExtensionSettings(extensionId, settingsJson)
 
                 Timber.d("Installed extension: ${extInfo.name}")
@@ -388,15 +411,14 @@ class ExtensionsManagerViewModel @Inject constructor(
         val raw = extensionManager.getExtensionSettings(extensionId) ?: return null
         if (raw.isBlank() || raw == "{}") return null
         return try {
-            @Suppress("UNCHECKED_CAST")
             if (raw.startsWith("{")) {
-                Gson().fromJson(raw, Map::class.java) as? Map<String, Any>
+                parseJsonObjectMap(raw)
             } else {
                 // Миграция со старого YAML-формата на JSON
+                @Suppress("UNCHECKED_CAST")
                 val legacy = Yaml().loadAs(raw, Map::class.java) as? Map<String, Any>
                 if (legacy != null) {
-                    val json = Gson().toJson(legacy)
-                    extensionManager.updateExtensionSettings(extensionId, json)
+                    extensionManager.updateExtensionSettings(extensionId, legacy.toJsonString())
                 }
                 legacy
             }
@@ -468,7 +490,10 @@ class ExtensionsManagerViewModel @Inject constructor(
             if (extensionManager.isExtensionInstalled(storageId)) {
                 // Идемпотентный реимпорт того же файла — обновляем скрипт без создания дубля.
                 luaSourceLoader.saveScript(storageId, finalCode)
-                val settingsJson = Gson().toJson(mapOf("sourceType" to "local", "content_type" to contentType))
+                val settingsJson = buildJsonObject {
+                    put("sourceType", "local")
+                    put("content_type", contentType)
+                }.toString()
                 extensionManager.updateExtensionSettings(storageId, settingsJson)
                 luaSourceProvider.reload()
                 return@withLock
@@ -494,7 +519,10 @@ class ExtensionsManagerViewModel @Inject constructor(
                 imageUrl = icon.ifBlank { null },
                 codeUrl = null
             )
-            val localSettings = Gson().toJson(mapOf("sourceType" to "local", "content_type" to contentType))
+            val localSettings = buildJsonObject {
+                put("sourceType", "local")
+                put("content_type", contentType)
+            }.toString()
             extensionManager.updateExtensionSettings(storageId, localSettings)
             luaSourceProvider.reload()
         }
@@ -566,10 +594,11 @@ class ExtensionsManagerViewModel @Inject constructor(
             imageUrl = newIcon.ifBlank { null },
             codeUrl = oldCodeUrl
         )
-        val settingsMap = mutableMapOf<String, Any>()
-        if (!oldCodeUrl.isNullOrBlank()) settingsMap["codeUrl"] = oldCodeUrl
-        settingsMap["content_type"] = newContentType
-        extensionManager.updateExtensionSettings(id, Gson().toJson(settingsMap))
+        val settingsJson = buildJsonObject {
+            if (!oldCodeUrl.isNullOrBlank()) put("codeUrl", oldCodeUrl)
+            put("content_type", newContentType)
+        }.toString()
+        extensionManager.updateExtensionSettings(id, settingsJson)
         luaSourceProvider.reload()
         closeLuaEditor()
     }

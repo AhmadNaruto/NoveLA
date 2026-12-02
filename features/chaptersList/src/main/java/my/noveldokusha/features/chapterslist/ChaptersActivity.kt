@@ -22,9 +22,8 @@ import javax.inject.Inject
 
 /**
  * Цель кнопки «Продолжить»: последняя глава, только пока она НЕ дочитана
- * (read == false) — иначе её повторное открытие навсегда осталось бы у конца
- * (saveVideoLastReadState пишет lastReadChapter при каждом сохранении);
- * далее первый непросмотренный эпизод, иначе первая глава по позиции.
+ * (read == false) — иначе её повторное открытие навсегда осталось бы у конца;
+ * далее первая непрочитанная глава, иначе первая глава по позиции.
  * Устаревший lastReadUrl (главы нет в списке, например после ре-синка)
  * считается отсутствующим. Порядок — по position независимо от порядка списка.
  */
@@ -130,16 +129,13 @@ class ChaptersActivity : BaseActivity() {
 
     private fun onOpenLastActiveChapter() {
         lifecycleScope.launch {
-            // Цель: последняя глава, пока не дочитана (resume позиции), иначе
-            // первый непросмотренный эпизод (для видео — основной сценарий),
-            // иначе первая глава; если цели нет — Bug1c: выходим молча.
+            // Цель: последняя глава, пока не дочитана (resume позиции),
+            // иначе первая непрочитанная или первая глава.
             val target = pickContinueChapter(
                 lastReadUrl = viewModel.getLastReadChapter(),
                 chapters = viewModel.state.chapters.map { it.chapter },
             )?.url ?: return@launch
 
-            // Дальше существующий путь: ReaderActivity → resolveGateType →
-            // для video-книг VideoPlayerActivity (позиция восстанавливается Task 9).
             openBookAtChapter(chapterUrl = target)
         }
     }

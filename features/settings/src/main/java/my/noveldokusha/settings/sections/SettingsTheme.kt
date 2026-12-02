@@ -21,10 +21,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BrightnessMedium
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.Nightlight
+import my.noveldokusha.coreui.icons.outlined.BrightnessMedium
+import my.noveldokusha.coreui.icons.outlined.DarkMode
+import my.noveldokusha.coreui.icons.outlined.LightMode
+import my.noveldokusha.coreui.icons.outlined.Nightlight
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme

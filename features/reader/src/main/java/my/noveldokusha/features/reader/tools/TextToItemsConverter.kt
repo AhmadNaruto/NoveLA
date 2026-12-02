@@ -6,12 +6,14 @@ import my.noveldokusha.core.models.RegexRule
 import my.noveldokusha.core.utils.STRIP_HTML_TAGS
 import my.noveldokusha.features.reader.domain.ImgEntry
 import my.noveldokusha.features.reader.domain.ReaderItem
-import org.jsoup.Jsoup
+import org.jsoup.nodes.Entities
 import timber.log.Timber
+import java.util.concurrent.ConcurrentHashMap
 
 private val IMG_TAG_REGEX = Regex("<img\\b", RegexOption.IGNORE_CASE)
+private val IMG_ATTR_REGEX = Regex("""([a-zA-Z_:][-a-zA-Z0-9_.:]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
 private val COLLAPSE_SPACES = Regex("[ ]+")
-private val PARAGRAPH_BREAK = Regex("\\n\\s*\\n")
+private val compiledRegexCache = ConcurrentHashMap<String, Regex>()
 
 internal suspend fun textToItemsConverter(
     chapterUrl: String,
@@ -113,14 +115,22 @@ private fun extractImgTag(text: String): Pair<String, Float>? {
     val endIdx = text.indexOf('>')
     if (endIdx < 0) return null
     val tag = text.substring(0, endIdx + 1)
-    return try {
-        val img = Jsoup.parse(tag).selectFirst("img") ?: return null
-        val src = (img.attr("src").ifBlank { img.attr("data-src") }).takeIf { it.isNotBlank() } ?: return null
-        val yrel = img.attr("yrel").toFloatOrNull()?.takeIf { it >= 0.01f } ?: 1.45f
-        Pair(src, yrel)
-    } catch (_: Exception) {
-        null
+    var src: String? = null
+    var dataSrc: String? = null
+    var yrelRaw: String? = null
+    for (match in IMG_ATTR_REGEX.findAll(tag)) {
+        val name = match.groupValues[1]
+        val value = match.groupValues[2].ifEmpty { match.groupValues[3].ifEmpty { match.groupValues[4] } }
+        when {
+            name.equals("src", ignoreCase = true) -> src = value
+            name.equals("data-src", ignoreCase = true) -> dataSrc = value
+            name.equals("yrel", ignoreCase = true) -> yrelRaw = value
+        }
     }
+    val rawSrc = (src?.takeIf { it.isNotBlank() } ?: dataSrc?.takeIf { it.isNotBlank() }) ?: return null
+    val resolvedSrc = if (rawSrc.contains('&')) Entities.unescape(rawSrc) else rawSrc
+    val yrel = yrelRaw?.toFloatOrNull()?.takeIf { it >= 0.01f } ?: 1.45f
+    return Pair(resolvedSrc, yrel)
 }
 
 private fun buildBodyItems(
@@ -273,9 +283,14 @@ private fun countQuotes(str: String, quotes: Set<Char>): Int = str.count { it in
 
 internal fun applyUserRegexRules(text: String, rules: List<RegexRule>): String {
     var result = text
-    rules.filter { it.isEnabled }.forEach { rule ->
+    for (rule in rules) {
+        if (!rule.isEnabled) continue
         try {
-            val regex = Regex(rule.effectivePattern)
+            val pattern = rule.effectivePattern
+            val regex = compiledRegexCache.getOrPut(pattern) {
+                if (compiledRegexCache.size > 64) compiledRegexCache.clear()
+                Regex(pattern)
+            }
             result = result.replace(regex, rule.replacement)
         } catch (e: Exception) {
             println("Failed to apply user regex rule: ${e.message}, pattern: ${rule.effectivePattern}")

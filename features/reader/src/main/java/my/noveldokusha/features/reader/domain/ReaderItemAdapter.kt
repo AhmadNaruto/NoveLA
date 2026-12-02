@@ -24,8 +24,6 @@ import android.widget.ArrayAdapter
 import android.widget.TextView
 import androidx.appcompat.content.res.AppCompatResources
 import timber.log.Timber
-import androidx.constraintlayout.widget.ConstraintLayout
-import androidx.core.view.updateLayoutParams
 import coil3.load
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
@@ -87,6 +85,92 @@ internal class ReaderItemAdapter(
     private val currentManualHighlight: () -> HighlightPosition? = { null },
 ) : ArrayAdapter<ReaderItem>(ctx, 0, list) {
     private val appFileResolver = AppFileResolver(ctx)
+    private val displayMetrics = ctx.resources.displayMetrics
+
+    // Cached typography & layout values to avoid per-bind allocations while scrolling
+    private var cachedSpacingDp = Float.NaN
+    private var cachedPaddingVerticalPx = 0
+    private var cachedMarginLeftDp = Float.NaN
+    private var cachedMarginLeftPx = 0
+    private var cachedMarginRightDp = Float.NaN
+    private var cachedMarginRightPx = 0
+    private var cachedMarginTopDp = Float.NaN
+    private var cachedMarginTopPx = 0
+    private var cachedMarginBottomDp = Float.NaN
+    private var cachedMarginBottomPx = 0
+
+    private var cachedBaseTypeface: Typeface? = null
+    private var cachedTypefaceStyle = -1
+    private var cachedStyledTypeface: Typeface? = null
+
+    private var cachedTextColorHex: String? = null
+    private var cachedTextColorInt: Int? = null
+    private var cachedHighlightHex: String? = null
+    private var cachedHighlightColorInt: Int = DEFAULT_HIGHLIGHT_COLOR
+
+    private fun dpToPx(dp: Float): Int = android.util.TypedValue.applyDimension(
+        android.util.TypedValue.COMPLEX_UNIT_DIP,
+        dp,
+        displayMetrics
+    ).toInt()
+
+    private fun resolveStyledTypeface(base: Typeface, style: Int): Typeface {
+        if (style == Typeface.NORMAL) return base
+        if (cachedBaseTypeface === base && cachedTypefaceStyle == style) {
+            cachedStyledTypeface?.let { return it }
+        }
+        return Typeface.create(base, style).also {
+            cachedBaseTypeface = base
+            cachedTypefaceStyle = style
+            cachedStyledTypeface = it
+        }
+    }
+
+    private fun resolvePaddingVerticalPx(): Int {
+        val dp = currentParagraphSpacing()
+        if (dp != cachedSpacingDp) {
+            cachedSpacingDp = dp
+            cachedPaddingVerticalPx = dpToPx(dp)
+        }
+        return cachedPaddingVerticalPx
+    }
+
+    private fun resolveMarginLeftPx(): Int {
+        val dp = currentMarginLeft()
+        if (dp != cachedMarginLeftDp) {
+            cachedMarginLeftDp = dp
+            cachedMarginLeftPx = dpToPx(dp)
+        }
+        return cachedMarginLeftPx
+    }
+
+    private fun resolveMarginRightPx(): Int {
+        val dp = currentMarginRight()
+        if (dp != cachedMarginRightDp) {
+            cachedMarginRightDp = dp
+            cachedMarginRightPx = dpToPx(dp)
+        }
+        return cachedMarginRightPx
+    }
+
+    private fun resolveMarginTopPx(): Int {
+        val dp = currentMarginTop()
+        if (dp != cachedMarginTopDp) {
+            cachedMarginTopDp = dp
+            cachedMarginTopPx = dpToPx(dp)
+        }
+        return cachedMarginTopPx
+    }
+
+    private fun resolveMarginBottomPx(): Int {
+        val dp = currentMarginBottom()
+        if (dp != cachedMarginBottomDp) {
+            cachedMarginBottomDp = dp
+            cachedMarginBottomPx = dpToPx(dp)
+        }
+        return cachedMarginBottomPx
+    }
+
     override fun getCount() = super.getCount() + 2
     override fun getItem(position: Int): ReaderItem = when (position) {
         0 -> topPadding
@@ -187,13 +271,15 @@ internal class ReaderItemAdapter(
         // ponytail: helper — apply 6 text-formatting features to a TextView
         fun applyBodyFormatting(textView: TextView) {
             val base = currentTypeface()
+            val bold = currentTextBold()
+            val italic = currentTextItalic()
             val style = when {
-                currentTextBold() && currentTextItalic() -> Typeface.BOLD_ITALIC
-                currentTextBold() -> Typeface.BOLD
-                currentTextItalic() -> Typeface.ITALIC
+                bold && italic -> Typeface.BOLD_ITALIC
+                bold -> Typeface.BOLD
+                italic -> Typeface.ITALIC
                 else -> Typeface.NORMAL
             }
-            textView.typeface = if (style == Typeface.NORMAL) base else Typeface.create(base, style)
+            textView.typeface = resolveStyledTypeface(base, style)
             textView.paintFlags = if (currentTextUnderline()) textView.paintFlags or Paint.UNDERLINE_TEXT_FLAG else textView.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
             if (currentTextShadow()) textView.setShadowLayer(1f, 1f, 1f, 0x66000000.toInt()) else textView.setShadowLayer(0f, 0f, 0f, 0)
             textView.paint.isAntiAlias = currentTextSmooth()
@@ -229,6 +315,16 @@ internal class ReaderItemAdapter(
             }
         }
 
+        val fontSize = currentFontSize()
+        val lineHeight = currentLineHeight()
+        val letterSpacing = currentLetterSpacing()
+        val textColorHex = currentTextColor()
+        val paddingVertical = resolvePaddingVerticalPx()
+        val marginLeft = resolveMarginLeftPx()
+        val marginRight = resolveMarginRightPx()
+        val marginTop = resolveMarginTopPx()
+        val marginBottom = resolveMarginBottomPx()
+
         if (parallelEnabled) {
             val orderTranslationFirst = currentParallelOrder() == "TRANSLATION_FIRST"
 
@@ -242,21 +338,22 @@ internal class ReaderItemAdapter(
             }
 
             bind.bodyTranslated.text = displayPrimary
-            bind.bodyTranslated.textSize = currentFontSize()
+            bind.bodyTranslated.textSize = fontSize
             applyBodyFormatting(bind.bodyTranslated)
             bind.bodyTranslated.updateTextSelectability()
-            bind.bodyTranslated.setLineSpacing(0f, currentLineHeight())
-            bind.bodyTranslated.letterSpacing = currentLetterSpacing()
-            applyTextColor(bind.bodyTranslated, currentTextColor())
+            bind.bodyTranslated.setLineSpacing(0f, lineHeight)
+            bind.bodyTranslated.letterSpacing = letterSpacing
+            applyTextColor(bind.bodyTranslated, textColorHex)
 
             bind.bodyOriginal.text = secondaryText
-            bind.bodyOriginal.textSize = currentFontSize() * 0.85f
+            bind.bodyOriginal.textSize = fontSize * 0.85f
             applyBodyFormatting(bind.bodyOriginal)
             bind.bodyOriginal.updateTextSelectability()
-            bind.bodyOriginal.setLineSpacing(0f, currentLineHeight())
-            bind.bodyOriginal.letterSpacing = currentLetterSpacing()
-            applyTextColor(bind.bodyOriginal, currentTextColor())
+            bind.bodyOriginal.setLineSpacing(0f, lineHeight)
+            bind.bodyOriginal.letterSpacing = letterSpacing
+            applyTextColor(bind.bodyOriginal, textColorHex)
             bind.bodyOriginal.visibility = View.VISIBLE
+            bind.bodyOriginal.setPadding(marginLeft, marginTop + paddingVertical, marginRight, marginBottom + paddingVertical)
         } else {
             val displayText = if (isTtsActiveItem && currentTtsHighlightEnabled()) {
                 applyWordHighlight(item.textToDisplay, currentTtsHighlightColor())
@@ -265,29 +362,20 @@ internal class ReaderItemAdapter(
             }
 
             bind.bodyTranslated.text = displayText
-            bind.bodyTranslated.textSize = currentFontSize()
+            bind.bodyTranslated.textSize = fontSize
             applyBodyFormatting(bind.bodyTranslated)
             bind.bodyTranslated.updateTextSelectability()
-            bind.bodyTranslated.setLineSpacing(0f, currentLineHeight())
-            bind.bodyTranslated.letterSpacing = currentLetterSpacing()
-            applyTextColor(bind.bodyTranslated, currentTextColor())
+            bind.bodyTranslated.setLineSpacing(0f, lineHeight)
+            bind.bodyTranslated.letterSpacing = letterSpacing
+            applyTextColor(bind.bodyTranslated, textColorHex)
 
-            applyBodyFormatting(bind.bodyOriginal)
-            bind.bodyOriginal.visibility = View.GONE
+            if (bind.bodyOriginal.visibility != View.GONE) {
+                bind.bodyOriginal.visibility = View.GONE
+            }
         }
 
         bind.root.background = getItemReadingStateBackground(item)
-        val paddingVertical = android.util.TypedValue.applyDimension(
-            android.util.TypedValue.COMPLEX_UNIT_DIP,
-            currentParagraphSpacing(),
-            ctx.resources.displayMetrics
-        ).toInt()
-        val marginLeft = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, currentMarginLeft(), ctx.resources.displayMetrics).toInt()
-        val marginRight = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, currentMarginRight(), ctx.resources.displayMetrics).toInt()
-        val marginTop = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, currentMarginTop(), ctx.resources.displayMetrics).toInt()
-        val marginBottom = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, currentMarginBottom(), ctx.resources.displayMetrics).toInt()
         bind.bodyTranslated.setPadding(marginLeft, marginTop + paddingVertical, marginRight, marginBottom + paddingVertical)
-        bind.bodyOriginal.setPadding(marginLeft, marginTop + paddingVertical, marginRight, marginBottom + paddingVertical)
 
         when (item.location) {
             ReaderItem.Location.FIRST -> onChapterStartVisible(item.chapterUrl)
@@ -303,9 +391,7 @@ internal class ReaderItemAdapter(
             else -> ActivityReaderListItemImageBinding.bind(convertView)
         }
 
-        bind.image.updateLayoutParams<ConstraintLayout.LayoutParams> {
-            dimensionRatio = "1:${item.image.yrel}"
-        }
+        bind.image.heightToWidthRatio = item.image.yrel
 
         bind.image.tag = null
 
@@ -443,7 +529,13 @@ internal class ReaderItemAdapter(
 
     private fun TextView.updateTextSelectability() {
         val selectableText = currentTextSelectability()
-        setTextIsSelectable(selectableText)
+        val previous = getTag(R.id.reader_orig_selectability) as? Boolean
+        if (previous == selectableText) return
+
+        setTag(R.id.reader_orig_selectability, selectableText)
+        if (isTextSelectable != selectableText) {
+            setTextIsSelectable(selectableText)
+        }
         if (selectableText) {
             // Добавляем пункт "Поиск в браузере" в меню выделения текста
             if (customSelectionActionModeCallback == null) {
@@ -481,8 +573,25 @@ internal class ReaderItemAdapter(
         }
     }
 
-    private fun parseTextColor(hex: String): Int? =
-        runCatching { android.graphics.Color.parseColor("#$hex") }.getOrNull()
+    private fun parseTextColor(hex: String): Int? {
+        if (cachedTextColorHex == hex) return cachedTextColorInt
+        val parsed = if (hex.isNotEmpty()) runCatching { android.graphics.Color.parseColor("#$hex") }.getOrNull() else null
+        cachedTextColorHex = hex
+        cachedTextColorInt = parsed
+        return parsed
+    }
+
+    private fun resolveHighlightColor(highlightColorHex: String): Int {
+        if (cachedHighlightHex == highlightColorHex) return cachedHighlightColorInt
+        val parsed = try {
+            android.graphics.Color.parseColor("#$highlightColorHex")
+        } catch (_: Exception) {
+            DEFAULT_HIGHLIGHT_COLOR
+        }
+        cachedHighlightHex = highlightColorHex
+        cachedHighlightColorInt = parsed
+        return parsed
+    }
 
     private fun applyTextColor(tv: TextView, colorHex: String) {
         if (tv.getTag(R.id.reader_orig_color) == null) {
@@ -500,11 +609,7 @@ internal class ReaderItemAdapter(
         if (!currentTtsHighlightEnabled() || text.isBlank()) return text
         val range = currentSpokenWordRange()
         if (range == null || range.first >= text.length) return text
-        val color = try {
-            android.graphics.Color.parseColor("#$highlightColorHex")
-        } catch (_: Exception) {
-            android.graphics.Color.parseColor("#FFFF6D00")
-        }
+        val color = resolveHighlightColor(highlightColorHex)
         val spannable = SpannableString(text)
         val start = range.first.coerceIn(0, text.length)
         val end = (range.last + 1).coerceIn(0, text.length)
@@ -573,10 +678,17 @@ internal class ReaderItemAdapter(
 
     companion object {
         private const val MENU_ID_SEARCH_WEB = 9999
+        private const val DEFAULT_HIGHLIGHT_COLOR = 0xFFFF6D00.toInt()
     }
 }
 
-private class RoundedBackgroundSpan(private val color: Int) : ReplacementSpan() {
+private class RoundedBackgroundSpan(color: Int) : ReplacementSpan() {
+    private val rect = RectF()
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = (color and 0x00FFFFFF) or (0x80 shl 24)
+        style = Paint.Style.FILL
+    }
+
     override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
         return paint.measureText(text, start, end).toInt()
     }
@@ -585,14 +697,10 @@ private class RoundedBackgroundSpan(private val color: Int) : ReplacementSpan() 
         val textWidth = paint.measureText(text, start, end)
         val fm = paint.fontMetricsInt
         val pad = 3f
-        val rect = RectF(
+        rect.set(
             x, (y + fm.ascent).toFloat() - pad,
             x + textWidth, (y + fm.descent).toFloat() + pad
         )
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = (this@RoundedBackgroundSpan.color and 0x00FFFFFF) or (0x80 shl 24)
-            style = Paint.Style.FILL
-        }
         canvas.drawRoundRect(rect, 6f, 6f, bgPaint)
         canvas.drawText(text, start, end, x, y.toFloat(), paint)
     }

@@ -18,7 +18,7 @@ dependencies {
     implementation(libs.timber)
     implementation(libs.compose.androidx.activity)
     implementation(libs.compose.material3.android)
-    implementation(libs.compose.androidx.material.icons.extended)
+    implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.compose.coil)
 
     testImplementation(libs.test.junit)

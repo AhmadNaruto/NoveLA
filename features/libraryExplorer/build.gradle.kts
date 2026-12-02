@@ -22,7 +22,7 @@ dependencies {
     implementation(libs.compose.androidx.activity)
     implementation(libs.compose.material3.android)
     implementation(libs.compose.androidx.lifecycle.viewmodel)
-    implementation(libs.compose.androidx.material.icons.extended)
+    implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.compose.coil)
     implementation(libs.coil.network.okhttp)
     implementation(libs.compose.lazyColumnScrollbar)

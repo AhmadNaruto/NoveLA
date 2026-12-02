@@ -1,10 +1,12 @@
 package my.noveldokusha
 
-import com.google.gson.Gson
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import my.noveldokusha.core.Extension
 import my.noveldokusha.core.ExtensionManager
+import my.noveldokusha.core.utils.parseJsonObjectMap
 import my.noveldokusha.feature.local_database.AppDatabase
 import my.noveldokusha.scraper.configs.HtmlSelectors
 import my.noveldokusha.scraper.isValidExtensionId
@@ -47,7 +49,7 @@ class ExtensionRepository @Inject constructor(
         try {
             check(isValidExtensionId(id)) { "Invalid extension id: $id" }
             val settingsJson = if (!codeUrl.isNullOrBlank()) {
-                Gson().toJson(mapOf("codeUrl" to codeUrl))
+                buildJsonObject { put("codeUrl", codeUrl) }.toString()
             } else {
                 """{"sourceType": "local"}"""
             }
@@ -115,9 +117,8 @@ class ExtensionRepository @Inject constructor(
     private fun my.noveldokusha.feature.local_database.tables.Extension.toCoreExtension(): Extension {
         val contentType = try {
             val settings = this.settings
-            if (!settings.isNullOrBlank() && settings.startsWith("{")) {
-                @Suppress("UNCHECKED_CAST")
-                val map = Gson().fromJson(settings, Map::class.java) as? Map<String, Any>
+            if (settings.isNotBlank() && settings.startsWith("{")) {
+                val map = parseJsonObjectMap(settings)
                 map?.get("content_type")?.toString() ?: ""
             } else ""
         } catch (e: Exception) { "" }

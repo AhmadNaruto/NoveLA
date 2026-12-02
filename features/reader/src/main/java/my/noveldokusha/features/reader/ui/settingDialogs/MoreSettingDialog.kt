@@ -14,8 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Highlight
-import androidx.compose.material.icons.outlined.FormatPaint
+import my.noveldokusha.coreui.icons.outlined.Highlight
+import my.noveldokusha.coreui.icons.outlined.FormatPaint
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon

@@ -50,6 +50,8 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
         @Volatile
         var appContext: Context? = null
 
+        private val crashHandlerInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
+
         fun appendStartupLog(msg: String) {
             if (!BuildConfig.DEBUG) return
             val line = "${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())} $msg\n"
@@ -103,10 +105,13 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
 
     init {
         appendStartupLog("App.init: class instance initialized")
-        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            writeCrashLog(throwable, thread.name)
-            defaultHandler?.uncaughtException(thread, throwable)
+        if (crashHandlerInstalled.compareAndSet(false, true)) {
+            val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                writeCrashLog(throwable, thread.name)
+                runCatching { Timber.e(throwable, "FATAL uncaught on ${thread.name}") }
+                defaultHandler?.uncaughtException(thread, throwable)
+            }
         }
     }
 
@@ -157,26 +162,16 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
         Timber.plant(FileTree(logFile))
 
         // Заголовок сессии: к какому билду относится лог.
-        // Пишем напрямую в файл — Timber.i вырезается R8 из релизного dex.
-        runCatching {
-            val buildType = if (BuildConfig.DEBUG) "debug" else "release"
-            logFile.appendText(
-                "=== ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())} " +
-                    "app start ${BuildConfig.VERSION_NAME}-$buildType (${BuildConfig.GIT_COMMIT_HASH}) " +
-                    "API${Build.VERSION.SDK_INT} ${Build.MANUFACTURER} ${Build.MODEL} ===\n"
-            )
-        }
-
-        // Ловим незахваченные исключения: пишем краш в app.log перед смертью процесса
-        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            writeCrashLog(throwable, thread.name)
-            try {
-                Timber.e(throwable, "FATAL uncaught on ${thread.name}")
-            } catch (_: Exception) {
-                // логирование не должно помешать дефолтному обработчику
+        // Пишем в фоне напрямую в файл — Timber.i вырезается R8 из релизного dex.
+        val sessionHeader =
+            "=== ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())} " +
+                "app start ${BuildConfig.VERSION_NAME}-${if (BuildConfig.DEBUG) "debug" else "release"} " +
+                "(${BuildConfig.GIT_COMMIT_HASH}) API${Build.VERSION.SDK_INT} ${Build.MANUFACTURER} ${Build.MODEL} ===\n"
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching {
+                logFile.parentFile?.mkdirs()
+                logFile.appendText(sessionHeader)
             }
-            defaultHandler?.uncaughtException(thread, throwable)
         }
         appendStartupLog("App.onCreate finished successfully")
     }
@@ -188,20 +183,22 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
             .maxSizeBytes(AppCacheConfig.IMAGE_DISK_CACHE_BYTES)
             .build()
 
+        val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val isLowRamDevice = activityManager.isLowRamDevice
+        val memoryCachePercent = if (isLowRamDevice) 0.12 else AppCacheConfig.IMAGE_MEMORY_CACHE_PERCENT
+        val decoderParallelism = if (isLowRamDevice) 2 else 3
+
         val memoryCache = coil3.memory.MemoryCache.Builder()
-            .maxSizePercent(context, AppCacheConfig.IMAGE_MEMORY_CACHE_PERCENT) // ponytail: 25% — стандарт для сетевых грид-приложений (Mihon=20%, Coil Sample=25%)
+            .maxSizePercent(context, memoryCachePercent)
             .build()
 
         val animatorDurationScale = Settings.Global.getFloat(
             contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f
         )
 
-        val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val isLowRamDevice = activityManager.isLowRamDevice
-
         val sharedBuilder = ImageLoader.Builder(context)
             .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(8))
-            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(3))
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(decoderParallelism))
             .memoryCache(memoryCache)
             .diskCache(diskCache)
             .diskCachePolicy(coil3.request.CachePolicy.ENABLED)
@@ -271,8 +268,8 @@ private object RevalidatingCacheStrategy : CacheStrategy {
 
     // Тело, которое не декодируется как картинка и потому отравляет кэш:
     // 1) text/* — заглушка CDN/блокировка (text/html, text/plain и прочие);
-    // 2) image/avif — CDN отдаёт AVIF только по Accept с image/avif, а на устройстве
-    //    HeifDecoderImpl его не декодирует ("videoFrame is a nullptr"), ретрай читает
+    // 2) image/avif — CDN отдаёт AVIF только по Accept с image/avif, а системный
+    //    HeifDecoderImpl на некоторых устройствах не декодирует его, ретрай читает
     //    ту же immutable-запись и вечно падает.
     private fun NetworkResponse.isUnusableBody(): Boolean {
         val contentType = headers["content-type"]?.substringBefore(';')?.trim() ?: return false

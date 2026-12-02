@@ -1,7 +1,7 @@
 package my.noveldokusha.network
 
-import com.google.gson.Gson
 import my.noveldokusha.core.AppCacheConfig
+import my.noveldokusha.core.utils.toJsonString
 import okhttp3.CacheControl
 import okhttp3.FormBody
 import okhttp3.Headers
@@ -15,7 +15,6 @@ private val DEFAULT_CACHE_CONTROL =
     CacheControl.Builder().maxAge(AppCacheConfig.HTTP_MAX_AGE_SECONDS, TimeUnit.SECONDS).build()
 private val DEFAULT_HEADERS = Headers.Builder().build()
 private val DEFAULT_BODY: RequestBody = FormBody.Builder().build()
-private val GSON = Gson()
 
 fun Request.Builder.postPayload(scope: FormBody.Builder.() -> Unit): Request.Builder {
     val builder = FormBody.Builder()
@@ -24,7 +23,7 @@ fun Request.Builder.postPayload(scope: FormBody.Builder.() -> Unit): Request.Bui
 }
 
 fun Request.Builder.postJson(data: Map<String, Any>): Request.Builder {
-    val json = GSON.toJson(data)
+    val json = data.toJsonString()
     val body = json.toRequestBody("application/json; charset=UTF-8".toMediaType())
     return post(body)
 }

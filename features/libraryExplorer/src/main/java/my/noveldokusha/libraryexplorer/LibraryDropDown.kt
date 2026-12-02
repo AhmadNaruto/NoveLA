@@ -2,8 +2,8 @@ package my.noveldokusha.libraryexplorer
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.Checklist
+import my.noveldokusha.coreui.icons.automirrored.filled.Sort
+import my.noveldokusha.coreui.icons.filled.Checklist
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text

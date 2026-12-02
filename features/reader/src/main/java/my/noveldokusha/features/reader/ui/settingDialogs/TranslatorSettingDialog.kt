@@ -17,16 +17,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowRightAlt
+import my.noveldokusha.coreui.icons.automirrored.filled.ArrowRightAlt
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ViewColumn
-import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.ViewColumn
+import my.noveldokusha.coreui.icons.filled.ViewColumn
+import my.noveldokusha.coreui.icons.outlined.AutoStories
+import my.noveldokusha.coreui.icons.outlined.Block
+import my.noveldokusha.coreui.icons.outlined.Extension
+import my.noveldokusha.coreui.icons.outlined.Public
+import my.noveldokusha.coreui.icons.outlined.ViewColumn
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Psychology
+import my.noveldokusha.coreui.icons.outlined.Psychology
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard

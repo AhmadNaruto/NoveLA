@@ -210,9 +210,8 @@ class LibraryBooksRepository @Inject constructor(
                 if (!existing.inLibrary && existing.rating.isBlank() && !rating.isNullOrBlank()) {
                     libraryDao.updateRating(existing.url, rating)
                 }
-                // Дозаполняем метку контента при добавлении в библиотеку: Lua-источники
-                // знают формат (NOVEL/MANGA/COMIC), а старая не-library строка могла
-                // сохраниться с пустой меткой до появления колонки.
+                // Дозаполняем метку контента при добавлении в библиотеку: старая
+                // не-library строка могла сохраниться с пустой меткой.
                 if (!existing.inLibrary && existing.contentType.isBlank() && contentType.isNotBlank()) {
                     libraryDao.updateContentType(existing.url, contentType)
                 }

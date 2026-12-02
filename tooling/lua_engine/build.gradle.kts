@@ -4,6 +4,7 @@ plugins {
 
 android {
     namespace = "com.github.anaruto.lua"
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         consumerProguardFiles("consumer-rules.pro")

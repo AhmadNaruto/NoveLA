@@ -3,8 +3,6 @@
 package my.noveldokusha.scraper
 
 import android.content.Context
-import com.google.gson.Gson
-import com.google.gson.JsonParser
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -33,6 +31,11 @@ import org.yaml.snakeyaml.Yaml
 import androidx.core.os.ConfigurationCompat
 import timber.log.Timber
 import my.noveldokusha.core.atomicWrite
+import my.noveldokusha.core.utils.AppJson
+import my.noveldokusha.core.utils.parseJsonObjectMap
+import my.noveldokusha.core.utils.toAny
+import my.noveldokusha.core.utils.toJsonElement
+import my.noveldokusha.core.utils.toJsonString
 import java.io.File
 import java.net.InetAddress
 import java.net.URI
@@ -55,7 +58,6 @@ class LuaEngine @Inject constructor(
     @ApplicationContext private val context: Context,
     private val networkClient: NetworkClient
 ) {
-    private val gson = Gson()
     private val luaPrefs by lazy { context.getSharedPreferences("lua_preferences", Context.MODE_PRIVATE) }
     val currentSourceId = ThreadLocal<String?>()
 
@@ -802,7 +804,7 @@ class LuaEngine @Inject constructor(
             val prefs = context.getSharedPreferences("lua_localStorage", Context.MODE_PRIVATE)
             val json = prefs.getString(host, null) ?: return LuaValue.NIL
             return try {
-                val map = gson.fromJson(json, Map::class.java)
+                val map = parseJsonObjectMap(json) ?: return LuaValue.NIL
                 val value = map[key] as? String ?: return LuaValue.NIL
                 LuaValue.valueOf(value)
             } catch (_: Exception) { LuaValue.NIL }
@@ -1138,13 +1140,13 @@ class LuaEngine @Inject constructor(
 
     private inner class JsonParseFunction : OneArgFunction() {
         override fun call(arg: LuaValue): LuaValue = try {
-            convertToLua(gson.fromJson(arg.checkjstring(), Any::class.java))
+            convertToLua(AppJson.parseToJsonElement(arg.checkjstring()).toAny())
         } catch (e: Exception) { Timber.e(e, "json_parse"); LuaValue.NIL }
     }
 
     private inner class JsonStringifyFunction : OneArgFunction() {
         override fun call(arg: LuaValue): LuaValue = try {
-            LuaValue.valueOf(gson.toJson(convertFromLua(arg)))
+            LuaValue.valueOf(convertFromLua(arg).toJsonElement().toString())
         } catch (e: Exception) { Timber.e(e, "json_stringify"); LuaValue.NIL }
     }
 
@@ -1426,14 +1428,14 @@ class LuaSourceLoader @Inject constructor(
         }
         if (raw.isNullOrBlank() || raw == "{}") return null
         return try {
-            @Suppress("UNCHECKED_CAST")
             if (raw.startsWith("{")) {
-                Gson().fromJson(raw, Map::class.java) as? Map<String, Any>
+                parseJsonObjectMap(raw)
             } else {
                 // Миграция со старого YAML-формата на JSON
+                @Suppress("UNCHECKED_CAST")
                 val legacy = Yaml().loadAs(raw, Map::class.java) as? Map<String, Any>
                 if (legacy != null) {
-                    extensionRepository.updateExtensionSettings(ext.id, Gson().toJson(legacy))
+                    extensionRepository.updateExtensionSettings(ext.id, legacy.toJsonString())
                 }
                 legacy
             }

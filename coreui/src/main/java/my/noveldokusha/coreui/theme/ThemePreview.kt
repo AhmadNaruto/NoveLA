@@ -10,10 +10,10 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.outlined.DataThresholding
-import androidx.compose.material.icons.outlined.LooksOne
+import my.noveldokusha.coreui.icons.outlined.DataThresholding
+import my.noveldokusha.coreui.icons.outlined.LooksOne
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.TwoWheeler
+import my.noveldokusha.coreui.icons.outlined.TwoWheeler
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Button

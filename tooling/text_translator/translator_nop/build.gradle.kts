@@ -15,10 +15,7 @@ dependencies {
     // OkHttp for Gemini API calls
     implementation(libs.okhttp)
 
-    // Gson for JSON parsing in TranslationManagerGooglePA
-    implementation(libs.gson)
-
-    // kotlinx.serialization (JsonElement API used by TranslationManagerGoogleFree / PromptPreset)
+    // kotlinx.serialization (JsonElement API used by translators / PromptPreset)
     implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.timber)

@@ -2,8 +2,6 @@ package my.noveldokusha.text_translator
 
 import androidx.compose.runtime.mutableStateListOf
 import timber.log.Timber
-import com.google.gson.Gson
-import com.google.gson.JsonParser
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -13,7 +11,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import my.noveldokusha.core.appPreferences.AppPreferences
+import my.noveldokusha.core.utils.AppJson
 import my.noveldokusha.network.ScraperNetworkClient
 import my.noveldokusha.network.interceptors.resolveUserAgent
 import my.noveldokusha.text_translator.domain.GOOGLE_TRANSLATE_LANGUAGES
@@ -36,7 +39,6 @@ class TranslationManagerGooglePA(
     private val networkClient: ScraperNetworkClient
 ) : TranslationManager {
 
-    private val gson = Gson()
     private val client get() = networkClient.client
 
     override val available = true
@@ -147,8 +149,15 @@ class TranslationManagerGooglePA(
 
     private suspend fun checkKey(key: String): Boolean = withContext(Dispatchers.IO) {
         try {
-            val payload = listOf(listOf("<p>test</p>", "en", "en"), "wt_lib")
-            val body = gson.toJson(payload).toRequestBody("application/json+protobuf".toMediaType())
+            val payload = buildJsonArray {
+                add(buildJsonArray {
+                    add("<p>test</p>")
+                    add("en")
+                    add("en")
+                })
+                add("wt_lib")
+            }.toString()
+            val body = payload.toRequestBody("application/json+protobuf".toMediaType())
             val request = Request.Builder()
                 .url(translateUrl)
                 .addHeader("X-Goog-Api-Key", key)
@@ -378,9 +387,15 @@ class TranslationManagerGooglePA(
         targetLang: String,
         apiKey: String
     ): String = withContext(Dispatchers.IO) {
-        val payload = listOf(listOf(html, sourceLang, targetLang), "wt_lib")
-        val requestBody = gson.toJson(payload)
-            .toRequestBody("application/json+protobuf".toMediaType())
+        val payload = buildJsonArray {
+            add(buildJsonArray {
+                add(html)
+                add(sourceLang)
+                add(targetLang)
+            })
+            add("wt_lib")
+        }.toString()
+        val requestBody = payload.toRequestBody("application/json+protobuf".toMediaType())
 
         val request = Request.Builder()
             .url(translateUrl)
@@ -399,8 +414,8 @@ class TranslationManagerGooglePA(
 
         val body = readBodyOrThrow(response, "Google PA")
         try {
-            val arr = JsonParser.parseString(body).asJsonArray
-            arr.get(0).asJsonArray.get(0).asString
+            val arr = AppJson.parseToJsonElement(body).jsonArray
+            arr[0].jsonArray[0].jsonPrimitive.content
         } catch (e: Exception) {
             Timber.e( "translateHtml: parse error — ${e.message}")
             throw IllegalStateException("Google PA: Failed to parse response — ${e.message}")

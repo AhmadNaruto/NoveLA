@@ -1,14 +1,14 @@
 package my.noveldokusha.features.chapterslist
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.AltRoute
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Image
+import my.noveldokusha.coreui.icons.automirrored.filled.AltRoute
+import my.noveldokusha.coreui.icons.filled.CloudDownload
+import my.noveldokusha.coreui.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Public
+import my.noveldokusha.coreui.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.outlined.DeleteSweep
+import my.noveldokusha.coreui.icons.outlined.DeleteSweep
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text

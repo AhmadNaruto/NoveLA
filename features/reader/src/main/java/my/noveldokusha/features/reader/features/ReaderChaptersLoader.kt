@@ -1056,8 +1056,8 @@ internal class ReaderChaptersLoader(
     }
 
     companion object {
-        private const val WINDOW_AHEAD = 10
-        private const val WINDOW_BEHIND = 10
+        private const val WINDOW_AHEAD = 4
+        private const val WINDOW_BEHIND = 3
         private val ERROR_DETAIL_PATTERN = Regex(""":\d+\s+(\[?\w.*?)$""", RegexOption.DOT_MATCHES_ALL)
     }
 }

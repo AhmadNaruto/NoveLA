@@ -435,6 +435,22 @@ internal fun databaseMigrations() = arrayOf(
         // или источник без томов; значение заполняется при обновлении списка глав.
         it.addColumnIfNotExists("Chapter", "volume", "TEXT")
     },
+    migration(35) {
+        // Novel-only cleanup: удаляем мёртвые таблицы манга-страниц, видео-колонки
+        // и добавляем индекс истории чтения по дате последнего открытия.
+        it.execSQL("DROP TABLE IF EXISTS ChapterPages")
+        it.execSQL("DROP TABLE IF EXISTS DownloadedPageChapter")
+        if (it.columnExists("Chapter", "videoPositionMs")) {
+            it.execSQL("ALTER TABLE Chapter DROP COLUMN videoPositionMs")
+        }
+        if (it.columnExists("Chapter", "videoDurationMs")) {
+            it.execSQL("ALTER TABLE Chapter DROP COLUMN videoDurationMs")
+        }
+        it.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_ReadingHistory_lastReadEpochTimeMilli " +
+                "ON ReadingHistory (lastReadEpochTimeMilli)"
+        )
+    },
 )
 
 internal fun migration(vi: Int, migrate: (SupportSQLiteDatabase) -> Unit) =

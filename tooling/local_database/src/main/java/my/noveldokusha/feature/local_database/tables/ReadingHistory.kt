@@ -1,9 +1,14 @@
 package my.noveldokusha.feature.local_database.tables
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity
+@Entity(
+    indices = [
+        Index(value = ["lastReadEpochTimeMilli"])
+    ]
+)
 data class ReadingHistory(
     @PrimaryKey val bookUrl: String,
     val bookTitle: String,

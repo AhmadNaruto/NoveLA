@@ -1,9 +1,9 @@
 package my.noveldokusha.scraper
 
 import android.content.Context
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.serialization.encodeToString
+import my.noveldokusha.core.utils.AppJson
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,8 +77,7 @@ class LuaSourceProviderImpl @Inject constructor(
             val file = cacheFile()
             if (!file.exists()) return emptyList()
             val json = file.readText()
-            val type = object : TypeToken<List<SourceCacheEntry>>() {}.type
-            val entries: List<SourceCacheEntry> = Gson().fromJson(json, type)
+            val entries: List<SourceCacheEntry> = AppJson.decodeFromString(json)
             entries.map {
                 CachedSource(
                     id = it.id,
@@ -98,7 +97,7 @@ class LuaSourceProviderImpl @Inject constructor(
     private fun saveCache(sources: List<SourceInterface>) {
         try {
             val entries = sources.map { it.toCacheEntry() }
-            val json = Gson().toJson(entries)
+            val json = AppJson.encodeToString(entries)
             atomicWrite(cacheFile(), json.toByteArray(Charsets.UTF_8))
         } catch (e: Exception) {
             Timber.e(e, "LuaSourceProvider: failed to save cache")

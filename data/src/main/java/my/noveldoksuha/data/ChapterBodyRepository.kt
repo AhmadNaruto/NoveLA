@@ -104,7 +104,7 @@ class ChapterBodyRepository @Inject constructor(
         Timber.d("FetchBody: url=$urlChapter tryCache=$tryCache isLocal=${urlChapter.isLocalUri}")
         if (tryCache) chapterBodyDao.get(urlChapter)?.let {
             Timber.d("FetchBody: cache HIT url=$urlChapter bodyLen=${it.body.length}")
-            // Локальные главы (fb2/epub) не имеют сетевого источника для перезагрузки:
+            // Локальные главы не имеют сетевого источника для перезагрузки:
             // Cloudflare-валидация к ним неприменима, а удаление записи необратимо.
             // Возвращаем тело как есть, даже короткое.
             if (urlChapter.isLocalUri) return@fetchBody Response.Success(it.body)

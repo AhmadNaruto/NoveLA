@@ -1,9 +1,7 @@
 package my.noveldokusha.network
 
-import com.google.gson.Gson
-import com.google.gson.GsonBuilder
-import com.google.gson.JsonElement
-import com.google.gson.Strictness
+import kotlinx.serialization.json.JsonElement
+import my.noveldokusha.core.utils.AppJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -47,11 +45,7 @@ fun Response.toDocument(charset: String): Document {
     return Jsoup.parse(html, baseUrl)
 }
 
-private val lenientGson: Gson by lazy {
-    GsonBuilder().setStrictness(Strictness.LENIENT).create()
-}
-
 fun Response.toJson(): JsonElement {
     val jsonString = body.string()
-    return lenientGson.fromJson(jsonString, JsonElement::class.java)
+    return AppJson.parseToJsonElement(jsonString)
 }

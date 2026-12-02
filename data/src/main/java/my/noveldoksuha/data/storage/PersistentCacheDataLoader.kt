@@ -1,34 +1,29 @@
 package my.noveldokusha.data.storage
 
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
 import my.noveldokusha.core.Response
-import my.noveldokusha.core.asNotNull
 import my.noveldokusha.core.flatMapError
 import my.noveldokusha.core.tryAsResponse
+import my.noveldokusha.core.utils.AppJson
 import timber.log.Timber
 import java.io.File
-import java.lang.reflect.Type
 
 class PersistentCacheDataLoader<T>(
     private val cacheFile: File,
-    private val type: Type,
+    private val serializer: KSerializer<T>,
 ) {
-    private val gson = Gson()
-
     private suspend fun hasFile(): Boolean = withContext(Dispatchers.IO) { cacheFile.exists() }
     private suspend fun getFileContent(): Response<T> = tryAsResponse {
         withContext(Dispatchers.IO) {
-            val content: T = gson.fromJson(cacheFile.readText(), type)
-            content
+            AppJson.decodeFromString(serializer, cacheFile.readText())
         }
-    }.asNotNull()
+    }
 
     private suspend fun set(value: T) = tryAsResponse {
         withContext(Dispatchers.IO) {
-            cacheFile.writeText(gson.toJson(value, type))
+            cacheFile.writeText(AppJson.encodeToString(serializer, value))
         }
     }
 
