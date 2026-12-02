@@ -20,6 +20,7 @@ dependencies {
     implementation(libs.timber)
 
     implementation(libs.jsoup)
+    implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.test.junit)

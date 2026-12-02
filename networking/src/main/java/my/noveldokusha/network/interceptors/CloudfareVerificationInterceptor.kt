@@ -38,6 +38,7 @@ import java.util.concurrent.locks.ReentrantLock
 import timber.log.Timber
 import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.withLock
+import kotlin.coroutines.resume
 import kotlin.time.Duration.Companion.seconds
 
 private val ERROR_CODES = listOf(HttpsURLConnection.HTTP_FORBIDDEN, HttpsURLConnection.HTTP_UNAVAILABLE, 429)
@@ -616,12 +617,12 @@ internal class CloudFareVerificationInterceptor(
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     Timber.d( "CF: probe failed for $url: ${e.message}")
-                    cont.resume(false) { _, _, _ -> }
+                    cont.resume(false)
                 }
                 override fun onResponse(call: Call, response: Response) {
                     response.use {
                         // skipStatic=false: probe обязан проверять маркеры и на .json/.txt
-                        cont.resume(isNotCloudflare(response, peekBodySafe(response), skipStatic = false)) { _, _, _ -> }
+                        cont.resume(isNotCloudflare(response, peekBodySafe(response), skipStatic = false))
                     }
                 }
             })
