@@ -1,7 +1,6 @@
 package my.noveldokusha.libraryexplorer
 
 import android.content.Context
-import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -44,39 +43,13 @@ import my.noveldokusha.scraper.SourceInterface
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
-// Фильтр библиотеки по типу контента. «Новелла» = всё, что не помечено как
-// "manga"/"video" (включая пустую метку "" — дефолт для источников без content_type).
-enum class ContentTypeFilter(@StringRes val labelRes: Int) {
-    ALL(R.string.filter_all),
-    MANGA(R.string.content_type_manga),
-    NOVEL(R.string.content_type_novel),
-    VIDEO(R.string.content_type_video),
-}
-
-// Явный маппинг метки contentType на фильтр: video больше не «утекает» в NOVEL.
-private fun contentTypeFilterOf(raw: String): ContentTypeFilter = when (raw) {
-    "manga" -> ContentTypeFilter.MANGA
-    "video" -> ContentTypeFilter.VIDEO
-    else -> ContentTypeFilter.NOVEL
-}
-
-// Чистая функция фильтрации — вынесена отдельно для юнит-тестирования.
-fun List<BookWithContext>.filterByType(type: ContentTypeFilter): List<BookWithContext> =
-    when (type) {
-        ContentTypeFilter.ALL -> this
-        ContentTypeFilter.MANGA,
-        ContentTypeFilter.VIDEO,
-        ContentTypeFilter.NOVEL -> filter { contentTypeFilterOf(it.book.contentType) == type }
-    }
-
-// ponytail: single data class for all filter params — replaces 5 separate MutableStateFlows
+// ponytail: single data class for all filter params — replaces separate MutableStateFlows
 // in the combine chain. Easier to reason about, fewer intermediate list allocations.
 private data class FilterPrefs(
     val read: TernaryState = TernaryState.Inactive,
     val query: String = "",
     val genres: Set<String> = emptySet(),
     val sources: Set<String> = emptySet(),
-    val contentType: ContentTypeFilter = ContentTypeFilter.ALL,
     val categories: Set<String> = emptySet(),
 )
 
@@ -122,15 +95,6 @@ private fun Sequence<BookWithContext>.applySourceFilter(
 ) = if (selectedSources.isEmpty()) this else filter { book ->
     val sourceName = sourceResolver(book.book.url) ?: ""
     sourceName in selectedSources
-}
-
-private fun Sequence<BookWithContext>.applyContentTypeFilter(
-    contentType: ContentTypeFilter
-) = when (contentType) {
-    ContentTypeFilter.ALL -> this
-    ContentTypeFilter.MANGA,
-    ContentTypeFilter.VIDEO,
-    ContentTypeFilter.NOVEL -> filter { contentTypeFilterOf(it.book.contentType) == contentType }
 }
 
 private fun Sequence<BookWithContext>.applyCategoryFilter(
@@ -198,10 +162,6 @@ internal class LibraryPageViewModel @Inject constructor(
     // Фильтр по именам плагинов (источников) — пустой Set = все
     private val _selectedSources = MutableStateFlow<Set<String>>(emptySet())
     val selectedSources = _selectedSources.asStateFlow()
-
-    // Фильтр по типу контента (Все/Манга/Новелла) — состояние VM, как жанры/источники
-    private val _selectedContentType = MutableStateFlow(ContentTypeFilter.ALL)
-    val selectedContentType = _selectedContentType.asStateFlow()
 
     // Все доступные жанры в библиотеке — парсим из поля Book.genres
     val availableGenres = libraryDao.getAllLibraryGenresRawFlow()
@@ -312,9 +272,8 @@ internal class LibraryPageViewModel @Inject constructor(
         _searchQueryFlow,
         _selectedGenres,
         _selectedSources,
-        _selectedContentType
-    ) { read, query, genres, sources, contentType ->
-        FilterPrefs(read = read, query = query, genres = genres, sources = sources, contentType = contentType)
+    ) { read, query, genres, sources ->
+        FilterPrefs(read = read, query = query, genres = genres, sources = sources)
     }
 
     // ponytail: pre-category filtered books — all filters except category in a single pass.
@@ -330,7 +289,6 @@ internal class LibraryPageViewModel @Inject constructor(
             .applySearchFilter(prefs.query, genreCache, ::resolveSourceName, translations)
             .applyGenreFilter(prefs.genres, genreCache)
             .applySourceFilter(prefs.sources, ::resolveSourceName)
-            .applyContentTypeFilter(prefs.contentType)
             .toList()
     }
 
@@ -525,14 +483,9 @@ internal class LibraryPageViewModel @Inject constructor(
         _selectedSources.value = emptySet()
     }
 
-    fun setContentTypeFilter(filter: ContentTypeFilter) {
-        _selectedContentType.value = filter
-    }
-
     fun resetAllFilters() {
         _selectedGenres.value = emptySet()
         _selectedSources.value = emptySet()
-        _selectedContentType.value = ContentTypeFilter.ALL
         updateSearchQuery("")
         // Сбрасываем read filter в Inactive
         if (preferences.LIBRARY_FILTER_READ.value != TernaryState.Inactive) {

@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,8 +50,6 @@ import my.noveldokusha.coreui.theme.PreviewThemes
 import my.noveldokusha.chapterslist.R
 import my.noveldokusha.feature.local_database.ChapterWithContext
 import my.noveldokusha.feature.local_database.tables.Chapter
-import my.noveldokusha.features.reader.video.ChapterDownloadUi
-import my.noveldokusha.features.reader.video.ChapterDownloadUiState
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalAnimationApi::class)
@@ -64,9 +61,6 @@ internal fun ChaptersScreenChapterItem(
     downloadUi: ChapterDownloadUi? = null,
     selected: Boolean,
     isLocalSource: Boolean,
-    // Кнопка отмены (X) показывается только у видео-книг: у текста/манги
-    // отмена снимает всю задачу книги, а не одну главу (см. onCancelChapterDownload).
-    showCancelAction: Boolean,
     highlighted: Boolean = false,
     modifier: Modifier = Modifier,
     onLongClick: () -> Unit,
@@ -74,7 +68,6 @@ internal fun ChaptersScreenChapterItem(
     onDownload: () -> Unit,
     onPauseDownload: () -> Unit,
     onResumeDownload: () -> Unit,
-    onCancelDownload: () -> Unit,
 ) {
     val chapter = chapterWithContext.chapter
 
@@ -96,7 +89,6 @@ internal fun ChaptersScreenChapterItem(
     val stableOnDownload = remember(onDownload) { onDownload }
     val stableOnPauseDownload = remember(onPauseDownload) { onPauseDownload }
     val stableOnResumeDownload = remember(onResumeDownload) { onResumeDownload }
-    val stableOnCancelDownload = remember(onCancelDownload) { onCancelDownload }
 
     val badge: @Composable (() -> Unit)? = remember(chapterWithContext.lastReadChapter, chapter.read) {
         when {
@@ -204,43 +196,29 @@ internal fun ChaptersScreenChapterItem(
                                 // и от скачанного, и от неактивного.
                                 // «X» рисуем только у видео-книг (showCancelAction):
                                 // у текста/манги отмена сбрасывает всю задачу книги.
-                                ChapterDownloadUiState.QUEUED -> Row {
-                                    if (showCancelAction) {
-                                        DownloadCancelButton(onCancelDownload = stableOnCancelDownload)
-                                    }
-                                    IconButton(onClick = stableOnPauseDownload) {
-                                        val pulse by rememberInfiniteTransition(label = "queuedPulse").animateFloat(
-                                            initialValue = 0.35f,
-                                            targetValue = 0.85f,
-                                            animationSpec = infiniteRepeatable(tween(1000), RepeatMode.Reverse),
-                                            label = "queuedPulseAlpha",
-                                        )
-                                        Icon(
-                                            Icons.Outlined.CloudDownload,
-                                            stringResource(id = R.string.download_pause),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = pulse),
-                                        )
-                                    }
+                                ChapterDownloadUiState.QUEUED -> IconButton(onClick = stableOnPauseDownload) {
+                                    val pulse by rememberInfiniteTransition(label = "queuedPulse").animateFloat(
+                                        initialValue = 0.35f,
+                                        targetValue = 0.85f,
+                                        animationSpec = infiniteRepeatable(tween(1000), RepeatMode.Reverse),
+                                        label = "queuedPulseAlpha",
+                                    )
+                                    Icon(
+                                        Icons.Outlined.CloudDownload,
+                                        stringResource(id = R.string.download_pause),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = pulse),
+                                    )
                                 }
 
-                                ChapterDownloadUiState.DOWNLOADING -> Row {
-                                    if (showCancelAction) {
-                                        DownloadCancelButton(onCancelDownload = stableOnCancelDownload)
-                                    }
-                                    IconButton(onClick = stableOnPauseDownload) {
-                                        DownloadRing(
-                                            progress = downloadUi?.progress,
-                                            description = stringResource(id = R.string.download_pause),
-                                        )
-                                    }
+                                ChapterDownloadUiState.DOWNLOADING -> IconButton(onClick = stableOnPauseDownload) {
+                                    DownloadRing(
+                                        progress = downloadUi?.progress,
+                                        description = stringResource(id = R.string.download_pause),
+                                    )
                                 }
 
                                 // Пауза: кольцо заморожено на прогрессе, в центре — пауза.
-                                ChapterDownloadUiState.PAUSED -> Row {
-                                    if (showCancelAction) {
-                                        DownloadCancelButton(onCancelDownload = stableOnCancelDownload)
-                                    }
-                                    IconButton(onClick = stableOnResumeDownload) {
+                                ChapterDownloadUiState.PAUSED -> IconButton(onClick = stableOnResumeDownload) {
                                         val description = stringResource(id = R.string.download_resume)
                                         val colors = MaterialTheme.colorScheme
                                         Box(
@@ -258,22 +236,21 @@ internal fun ChaptersScreenChapterItem(
                                                     trackColor = colors.surfaceVariant,
                                                 )
                                             } else {
-                                                // Прогресс неизвестен — тонкое статичное кольцо.
-                                                Box(
-                                                    Modifier
-                                                        .size(40.dp)
-                                                        .border(2.dp, colors.outlineVariant, CircleShape)
-                                                )
-                                            }
-                                            Icon(
-                                                Icons.Filled.Pause,
-                                                null,
-                                                modifier = Modifier.size(16.dp),
-                                                tint = colors.onSurface,
-                                            )
-                                        }
-                                    }
+                                // Прогресс неизвестен — тонкое статичное кольцо.
+                                    Box(
+                                        Modifier
+                                            .size(40.dp)
+                                            .border(2.dp, colors.outlineVariant, CircleShape)
+                                    )
                                 }
+                                Icon(
+                                    Icons.Filled.Pause,
+                                    null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = colors.onSurface,
+                                )
+                            }
+                        }
 
                                 ChapterDownloadUiState.FAILED -> IconButton(onClick = stableOnDownload) {
                                     Icon(
@@ -288,26 +265,6 @@ internal fun ChaptersScreenChapterItem(
                 },
             )
         }
-    }
-}
-
-
-/**
- * Отмена загрузки в строке главы (доступна в QUEUED/DOWNLOADING/PAUSED,
- * только у видео-книг — см. showCancelAction).
- * Стоит слева от статус-кольца: слот кольца всегда у правого края строки,
- * 48dp на кнопку строка отдаёт только пока глава реально качается.
- * Глиф мелкий и без фона — кольцо остаётся главным сигналом.
- */
-@Composable
-private fun DownloadCancelButton(onCancelDownload: () -> Unit) {
-    IconButton(onClick = onCancelDownload) {
-        Icon(
-            Icons.Outlined.Close,
-            stringResource(id = R.string.download_cancel),
-            modifier = Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -380,13 +337,11 @@ private fun PreviewView(
             downloadUi = previewProviderState.downloadUi,
             selected = previewProviderState.selected,
             isLocalSource = false,
-            showCancelAction = previewProviderState.showCancelAction,
             onLongClick = {},
             onClick = {},
             onDownload = {},
             onPauseDownload = {},
             onResumeDownload = {},
-            onCancelDownload = {}
         )
     }
 }
@@ -396,8 +351,6 @@ private data class PreviewProviderState(
     val chapterWithContext: ChapterWithContext,
     val downloadUi: ChapterDownloadUi? = null,
     val selected: Boolean,
-    // false — не-видео книга: «X» отмены в трейлинге не рисуется.
-    val showCancelAction: Boolean = true,
 )
 
 private class PreviewProvider : PreviewParameterProvider<PreviewProviderState> {
@@ -453,7 +406,6 @@ private class PreviewProvider : PreviewParameterProvider<PreviewProviderState> {
             ),
             downloadUi = ChapterDownloadUi(ChapterDownloadUiState.PAUSED, progress = 0.75f),
             selected = false,
-            showCancelAction = false
         ),
         PreviewProviderState(
             chapterWithContext = ChapterWithContext(

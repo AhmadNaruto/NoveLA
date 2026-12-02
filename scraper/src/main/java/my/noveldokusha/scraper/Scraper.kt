@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import my.noveldokusha.scraper.sources.LocalSource
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -21,7 +20,6 @@ import javax.inject.Singleton
 @Singleton
 class Scraper @Inject constructor(
     networkClient: NetworkClient,
-    localSources: Set<@JvmSuppressWildcards LocalSource>,
     @Suppress("UNUSED_PARAMETER") appPreferences: AppPreferences,
     // Интерфейс вместо LuaSourceLoader — нет зависимости от Android Context
     private val luaSourceProvider: LuaSourceProvider
@@ -30,8 +28,6 @@ class Scraper @Inject constructor(
         NovelUpdates(networkClient),
         BakaUpdates(networkClient)
     )
-
-    val localSourcesList: Set<SourceInterface> = localSources
 
     private val scraperScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -53,15 +49,15 @@ class Scraper @Inject constructor(
 
     /** Все источники включая CachedSource заглушки (для UI) */
     val sourcesList: Set<SourceInterface>
-        get() = localSourcesList + _luaSources.value
+        get() = _luaSources.value
 
     /** Только загруженные реальные Lua-источники (для data-операций) */
     val loadedSourcesList: Set<SourceInterface>
-        get() = localSourcesList + luaSourceProvider.loadedSourcesFlow.value.toSet()
+        get() = luaSourceProvider.loadedSourcesFlow.value.toSet()
 
     val sourcesCatalogListFlow: kotlinx.coroutines.flow.Flow<List<SourceInterface.Catalog>> =
         _luaSources.map { lua ->
-            (localSourcesList + lua).filterIsInstance<SourceInterface.Catalog>()
+            lua.filterIsInstance<SourceInterface.Catalog>()
         }
 
     val sourcesLanguagesListFlow: kotlinx.coroutines.flow.Flow<List<my.noveldokusha.core.LanguageCode>> =

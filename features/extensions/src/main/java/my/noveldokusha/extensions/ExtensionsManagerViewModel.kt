@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import com.google.gson.Gson
 import my.noveldokusha.core.ExtensionManager
+import my.noveldokusha.core.isNovelContentType
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.ExtensionInfoCached
 import my.noveldokusha.network.NetworkClient
@@ -72,7 +73,7 @@ class ExtensionsManagerViewModel @Inject constructor(
         // Реактивно синхронизируем список установленных расширений
         viewModelScope.launch {
             extensionManager.getInstalledExtensionsFlow().collectLatest { extensions ->
-                _state.update { it.copy(extensions = extensions) }
+                _state.update { it.copy(extensions = extensions.filter { ext -> isNovelContentType(ext.contentType) }) }
                 updateAvailableExtensionsStatus()
             }
         }
@@ -94,7 +95,6 @@ class ExtensionsManagerViewModel @Inject constructor(
         is ExtensionsScreenEvent.OnUpdateRepositoryUrl   -> updateRepositoryUrl(event.url)
         is ExtensionsScreenEvent.OnLanguageFilterToggle  -> toggleLanguageFilter(event.languageCode)
         is ExtensionsScreenEvent.OnLanguageFilterClear   -> clearLanguageFilter(event.languageCode)
-        is ExtensionsScreenEvent.OnContentTypeFilterToggle -> toggleContentTypeFilter(event.contentType)
         ExtensionsScreenEvent.OnBackPressed              -> Unit
         is ExtensionsScreenEvent.OnExtensionInstall      -> installExtension(event.extensionId)
         ExtensionsScreenEvent.OnUpdateAll                -> updateAllExtensions()
@@ -158,6 +158,8 @@ class ExtensionsManagerViewModel @Inject constructor(
                         @Suppress("UNCHECKED_CAST")
                         val sources = langData["sources"] as List<Map<String, Any>>
                         sources.forEach { src ->
+                            val contentType = (src["content_type"] as? String).orEmpty()
+                            if (!isNovelContentType(contentType)) return@forEach
                             val id = src["id"] as String
                             val installedVer = getInstalledVersion(id)
                             val remoteVer = src["version"] as? String ?: "1.0.0"
@@ -176,7 +178,7 @@ class ExtensionsManagerViewModel @Inject constructor(
                                     isInstalled      = installedVer != null,
                                     isEnabled        = isEnabled(id),
                                     isUpdateAvailable = isUpdateAvailable(remoteVer, installedVer),
-                                    contentType      = src["content_type"] as? String ?: ""
+                                    contentType      = contentType
                                 )
                             )
                         }
@@ -240,7 +242,9 @@ class ExtensionsManagerViewModel @Inject constructor(
             val cachedEntries = appPreferences.EXTENSIONS_AVAILABLE_CACHE.value
             if (cachedEntries.isEmpty()) return@withContext null
 
-            val list = cachedEntries.map { cached ->
+            val list = cachedEntries
+                .filter { isNovelContentType(it.contentType) }
+                .map { cached ->
                 ExtensionInfo(
                     id = cached.id,
                     name = cached.name,
@@ -456,6 +460,10 @@ class ExtensionsManagerViewModel @Inject constructor(
             val language = luaField(finalCode, "language", "en")
             val icon = luaField(finalCode, "icon")
             val contentType = luaField(finalCode, "content_type", "novel")
+            if (!isNovelContentType(contentType)) {
+                _state.update { it.copy(error = context.getString(my.noveldokusha.strings.R.string.ext_only_novel_supported)) }
+                return@withLock
+            }
 
             if (extensionManager.isExtensionInstalled(storageId)) {
                 // Идемпотентный реимпорт того же файла — обновляем скрипт без создания дубля.
@@ -533,6 +541,11 @@ class ExtensionsManagerViewModel @Inject constructor(
             _state.update { it.copy(luaEditorError = context.getString(my.noveldokusha.strings.R.string.lua_compile_error)) }
             return@launch
         }
+        val newContentType = luaField(code, "content_type", "novel")
+        if (!isNovelContentType(newContentType)) {
+            _state.update { it.copy(luaEditorError = context.getString(my.noveldokusha.strings.R.string.ext_only_novel_supported)) }
+            return@launch
+        }
         if (!luaSourceLoader.saveScript(id, code)) {
             _state.update { it.copy(luaEditorError = context.getString(my.noveldokusha.strings.R.string.lua_save_error)) }
             return@launch
@@ -543,7 +556,6 @@ class ExtensionsManagerViewModel @Inject constructor(
         val newVersion = luaField(code, "version", "1.0.0")
         val newLanguage = luaField(code, "language", "en")
         val newIcon = luaField(code, "icon")
-        val newContentType = luaField(code, "content_type", "novel")
         val oldCodeUrl = getCodeUrl(id)
 
         extensionManager.installExtensionFromInfo(
@@ -714,12 +726,6 @@ class ExtensionsManagerViewModel @Inject constructor(
     private fun clearLanguageFilter(code: String?) {
         _state.update { it.copy(selectedLanguages = if (code == null) emptySet() else it.selectedLanguages - code) }
         appPreferences.EXTENSIONS_LANGUAGES_FILTER.value = _state.value.selectedLanguages
-    }
-
-    private fun toggleContentTypeFilter(contentType: String) {
-        _state.update { state ->
-            state.copy(selectedContentType = if (state.selectedContentType == contentType) "" else contentType)
-        }
     }
 
     private fun refreshAll() = loadAllAvailableExtensions(forceRefresh = true)

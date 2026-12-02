@@ -94,28 +94,18 @@ class ChaptersActivity : BaseActivity() {
                     onChapterDownload = viewModel::onChapterDownload,
                     onPauseDownload = viewModel::onPauseChapterDownload,
                     onResumeDownload = viewModel::onResumeChapterDownload,
-                    onCancelDownload = viewModel::onCancelChapterDownload,
                     onPullRefresh = viewModel::onPullRefresh,
                     onCoverLongClick = { searchBookInDatabase(input = viewModel.bookTitle) },
                     onChangeCover = onDoAskForImage { viewModel.saveImageAsCover(it) },
                     onOpenInBrowser = { navigationRoutes.webView(this, url = it, bookUrl = it).let(::startActivity) },
-                    // У новелл contentType = "" — нормализуем, иначе scope не фиксируется.
-                    onGlobalSearchClick = { text, contentType ->
+                    onGlobalSearchClick = { text ->
                         navigationRoutes.globalSearch(
                             this,
                             text = text,
-                            contentType = contentType.ifEmpty { "novel" }
                         ).let(::startActivity)
                     },
                     onDownloadNext100Chapters = viewModel::downloadNext100Chapters,
                     onDownloadAllChapters = viewModel::downloadAllChapters,
-                    onExport = viewModel::onExportClicked,
-                    onExportContentChosen = viewModel::onExportContentChosen,
-                    onExportDirectorySaved = viewModel::onExportDirectorySaved,
-                    onExportDialogDismiss = viewModel::onExportDialogDismiss,
-                    exportDialogState = viewModel.exportDialogState.value,
-                    exportMessage = viewModel.exportMessage.value,
-                    onExportMessageShown = { viewModel.exportMessage.value = null },
                     onMigrateBook = {
                         navigationRoutes.novelMigration(
                             this,
@@ -130,7 +120,6 @@ class ChaptersActivity : BaseActivity() {
                     translatedTitle = viewModel.translatedTitle.value,
                     translatedDescription = viewModel.translatedDescription.value,
                     isTranslatingInfo = viewModel.isTranslatingInfo.value,
-                    showTranslateButton = viewModel.showTranslateButton.value,
                     onTranslateBookInfo = viewModel::translateBookInfo,
                     onClearBookInfoTranslation = viewModel::clearBookInfoTranslation,
                     scraper = viewModel.scraper,

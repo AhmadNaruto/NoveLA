@@ -77,17 +77,8 @@ class LuaSourceAdapterContentTypeTest {
     }
 
     @Test
-    fun `video required functions include getVideoList not getChapterText`() {
-        val required = adapter("content_type = 'video'").requiredLuaFunctions("video")
-        assertTrue("getVideoList" in required)
-        assertFalse("getChapterText" in required)
-        assertTrue("getChapterList" in required) // эпизоды — по-прежнему обязателен
-    }
-
-    @Test
     fun `novel required functions keep getChapterText`() {
-        val required = adapter("").requiredLuaFunctions("")
+        val required = adapter("").requiredLuaFunctions()
         assertTrue("getChapterText" in required)
-        assertFalse("getVideoList" in required)
     }
 }

@@ -51,7 +51,6 @@ class DownloadManagerTranslationTest {
     private val scraper = mock<Scraper>()
     private val translationManager = mock<TranslationManager>()
     private val chapterBodyRepository = mock<ChapterBodyRepository>()
-    private val downloadedPageChaptersStore = mock<DownloadedPageChaptersStore>()
     private val appRepository = mock<AppRepository>()
     private val libraryBooks = mock<LibraryBooksRepository>()
     private val bookChapters = mock<BookChaptersRepository>()
@@ -112,7 +111,6 @@ class DownloadManagerTranslationTest {
             appPreferences = appPreferences,
             appRepository = appRepository,
             chapterBodyRepository = chapterBodyRepository,
-            downloadedPageChaptersStore = downloadedPageChaptersStore,
             translationManager = translationManager,
             chapterTranslationDao = db.chapterTranslationDao(),
             bookTranslationDao = db.bookTranslationDao(),

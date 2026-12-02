@@ -762,6 +762,7 @@
     <string name="ext_failed_to_install">Failed to install %1$s: %2$s</string>
     <string name="ext_failed_to_uninstall">Failed to uninstall extension</string>
     <string name="ext_failed_to_toggle">Failed to toggle extension</string>
+    <string name="ext_only_novel_supported">Only novel extensions are supported</string>
     <string name="lua_empty_error">Empty Lua file</string>
     <string name="lua_compile_error">Lua compilation error</string>
     <string name="lua_save_error">Failed to save Lua file</string>
@@ -794,7 +795,7 @@
     <string name="manga_reader_settings">Reader settings</string>
     <string name="manga_reader_general">General</string>
     <string name="manga_reader_controls">Controls</string>
-    <string name="manga_reader_auto_scroll">Auto-scroll</string>
+    <string name="reader_auto_scroll">Auto-scroll</string>
     <string name="manga_reader_reading_mode">Reading mode</string>
     <string name="manga_reader_transitions_pager">Page transitions (pager)</string>
     <string name="manga_reader_transitions_webtoon">Page transitions (webtoon)</string>
@@ -818,16 +819,16 @@
     <string name="manga_color_filter_mode_lighten">Lighten</string>
     <string name="manga_color_filter_mode_darken">Darken</string>
     <string name="manga_color_filter_alpha">Alpha</string>
-    <string name="manga_color_filter_red">Red</string>
-    <string name="manga_color_filter_green">Green</string>
-    <string name="manga_color_filter_blue">Blue</string>
+    <string name="color_filter_red">Red</string>
+    <string name="color_filter_green">Green</string>
+    <string name="color_filter_blue">Blue</string>
     <string name="manga_color_filter_custom">Custom filter</string>
     <string name="manga_custom_brightness">Custom brightness</string>
     <string name="manga_reader_chapter_list">Chapter list</string>
     <string name="manga_reader_chapter_list_current">Current</string>
     <string name="manga_reader_chapter_list_empty">No chapters</string>
     <string name="manga_reader_open_in_browser">Open in browser</string>
-    <string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+    <string name="reader_autoscroll_speed_value">%1$d dp/s</string>
     <string name="manga_grayscale">Grayscale</string>
     <string name="manga_inverted_colors">Inverted colors</string>
 

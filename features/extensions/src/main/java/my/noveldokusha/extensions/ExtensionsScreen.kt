@@ -160,15 +160,15 @@ private fun UnifiedExtensionsScreen(
                 val localExtensionDesc = stringResource(my.noveldokusha.strings.R.string.local_extension_description)
                 val localExtensionAuthor = stringResource(my.noveldokusha.strings.R.string.extension_author_local)
                 val filteredExtensions = state.availableExtensions
+                    .filter { my.noveldokusha.core.isNovelContentType(it.contentType) }
                     .filter { state.selectedLanguages.isEmpty() || it.language in state.selectedLanguages }
-                    .filter { state.selectedContentType.isEmpty() || it.contentType == state.selectedContentType || (state.selectedContentType == "novel" && it.contentType.isEmpty()) }
 
-                val localInstalledExtensions = remember(state.extensions, state.availableExtensions, state.selectedLanguages, state.selectedContentType) {
+                val localInstalledExtensions = remember(state.extensions, state.availableExtensions, state.selectedLanguages) {
                     val ids = filteredExtensions.map { it.id }.toSet()
                     state.extensions
+                        .filter { my.noveldokusha.core.isNovelContentType(it.contentType) }
                         .filter { it.id !in ids }
                         .filter { state.selectedLanguages.isEmpty() || it.language in state.selectedLanguages }
-                        .filter { state.selectedContentType.isEmpty() || it.contentType == state.selectedContentType || (state.selectedContentType == "novel" && it.contentType.isEmpty()) }
                         .map { installed ->
                             ExtensionInfo(
                                 id = installed.id,
@@ -247,28 +247,6 @@ private fun UnifiedExtensionsScreen(
                         },
                         singleLine = true
                     )
-
-                    // Content type filter chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val contentTypeOptions = listOf(
-                            "" to stringResource(StringsR.string.all_categories),
-                            "manga" to stringResource(StringsR.string.content_type_manga),
-                            "novel" to stringResource(StringsR.string.content_type_novel),
-                            "video" to stringResource(StringsR.string.content_type_video),
-                        )
-                        contentTypeOptions.forEach { (value, label) ->
-                            FilterChip(
-                                selected = state.selectedContentType == value,
-                                onClick = { viewModel.onEvent(ExtensionsScreenEvent.OnContentTypeFilterToggle(value)) },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
 
                     val searchFilteredExtensions = if (searchQuery.isBlank()) {
                         filteredExtensions
@@ -460,27 +438,6 @@ private fun RepositoryUrlDialog(
 
 
 @Composable
-private fun ContentTypeBadge(contentType: String) {
-    // ponytail: empty contentType = novel (same convention as library covers)
-    val (textRes, color) = when (contentType) {
-        "manga" -> StringsR.string.content_type_manga to MaterialTheme.colorScheme.primary
-        "video" -> StringsR.string.content_type_video to MaterialTheme.colorScheme.secondary
-        else -> StringsR.string.content_type_novel to MaterialTheme.colorScheme.tertiary
-    }
-    Text(
-        text = stringResource(textRes),
-        style = MaterialTheme.typography.labelSmall,
-        color = color,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .padding(start = 6.dp)
-            .background(color.copy(alpha = 0.12f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    )
-}
-
-@Composable
 private fun ExtensionListItem(
     extension: ExtensionInfo,
     viewModel: ExtensionsManagerViewModel
@@ -496,7 +453,6 @@ private fun ExtensionListItem(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                ContentTypeBadge(contentType = extension.contentType)
                 Row {
                     if (extension.isUpdateAvailable) {
                         Text(

@@ -9,7 +9,6 @@ import my.noveldokusha.core.appPreferences.TernaryState
 import my.noveldokusha.data.DownloadTaskState
 import my.noveldokusha.feature.local_database.ChapterWithContext
 import my.noveldokusha.feature.local_database.tables.Book
-import my.noveldokusha.features.reader.video.ChapterDownloadUi
 
 internal data class ChaptersScreenState(
     val book: State<BookState>,
@@ -28,10 +27,7 @@ internal data class ChaptersScreenState(
     val translatedChapterTitles: MutableState<Map<String, String>>,
     val chapterSizes: MutableState<Map<String, ChapterSize>>,
     val downloadTask: MutableState<DownloadTaskState?>,
-    // Видео-книга (media3): «X» отмены в строке главы имеет смысл только у неё —
-    // у текста/манги отмена снимает всю задачу книги, а не одну главу.
-    val isVideoBook: State<Boolean>,
-    // Статусы загрузок глав (видео media3 + текст/манга): chapterUrl → бейдж.
+    // Статусы загрузок глав: chapterUrl → бейдж.
     val chapterDownloads: MutableState<Map<String, ChapterDownloadUi>>,
 ) {
 
@@ -46,9 +42,6 @@ internal data class ChaptersScreenState(
         val coverImageUrl: String? = null,
         val description: String = "",
         val category: String = "",
-        // Тип контента книги: "" — новелла (дефолт источников без content_type),
-        // иначе "novel"/"manga"/"video".
-        val contentType: String = "",
     ) {
         constructor(book: Book) : this(
             title = book.title,
@@ -59,32 +52,6 @@ internal data class ChaptersScreenState(
             coverImageUrl = book.coverImageUrl,
             description = book.description,
             category = book.category,
-            contentType = book.contentType,
         )
     }
-}
-
-/** Пара языков перевода, доступная для экспорта, с числом переведённых глав. */
-data class LangPair(
-    val sourceLang: String,
-    val targetLang: String,
-    val translatedChapters: Int,
-)
-
-/** Состояние диалога экспорта книги в EPUB. */
-sealed interface ExportDialogState {
-    data object Hidden : ExportDialogState
-
-    /** Выбор контента для экспорта: оригинал или один из переводов. */
-    data class ContentChoice(
-        val bookUrl: String,
-        val bookTitle: String,
-        val totalChapters: Int,
-        val downloadedChapters: Int,
-        val availableTranslations: List<LangPair>,
-        val exportDirectoryName: String?,
-    ) : ExportDialogState
-
-    /** Папка экспорта не выбрана — UI открывает SAF-пикер. */
-    data object NeedDirectory : ExportDialogState
 }

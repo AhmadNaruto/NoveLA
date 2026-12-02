@@ -1236,7 +1236,7 @@
     <string name="manga_reader_settings">Настройки читалки</string>
     <string name="manga_reader_general">Общие</string>
     <string name="manga_reader_controls">Управление</string>
-    <string name="manga_reader_auto_scroll">Автопрокрутка</string>
+    <string name="reader_auto_scroll">Автопрокрутка</string>
     <string name="manga_reader_reading_mode">Режим чтения</string>
     <string name="manga_reader_transitions_pager">Перелистывание (пейджер)</string>
     <string name="manga_reader_transitions_webtoon">Переходы страниц (webtoon)</string>
@@ -1260,16 +1260,16 @@
     <string name="manga_color_filter_mode_lighten">Осветление</string>
     <string name="manga_color_filter_mode_darken">Затемнение</string>
     <string name="manga_color_filter_alpha">Прозрачность</string>
-    <string name="manga_color_filter_red">Красный</string>
-    <string name="manga_color_filter_green">Зелёный</string>
-    <string name="manga_color_filter_blue">Синий</string>
+    <string name="color_filter_red">Красный</string>
+    <string name="color_filter_green">Зелёный</string>
+    <string name="color_filter_blue">Синий</string>
     <string name="manga_color_filter_custom">Свой фильтр</string>
     <string name="manga_custom_brightness">Пользовательская яркость</string>
     <string name="manga_reader_chapter_list">Список глав</string>
     <string name="manga_reader_chapter_list_current">Текущая</string>
     <string name="manga_reader_chapter_list_empty">Нет глав</string>
     <string name="manga_reader_open_in_browser">Открыть в браузере</string>
-    <string name="manga_autoscroll_speed_value">%1$d dp/с</string>
+    <string name="reader_autoscroll_speed_value">%1$d dp/с</string>
     <string name="manga_grayscale">Оттенки серого</string>
     <string name="manga_inverted_colors">Инвертированные цвета</string>
 

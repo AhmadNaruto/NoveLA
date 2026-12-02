@@ -22,9 +22,6 @@ class BookChaptersRepository @Inject constructor(
             lastReadOffset = lastReadOffset
         )
 
-    suspend fun updateVideoPosition(chapterUrl: String, positionMs: Long, durationMs: Long) =
-        chapterDao.updateVideoPosition(chapterUrl, positionMs, durationMs)
-
     suspend fun setAsRead(chapterUrl: String, read: Boolean) =
         chapterDao.setAsRead(chapterUrl, read)
 

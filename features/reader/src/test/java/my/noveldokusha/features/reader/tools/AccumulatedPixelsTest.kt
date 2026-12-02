@@ -1,4 +1,4 @@
-package my.noveldokusha.features.reader.manga.viewer.webtoon
+package my.noveldokusha.features.reader.tools
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

@@ -22,9 +22,6 @@ object AppCacheConfig {
     // Свежесть HTTP-ответа в network_cache (Cache-Control max-age).
     const val HTTP_MAX_AGE_SECONDS = 600 // 10 минут, okhttp CacheControl.maxAge ждёт Int
 
-    // Страницы манги.
-    const val PAGE_IMAGES_CACHE_DIR = "page_images"
-    const val PAGE_IMAGES_CACHE_BYTES = 256L * 1024 * 1024 // 256 MB
 
     // DNS over HTTPS.
     const val DNS_CACHE_TTL_MS = 300_000L // 5 минут

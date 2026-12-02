@@ -48,7 +48,6 @@ internal fun ChaptersScreenBody(
     translatedTitle: String?,
     translatedDescription: String?,
     isTranslating: Boolean,
-    showTranslateButton: Boolean,
     onTranslateClick: () -> Unit,
     onClearTranslationClick: () -> Unit,
     onChapterClick: (chapter: ChapterWithContext) -> Unit,
@@ -56,10 +55,9 @@ internal fun ChaptersScreenBody(
     onChapterDownload: (chapter: ChapterWithContext) -> Unit,
     onPauseDownload: (chapter: ChapterWithContext) -> Unit,
     onResumeDownload: (chapter: ChapterWithContext) -> Unit,
-    onCancelDownload: (chapter: ChapterWithContext) -> Unit,
     onPullRefresh: () -> Unit,
     onCoverLongClick: () -> Unit,
-    onGlobalSearchClick: (input: String, contentType: String) -> Unit,
+    onGlobalSearchClick: (input: String) -> Unit,
     bookCategory: String,
     categories: () -> List<String>,
     onCategoryClick: () -> Unit,
@@ -172,7 +170,6 @@ internal fun ChaptersScreenBody(
                     translatedTitle = translatedTitle,
                     translatedDescription = translatedDescription,
                     isTranslating = isTranslating,
-                    showTranslateButton = showTranslateButton,
                     onTranslateClick = onTranslateClick,
                     onClearTranslationClick = onClearTranslationClick,
                     onCoverLongClick = onCoverLongClick,
@@ -203,14 +200,12 @@ internal fun ChaptersScreenBody(
                             downloadUi = state.chapterDownloads.value[entry.data.chapter.url],
                             selected = state.selectedChaptersUrl.containsKey(entry.data.chapter.url),
                             isLocalSource = state.isLocalSource.value,
-                            showCancelAction = state.isVideoBook.value,
                             highlighted = entry.data.chapter.url == highlightedChapterUrl,
                             onClick = { onChapterClick(entry.data) },
                             onLongClick = { onChapterLongClick(entry.data) },
                             onDownload = { onChapterDownload(entry.data) },
                             onPauseDownload = { onPauseDownload(entry.data) },
                             onResumeDownload = { onResumeDownload(entry.data) },
-                            onCancelDownload = { onCancelDownload(entry.data) }
                         )
                     }
                 }

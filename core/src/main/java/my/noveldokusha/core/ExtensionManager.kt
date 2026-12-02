@@ -2,6 +2,9 @@ package my.noveldokusha.core
 
 import kotlinx.coroutines.flow.Flow
 
+fun isNovelContentType(contentType: String?): Boolean =
+    contentType.isNullOrBlank() || contentType.trim().equals("novel", ignoreCase = true)
+
 // Simple extension model for core module
 data class Extension(
     val id: String,

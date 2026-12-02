@@ -50,7 +50,6 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.coreui.BaseActivity
@@ -62,8 +61,6 @@ import my.noveldokusha.core.utils.Extra_String
 import my.noveldokusha.core.utils.dpToPx
 import my.noveldokusha.core.utils.fadeIn
 import my.noveldokusha.data.AppRepository
-import my.noveldokusha.data.LibraryBooksRepository
-import my.noveldokusha.data.ScraperRepository
 import my.noveldokusha.core.models.RegexRule
 import my.noveldokusha.settings.RegexCleanupSettingsViewModel
 import my.noveldokusha.features.reader.domain.ChapterState
@@ -72,9 +69,7 @@ import my.noveldokusha.features.reader.domain.ReaderItemAdapter
 import my.noveldokusha.features.reader.domain.ReaderState
 import my.noveldokusha.features.reader.domain.indexOfReaderItem
 import my.noveldokusha.features.reader.features.ReaderTextToSpeech
-import my.noveldokusha.features.reader.manga.MangaReaderActivity
-import my.noveldokusha.features.reader.video.VideoPlayerActivity
-import my.noveldokusha.features.reader.manga.viewer.webtoon.accumulatedPixels
+import my.noveldokusha.features.reader.tools.accumulatedPixels
 import my.noveldokusha.features.reader.manager.ReaderManager
 import my.noveldokusha.features.reader.services.NarratorMediaControlsService
 import my.noveldokusha.features.reader.tools.BackgroundImageLoader
@@ -126,12 +121,6 @@ class ReaderActivity : BaseActivity() {
     @Inject
     internal lateinit var appRepository: AppRepository
 
-    @Inject
-    internal lateinit var libraryBooksRepository: LibraryBooksRepository
-
-    @Inject
-    internal lateinit var scraperRepository: ScraperRepository
-
     private var listIsScrolling = false
     // Время последнего события скролла: используется как watchdog для сброса
     // «залипшего» listIsScrolling, если fling был прерван (notifyDataSetChanged
@@ -166,10 +155,6 @@ class ReaderActivity : BaseActivity() {
     // применит идемпотентный re-issue вместо smoothScroll (иначе stale-distance
     // анимация до traversal → двойной дёрг).
     private var followAppliedWhileStopped = false
-    // Гейт создаёт ReaderViewModel только в initNovelReader (её property-initializer
-    // запускает ReaderSession). Для MANGA-пути VM не создаётся вовсе — флаг защищает
-    // onDestroy от обращения к viewModel после finish() манга-маршрута.
-    private var novelReaderInitialized = false
 
     // ── Автопрокрутка (порт webtoon-движка на ListView) ──
     // Job активного цикла автопрокрутки; null = движок остановлен.
@@ -264,7 +249,7 @@ class ReaderActivity : BaseActivity() {
 
     override fun onDestroy() {
         readerViewHandlersActions.invalidate()
-        if (isFinishing && novelReaderInitialized) {
+        if (isFinishing) {
             viewModel.onCloseManually()
         }
         super.onDestroy()
@@ -276,48 +261,15 @@ class ReaderActivity : BaseActivity() {
         // appContext) до setContent → ReaderScreen → backgroundLayer.
         backgroundLoader
 
-        // Гейт: тип книги решается по сохранённому в БД contentType — без сетевого
-        // probe и без обращения к viewModel (её создание запускает ReaderSession
-        // в property-initializer ReaderViewModel и гонку с MangaReaderActivity).
-        // Быстрый PK-read Room в runBlocking допустим; ошибка чтения БД или
-        // отсутствие книги не роняют Activity — падаем в NOVEL, новелл-ридер
-        // покажет свой error/retry.
         val intentData = IntentData(intent)
         val bookUrl = intentData.bookUrl
         val chapterUrl = intentData.chapterUrl
         Timber.d("ReaderStart: intent bookUrl=$bookUrl chapterUrl=$chapterUrl")
-        val readerType = runBlocking { resolveGateType(libraryBooksRepository, scraperRepository, bookUrl) }
-        Timber.d("ReaderStart: readerType=$readerType bookUrl=$bookUrl chapterUrl=$chapterUrl")
-        when (readerType) {
-            ReaderType.NOVEL -> initNovelReader(bookUrl, chapterUrl)
-
-            ReaderType.MANGA -> {
-                Timber.d("ReaderStart: redirecting to MangaReaderActivity bookUrl=$bookUrl chapterUrl=$chapterUrl")
-                MangaReaderActivity.start(this, bookUrl, chapterUrl)
-                finish()
-                return
-            }
-
-            ReaderType.VIDEO -> {
-                Timber.d("ReaderStart: redirecting to VideoPlayerActivity bookUrl=$bookUrl chapterUrl=$chapterUrl")
-                VideoPlayerActivity.start(this, bookUrl, chapterUrl)
-                finish()
-                return
-            }
-        }
+        initNovelReader(bookUrl, chapterUrl)
     }
 
-    /**
-     * Инициализация новелл-ридера: дословный перенос тела onCreate (после
-     * addCallback) — адаптер списка, observers, контентный setContent,
-     * scroll-листенер, snapshotFlow-наблюдатели, intro-scroll. Вызывается
-     * синхронно из гейта для NOVEL-глав. bookUrl/chapterUrl приходят из
-     * IntentData (гейт), а не из viewModel — первый доступ к viewModel
-     * (и создание ReaderSession) происходит только здесь.
-     */
     @OptIn(ExperimentalMaterial3Api::class)
     private fun initNovelReader(bookUrl: String, chapterUrl: String) {
-        novelReaderInitialized = true
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
         viewBind.listView.adapter = viewAdapter.listView
         readerViewHandlersActions.listView = viewBind.listView

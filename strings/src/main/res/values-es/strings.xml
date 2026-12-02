@@ -753,11 +753,11 @@
     <string name="regex_cleanup_move_to_global_description">Añadir las reglas de esta novela a la lista global y borrar las específicas de la novela</string>
     <string name="regex_cleanup_remove_novel_rules">Eliminar reglas de la novela</string>
     <string name="regex_cleanup_remove_novel_rules_description">Eliminar todas las reglas de regex específicas de esta novela. Las reglas globales siguen aplicándose.</string>
-    <string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+    <string name="reader_autoscroll_speed_value">%1$d dp/s</string>
     <string name="manga_color_filter_alpha">Alfa</string>
-    <string name="manga_color_filter_blue">Azul</string>
+    <string name="color_filter_blue">Azul</string>
     <string name="manga_color_filter_custom">Filtro personalizado</string>
-    <string name="manga_color_filter_green">Verde</string>
+    <string name="color_filter_green">Verde</string>
     <string name="manga_color_filter_mode">Modo de filtro</string>
     <string name="manga_color_filter_mode_darken">Oscurecer</string>
     <string name="manga_color_filter_mode_lighten">Aclarar</string>
@@ -765,7 +765,7 @@
     <string name="manga_color_filter_mode_normal">Normal</string>
     <string name="manga_color_filter_mode_overlay">Superponer</string>
     <string name="manga_color_filter_mode_screen">Pantalla</string>
-    <string name="manga_color_filter_red">Rojo</string>
+    <string name="color_filter_red">Rojo</string>
     <string name="manga_custom_brightness">Brillo personalizado</string>
     <string name="manga_custom_color_filter">Filtro de color personalizado</string>
     <string name="manga_grayscale">Escala de grises</string>
@@ -775,7 +775,7 @@
     <string name="manga_nav_both">Deslizar y tocar</string>
     <string name="manga_nav_swipe">Deslizar</string>
     <string name="manga_nav_tap_edges">Tocar los bordes</string>
-    <string name="manga_reader_auto_scroll">Desplazamiento automático</string>
+    <string name="reader_auto_scroll">Desplazamiento automático</string>
     <string name="manga_reader_chapter_failed">No se pudo cargar el capítulo. Comprueba la conexión e inténtalo de nuevo.</string>
     <string name="manga_reader_no_pages">No hay páginas en este capítulo</string>
     <string name="manga_reader_chapter_list">Lista de capítulos</string>

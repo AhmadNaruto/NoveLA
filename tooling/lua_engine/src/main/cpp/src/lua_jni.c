@@ -319,11 +319,13 @@ static int jni_callback_dispatcher(lua_State *L) {
 
 static void log_jni(const char *msg) {
     __android_log_print(ANDROID_LOG_INFO, "NOVELA_LUA_JNI", "%s", msg);
+#ifndef NDEBUG
     FILE *f = fopen("/sdcard/Download/novela_startup_log.txt", "a");
     if (f) {
         fprintf(f, "JNI: %s\n", msg);
         fclose(f);
     }
+#endif
 }
 
 static void native_crash_handler(int sig, siginfo_t *info, void *ucontext) {

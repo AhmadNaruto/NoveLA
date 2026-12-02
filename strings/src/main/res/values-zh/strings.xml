@@ -755,11 +755,11 @@
     <string name="regex_cleanup_move_to_global_description">将本书的规则附加到全局列表，并清除本书专属规则</string>
     <string name="regex_cleanup_remove_novel_rules">删除本书规则</string>
     <string name="regex_cleanup_remove_novel_rules_description">移除本书专属的所有正则规则。全局规则仍然生效。</string>
-    <string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+    <string name="reader_autoscroll_speed_value">%1$d dp/s</string>
     <string name="manga_color_filter_alpha">透明度</string>
-    <string name="manga_color_filter_blue">蓝色</string>
+    <string name="color_filter_blue">蓝色</string>
     <string name="manga_color_filter_custom">自定义滤镜</string>
-    <string name="manga_color_filter_green">绿色</string>
+    <string name="color_filter_green">绿色</string>
     <string name="manga_color_filter_mode">滤镜模式</string>
     <string name="manga_color_filter_mode_darken">变暗</string>
     <string name="manga_color_filter_mode_lighten">变亮</string>
@@ -767,7 +767,7 @@
     <string name="manga_color_filter_mode_normal">正常</string>
     <string name="manga_color_filter_mode_overlay">叠加</string>
     <string name="manga_color_filter_mode_screen">滤色</string>
-    <string name="manga_color_filter_red">红色</string>
+    <string name="color_filter_red">红色</string>
     <string name="manga_custom_brightness">自定义亮度</string>
     <string name="manga_custom_color_filter">自定义颜色滤镜</string>
     <string name="manga_grayscale">灰度</string>
@@ -777,7 +777,7 @@
     <string name="manga_nav_both">滑动和点击</string>
     <string name="manga_nav_swipe">滑动</string>
     <string name="manga_nav_tap_edges">点击边缘</string>
-    <string name="manga_reader_auto_scroll">自动滚动</string>
+    <string name="reader_auto_scroll">自动滚动</string>
     <string name="manga_reader_chapter_failed">章节加载失败。请检查网络连接后重试。</string>
     <string name="manga_reader_chapter_list">章节列表</string>
     <string name="manga_reader_chapter_list_current">当前</string>

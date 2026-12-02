@@ -7,7 +7,6 @@ import my.noveldokusha.core.PagedList
 import my.noveldokusha.core.Response
 import my.noveldokusha.scraper.domain.BookResult
 import my.noveldokusha.scraper.domain.ChapterResult
-import my.noveldokusha.scraper.domain.VideoSource
 import org.jsoup.nodes.Document
 
 sealed interface SourceInterface {
@@ -24,7 +23,6 @@ sealed interface SourceInterface {
     val name: String? get() = null
 
     val baseUrl: String
-    val isLocalSource: Boolean get() = false
     val requiresLogin: Boolean get() = false
     val charset: String get() = "UTF-8"
 
@@ -47,21 +45,6 @@ sealed interface SourceInterface {
     suspend fun transformChapterUrl(url: String): String = url
 
     suspend fun getChapterText(doc: Document): String? = null
-
-    /**
-     * Chapters rendered as a plain ordered list of page images (manga/manhwa).
-     * Returns the page URLs extracted from the fetched chapter [doc], or null
-     * when the source has no page-list support for this chapter — callers then
-     * fall back to the legacy HTML [getChapterText] path.
-     */
-    suspend fun getChapterPages(doc: Document): List<String>? = null
-
-    /**
-     * Видеопотоки эпизода (content_type = "video"). Реализуется Lua через
-     * getVideoList(episodeUrl). null → плагин не объявил метод (не видео-источник).
-     * Пустой список Success — объявил, но потоки не найдены (UI: «Источники не найдены»).
-     */
-    suspend fun getVideoList(episodeUrl: String): Response<List<VideoSource>>? = null
 
     interface Base : SourceInterface
     interface Catalog : SourceInterface {

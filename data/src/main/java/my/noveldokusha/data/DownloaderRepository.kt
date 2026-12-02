@@ -228,27 +228,10 @@ class DownloaderRepository @Inject constructor(
                             }
                         ).use { it.toDocument(source.charset) }
 
-                        val pages = source.getChapterPages(doc)
-                        if (!pages.isNullOrEmpty()) {
-                            val pageData = my.noveldokusha.scraper.ChapterDownload(
-                                body = "",
-                                title = null,
-                                pages = pages
-                            )
-                            return@tryFlatConnect Response.Success(pageData)
-                        }
-
-                        if (pages != null) {
-                            return@tryFlatConnect Response.Error(
-                                "Chapter has no pages (possible auth required)",
-                                Exception("Source returned empty page list for $chapterUrl")
-                            )
-                        }
-
                         val body = source.getChapterText(doc)?.takeIf { it.isNotBlank() }
                             ?: run {
                                 Timber.w(
-                                    "bookChapter: source ${source.id} returned no pages and no body for $chapterUrl"
+                                    "bookChapter: source ${source.id} returned no body for $chapterUrl"
                                 )
                                 return@also
                             }

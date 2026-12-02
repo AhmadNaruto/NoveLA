@@ -25,12 +25,6 @@ dependencies {
 
     implementation(libs.material)
     implementation(libs.androidx.media)
-    implementation(libs.media3.exoplayer)
-    implementation(libs.media3.exoplayer.hls)
-    implementation(libs.media3.exoplayer.dash)
-    implementation(libs.media3.ui)
-    implementation(libs.media3.datasource.okhttp)
-    implementation(libs.media3.session)
     implementation(libs.compose.androidx.material.icons.extended)
     implementation(libs.androidx.lifecycle.livedata.ktx)
     implementation(libs.compose.androidx.activity)
@@ -45,7 +39,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.jsoup)
     implementation(libs.timber)
-    implementation(libs.subsampling.scale.image.view)
 
     // Kotlin reflection for dynamic batch translator lookup
     implementation(kotlin("reflect"))

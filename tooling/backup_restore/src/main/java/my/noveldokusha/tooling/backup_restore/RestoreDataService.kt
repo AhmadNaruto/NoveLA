@@ -31,7 +31,6 @@ import my.noveldokusha.core.isCoverValid
 import my.noveldokusha.data.AppRepository
 import my.noveldokusha.data.BookChaptersRepository
 import my.noveldokusha.data.ChapterBodyRepository
-import my.noveldokusha.data.DownloadedPageChaptersStore
 import my.noveldokusha.data.DownloaderRepository
 import my.noveldokusha.data.LibraryBooksRepository
 import my.noveldokusha.network.NetworkClient
@@ -366,19 +365,12 @@ class RestoreDataService : Service() {
                             throw e
                         }
                         val bookChapters = BookChaptersRepository(chapterDao = newDatabase.chapterDao(), appDatabase = newDatabase)
-                        val pageChaptersStore = DownloadedPageChaptersStore(
-                            context = context,
-                            dao = newDatabase.downloadedPageChaptersDao(),
-                            networkClient = networkClient
-                        )
                         val chapterBody = ChapterBodyRepository(
                             chapterBodyDao = newDatabase.chapterBodyDao(),
-                            chapterPagesDao = newDatabase.chapterPagesDao(),
                             appDatabase = newDatabase,
                             chapterTranslationDao = newDatabase.chapterTranslationDao(),
                             bookChaptersRepository = bookChapters,
                             downloaderRepository = downloaderRepository,
-                            downloadedPageChaptersStore = pageChaptersStore
                         )
                         val libraryBooks = LibraryBooksRepository(
                             libraryDao = newDatabase.libraryDao(),
@@ -390,7 +382,6 @@ class RestoreDataService : Service() {
                             appFileResolver = appFileResolver,
                             appCoroutineScope = appCoroutineScope,
                             appPreferences = AppPreferences(context),
-                            downloadedPageChaptersStore = pageChaptersStore
                         )
                         fun close() = newDatabase.closeDatabase()
                         fun delete() {

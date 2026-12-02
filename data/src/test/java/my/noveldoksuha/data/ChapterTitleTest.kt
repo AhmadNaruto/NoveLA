@@ -32,7 +32,6 @@ class ChapterTitleTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val downloaderRepository = mock<DownloaderRepository>()
-    private val downloadedPageChaptersStore = mock<DownloadedPageChaptersStore>()
 
     private lateinit var db: AppDatabase
     private lateinit var bookChaptersRepository: BookChaptersRepository
@@ -49,12 +48,10 @@ class ChapterTitleTest {
         bookChaptersRepository = BookChaptersRepository(chapterDao = db.chapterDao(), appDatabase = db)
         repo = ChapterBodyRepository(
             chapterBodyDao = db.chapterBodyDao(),
-            chapterPagesDao = db.chapterPagesDao(),
             chapterTranslationDao = db.chapterTranslationDao(),
             appDatabase = db,
             bookChaptersRepository = bookChaptersRepository,
             downloaderRepository = downloaderRepository,
-            downloadedPageChaptersStore = downloadedPageChaptersStore,
         )
     }
 

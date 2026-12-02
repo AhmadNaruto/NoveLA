@@ -67,11 +67,6 @@ data class DownloadTaskState(
     val consecutiveErrors: Int = 0,
     val skippedCount: Int = 0,
     val translationErrorCount: Int = 0,
-    // Постраничный прогресс текущей главы (мультистраничная загрузка).
-    // Runtime-only: в DownloadTaskEntity не сохраняется, после restore = null,
-    // первый же callback перезаполняет.
-    val pagesDone: Int? = null,
-    val pagesTotal: Int? = null,
 ) {
     val progressText: String
         get() = "$currentIndex / $totalCount"
@@ -121,7 +116,6 @@ class DownloadManager @Inject constructor(
     private val appPreferences: AppPreferences,
     private val appRepository: my.noveldokusha.data.AppRepository,
     private val chapterBodyRepository: ChapterBodyRepository,
-    private val downloadedPageChaptersStore: DownloadedPageChaptersStore,
     private val translationManager: TranslationManager,
     private val chapterTranslationDao: my.noveldokusha.feature.local_database.DAOs.ChapterTranslationDao,
     private val bookTranslationDao: BookTranslationDao,
@@ -433,14 +427,12 @@ class DownloadManager @Inject constructor(
                         .map { it.chapterUrl }
                         .toSet()
                     uniqueUrls.filter { url ->
-                        !downloadedPageChaptersStore.isDownloaded(url) &&
-                            chapterBodyRepository.getCachedBody(url) != null && url !in translatedUrls
+                        chapterBodyRepository.getCachedBody(url) != null && url !in translatedUrls
                     }
                 }
             } else {
                 uniqueUrls.filter { url ->
-                    chapterBodyRepository.getCachedBody(url) == null &&
-                        !downloadedPageChaptersStore.isDownloaded(url)
+                    chapterBodyRepository.getCachedBody(url) == null
                 }
             }
         }
@@ -660,7 +652,7 @@ class DownloadManager @Inject constructor(
                     // Счётчики страниц прошлой главы обнуляем — не должны мелькать
                     // на бейдже новой.
                     val withIndex = updateTask(bookUrl) {
-                        it.copy(currentIndex = i, pagesDone = null, pagesTotal = null)
+                        it.copy(currentIndex = i)
                     }
                     if (withIndex != null) {
                         scheduleSave(withIndex)
@@ -670,8 +662,7 @@ class DownloadManager @Inject constructor(
                     // Уже скачанные — дозаполняем перевод или просто пропускаем.
                     // Перевод делает сетевой запрос, поэтому между главами есть пауза.
                     val cachedBody = chapterBodyRepository.getCachedBody(chapterUrl)
-                    val pageDownloaded = downloadedPageChaptersStore.isDownloaded(chapterUrl)
-                    if (cachedBody != null || pageDownloaded) {
+                    if (cachedBody != null) {
                         // Эффективная пара через резолвер — per-plugin настройки учитываются.
                         val pair = translationSettingsResolver.translationPairForBook(bookUrl)
                         val sourceLang = pair.source
@@ -866,17 +857,6 @@ class DownloadManager @Inject constructor(
     }
 
     /**
-     * Приёмник постраничного прогресса для [fetchChapterForDownload]:
-     * (сделано, всего) по каждой странице мультистраничной главы — в том
-     * числе по уже лежащим на диске/скопированным из кэша, иначе быстрый
-     * проход по кэшу давал бы скачанным главам ложный старт.
-     * Пишем только в runtime-состояние: на каждую страницу базу не трогаем.
-     */
-    private fun pageProgressSink(bookUrl: String): suspend (Int, Int) -> Unit = { done, total ->
-        updateTask(bookUrl) { it.copy(pagesDone = done, pagesTotal = total) }
-    }
-
-    /**
      * Загружает главу с [MAX_FETCH_RETRIES] попытками и exponential backoff.
      *
      * Backoff: 0s → 60s → 300s → 600s между попытками.
@@ -908,9 +888,7 @@ class DownloadManager @Inject constructor(
                 }
             }
 
-            val result = chapterBodyRepository.fetchChapterForDownload(
-                chapterUrl, pageProgressSink(bookUrl)
-            )
+            val result = chapterBodyRepository.fetchChapterForDownload(chapterUrl)
             when (result) {
                 is my.noveldokusha.core.Response.Success -> {
                     // Пустое тело — легитимный успех: страничная глава
@@ -988,9 +966,7 @@ class DownloadManager @Inject constructor(
             }
 
             Timber.d("network retry for $chapterUrl (hasNetwork=$hasNetwork, delay=${delayMs}ms)")
-            val result = chapterBodyRepository.fetchChapterForDownload(
-                chapterUrl, pageProgressSink(bookUrl)
-            )
+            val result = chapterBodyRepository.fetchChapterForDownload(chapterUrl)
             when (result) {
                 is my.noveldokusha.core.Response.Success -> {
                     updateTask(bookUrl) { it.copy(isWaitingForNetwork = false) }

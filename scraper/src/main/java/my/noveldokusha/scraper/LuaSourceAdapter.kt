@@ -14,8 +14,6 @@ import my.noveldokusha.scraper.configs.SourceMetadata
 import my.noveldokusha.scraper.domain.BookResult
 import my.noveldokusha.scraper.domain.ChapterResult
 import my.noveldokusha.scraper.domain.PluginShowErrorException
-import my.noveldokusha.scraper.domain.VideoSource
-import my.noveldokusha.scraper.domain.VideoSubtitle
 import com.github.anaruto.lua.LuaValue
 import com.github.anaruto.lua.LuaTable
 import org.jsoup.nodes.Document
@@ -213,19 +211,17 @@ open class LuaSourceAdapter(
         )
     }
 
-    internal fun requiredLuaFunctions(contentType: String): List<String> {
+    internal fun requiredLuaFunctions(): List<String> {
         val required = mutableListOf(
             "getCatalogList", "getCatalogSearch", "getBookTitle",
-            "getBookCoverImageUrl", "getBookDescription",
-            if (contentType == "video") "getVideoList" else "getChapterText"
+            "getBookCoverImageUrl", "getBookDescription", "getChapterText"
         )
-        // parsePage может заменять getChapterList (для video — тоже про эпизоды)
         if (luaScript.get("parsePage").isnil()) required.add("getChapterList")
         return required
     }
 
     private fun validateLuaScript() {
-        requiredLuaFunctions(metadata.contentType).forEach { fn ->
+        requiredLuaFunctions().forEach { fn ->
             if (luaScript.get(fn).isnil())
                 Timber.w("LuaSourceAdapter [${metadata.id}]: missing '$fn'")
         }
@@ -523,68 +519,6 @@ open class LuaSourceAdapter(
             }
         }
 
-    /**
-     * Плагины-картинки (манхва/манга): getPageList(html, url) → массив URL страниц.
-     * null когда плагин не объявил getPageList — читалка тогда идёт старым
-     * HTML-путём (getChapterText). Пустой список = плагин есть, но страницы
-     * не извлеклись — тоже фолбэк на HTML.
-     */
-    override suspend fun getChapterPages(doc: Document): List<String>? =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                luaEngine.resetShowError()
-                withSourceContext {
-                    val fn = luaScript.get("getPageList")
-                    if (fn.isnil()) return@withSourceContext null
-                    val result = try {
-                        fn.call(
-                            LuaValue.valueOf(doc.outerHtml()),
-                            LuaValue.valueOf(doc.location())
-                        )
-                    } catch (e: Exception) {
-                    luaEngine.getPendingShowError()?.let { (title, message, authUrl) ->
-                            throw my.noveldokusha.scraper.domain.PluginShowErrorException(title, message, authUrl)
-                        }
-                        Timber.e(e, "Lua getPageList [${metadata.id}]")
-                        return@withSourceContext emptyList()
-                    }
-                    luaEngine.getPendingShowError()?.let { (title, message, authUrl) ->
-                        throw my.noveldokusha.scraper.domain.PluginShowErrorException(title, message, authUrl)
-                    }
-                    Timber.d("Lua getPageList [${metadata.id}] doc.location=${doc.location()} result.istable=${result.istable()} result=${if (result.isstring()) result.tojstring().take(200) else result.toString().take(200)}")
-                    if (!result.istable()) return@withSourceContext emptyList()
-                    val table = result.checktable()
-                    val pages = mutableListOf<String>()
-                    for (i in 1..table.length()) {
-                        val v = table.get(LuaValue.valueOf(i)).optjstring(null)
-                        if (!v.isNullOrBlank()) pages.add(v)
-                    }
-                    Timber.d("Lua getPageList [${metadata.id}] pages.size=${pages.size}")
-                    pages
-                }
-            }
-        }
-
-    override suspend fun getVideoList(episodeUrl: String): Response<List<VideoSource>>? =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    luaEngine.resetShowError()
-                    val fn = luaScript.get("getVideoList")
-                    if (fn.isnil()) return@withSourceContext null
-                    try {
-                        val result = fn.call(LuaValue.valueOf(episodeUrl))
-                        checkShowError() ?: convertLuaVideoList(result)
-                    } catch (e: Exception) {
-                        checkShowError() ?: run {
-                            Timber.e(e, "Lua getVideoList [${metadata.id}]")
-                            Response.Error(e.message ?: "Unknown Lua error", e)
-                        }
-                    }
-                }
-            }
-        }
-
     override suspend fun getChapterListHash(bookUrl: String): Response<String?> =
         withContext(Dispatchers.IO) {
             mutex.withLock {
@@ -647,99 +581,6 @@ open class LuaSourceAdapter(
         volume = table.get("volume").optjstring(null),
         uploaded = table.get("uploaded").takeIf { it.isnumber() }?.tolong()
     )
-
-    /**
-     * Необязательный хинт `mime` таблицы потока → каноничный mime для меди3
-     * либо null.
-     *
-     * Util.inferContentTypeForUriAndMimeType сравнивает строки точно, поэтому
-     * HLS обязан прийти как `application/x-mpegURL`; распространённый алиас
-     * `application/vnd.apple.mpegurl` меди3 не знает и ушёл бы в прогрессивный
-     * источник.
-     *
-     * Неизвестные значения → null: непустой mime, который меди3 не распознаёт,
-     * отправляет поток в прогрессивный источник БЕЗ возврата к определению по
-     * расширению URL (например `application/octet-stream` сломал бы `.m3u8`),
-     * а null даёт штатный URI-фоллбэк. Пропускаются только строки, понятные
-     * меди3: `video/…` (прогрессив) и точный application-набор из
-     * inferContentTypeForUriAndMimeType. Не-строковые значения игнорируются
-     * (debug-лог, без ошибки) — плагины без поля работают как раньше.
-     */
-    private fun normalizeVideoMime(value: LuaValue, itemIndex: Int): String? {
-        if (value.isnil()) return null
-        if (!value.isstring()) {
-            Timber.d("getVideoList [$id]: item $itemIndex mime не строка, пропущено")
-            return null
-        }
-        val raw = value.tojstring().trim()
-        if (raw.isEmpty()) return null
-        val mime = raw.lowercase()
-        val canonical = when (mime) {
-            "hls", "m3u8",
-            "application/x-mpegurl",
-            "application/vnd.apple.mpegurl" -> "application/x-mpegURL"
-            "mp4", "video/mp4" -> "video/mp4"
-            "mpd", "application/dash+xml" -> "application/dash+xml"
-            // Белый список: video/* (прогрессив) + точный application/*-set меди3
-            // (dash/x-mpegURL уже нормализованы выше). Прочное — null → URL-фоллбэк.
-            else -> mime.takeIf {
-                it.startsWith("video/") ||
-                    it == "application/vnd.ms-sstr+xml" ||
-                    it == "application/x-rtsp"
-            }
-        }
-        if (canonical == null) {
-            Timber.d("getVideoList [$id]: item $itemIndex неизвестный mime '$raw', пропущено")
-        }
-        return canonical
-    }
-
-    // Три-состояния контракта (спека §3.3): nil → Success(empty) — плагин объявил
-    // метод, но источники не найдены; не-таблица → Error;
-    // пустая таблица → Success(empty) — «Источники не найдены».
-    internal fun convertLuaVideoList(luaResult: LuaValue): Response<List<VideoSource>> {
-        if (luaResult.isnil()) return Response.Success(emptyList())
-        if (!luaResult.istable()) return Response.Error(
-            "getVideoList returned non-table", IllegalStateException("non-table result")
-        )
-        val table = luaResult.checktable()
-        val videos = mutableListOf<VideoSource>()
-        for (i in 1..table.length()) {
-            val item = table.get(LuaValue.valueOf(i))
-            if (!item.istable()) continue
-            val t = item.checktable()
-            val url = t.get("url").optjstring("")
-            if (url.isBlank()) { Timber.w("getVideoList [$id]: item $i without url, skipped"); continue }
-            val headers = mutableMapOf<String, String>()
-            t.get("headers").opttable(null)?.let { ht ->
-                for (k in ht.keys()) headers[k.tojstring()] = ht.get(k).tojstring()
-            }
-            val subtitles = mutableListOf<VideoSubtitle>()
-            t.get("subtitles").opttable(null)?.let { st ->
-                for (j in 1..st.length()) {
-                    val s = st.get(LuaValue.valueOf(j)).opttable(null) ?: continue
-                    val sUrl = s.get("url").optjstring("")
-                    if (sUrl.isNotBlank()) subtitles.add(
-                        VideoSubtitle(
-                            url = sUrl,
-                            label = s.get("label").optjstring(""),
-                            lang = s.get("lang").optjstring("")
-                        )
-                    )
-                }
-            }
-            videos.add(
-                VideoSource(
-                    url = url,
-                    quality = t.get("quality").optjstring(""),
-                    headers = headers,
-                    subtitles = subtitles,
-                    mime = normalizeVideoMime(t.get("mime"), i)
-                )
-            )
-        }
-        return Response.Success(videos)
-    }
 }
 
 // ── Подклассы ─────────────────────────────────────────────────────────────────

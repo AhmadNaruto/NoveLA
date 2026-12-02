@@ -9,7 +9,6 @@ data class ExtensionsScreenState(
     val availableExtensions: List<ExtensionInfo> = emptyList(),
     val availableLanguages: List<ExtensionLanguage> = emptyList(),
     val selectedLanguages: Set<String> = emptySet(),
-    val selectedContentType: String = "", // "" = All, "manga", "novel"
     val isLoading: Boolean = false,
     val error: String? = null,
     val showRepositoryDialog: Boolean = false,
@@ -61,7 +60,6 @@ sealed interface ExtensionsScreenEvent {
     // Filter and navigation events
     data class OnLanguageFilterToggle(val languageCode: String) : ExtensionsScreenEvent // toggle language in filter
     data class OnLanguageFilterClear(val languageCode: String?) : ExtensionsScreenEvent // null = clear all
-    data class OnContentTypeFilterToggle(val contentType: String) : ExtensionsScreenEvent // "" = All, "manga", "novel"
     data object OnBackPressed : ExtensionsScreenEvent // New event for back navigation
     data class OnExtensionInstall(val extensionId: String) : ExtensionsScreenEvent
     data object OnUpdateAll : ExtensionsScreenEvent

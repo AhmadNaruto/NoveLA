@@ -743,11 +743,11 @@
     <string name="regex_cleanup_move_to_global_description">เพิ่มกฎของนิยายเรื่องนี้ลงในรายการกฎทั่วไปและล้างกฎเฉพาะนิยายเรื่องนี้</string>
     <string name="regex_cleanup_remove_novel_rules">ลบกฎของนิยาย</string>
     <string name="regex_cleanup_remove_novel_rules_description">ลบกฎ regex ทั้งหมดเฉพาะนิยายเรื่องนี้ กฎทั่วไปยังคงมีผล</string>
-    <string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+    <string name="reader_autoscroll_speed_value">%1$d dp/s</string>
     <string name="manga_color_filter_alpha">ความทึบ</string>
-    <string name="manga_color_filter_blue">น้ำเงิน</string>
+    <string name="color_filter_blue">น้ำเงิน</string>
     <string name="manga_color_filter_custom">ฟิลเตอร์แบบกำหนดเอง</string>
-    <string name="manga_color_filter_green">เขียว</string>
+    <string name="color_filter_green">เขียว</string>
     <string name="manga_color_filter_mode">โหมดฟิลเตอร์</string>
     <string name="manga_color_filter_mode_darken">เข้มขึ้น</string>
     <string name="manga_color_filter_mode_lighten">สว่างขึ้น</string>
@@ -755,7 +755,7 @@
     <string name="manga_color_filter_mode_normal">ปกติ</string>
     <string name="manga_color_filter_mode_overlay">ซ้อนทับ</string>
     <string name="manga_color_filter_mode_screen">สกรีน</string>
-    <string name="manga_color_filter_red">แดง</string>
+    <string name="color_filter_red">แดง</string>
     <string name="manga_custom_brightness">ความสว่างแบบกำหนดเอง</string>
     <string name="manga_custom_color_filter">ฟิลเตอร์สีแบบกำหนดเอง</string>
     <string name="manga_grayscale">ระดับสีเทา</string>
@@ -765,7 +765,7 @@
     <string name="manga_nav_both">ปัดและแตะ</string>
     <string name="manga_nav_swipe">ปัด</string>
     <string name="manga_nav_tap_edges">แตะขอบ</string>
-    <string name="manga_reader_auto_scroll">เลื่อนอัตโนมัติ</string>
+    <string name="reader_auto_scroll">เลื่อนอัตโนมัติ</string>
     <string name="manga_reader_chapter_failed">ไม่สามารถโหลดบทได้ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง</string>
     <string name="manga_reader_chapter_list">รายการบท</string>
     <string name="manga_reader_chapter_list_current">บทปัจจุบัน</string>

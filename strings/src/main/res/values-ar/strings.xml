@@ -743,11 +743,11 @@
     <string name="regex_cleanup_move_to_global_description">إلحاق قواعد هذه الرواية بالقائمة العامة ومسح القواعد الخاصة بالرواية</string>
     <string name="regex_cleanup_remove_novel_rules">حذف قواعد الرواية</string>
     <string name="regex_cleanup_remove_novel_rules_description">إزالة جميع قواعد التعبير النمطي الخاصة بهذه الرواية. تبقى القواعد العامة مطبقة.</string>
-    <string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+    <string name="reader_autoscroll_speed_value">%1$d dp/s</string>
     <string name="manga_color_filter_alpha">الشفافية</string>
-    <string name="manga_color_filter_blue">الأزرق</string>
+    <string name="color_filter_blue">الأزرق</string>
     <string name="manga_color_filter_custom">فلتر مخصص</string>
-    <string name="manga_color_filter_green">الأخضر</string>
+    <string name="color_filter_green">الأخضر</string>
     <string name="manga_color_filter_mode">وضع الفلتر</string>
     <string name="manga_color_filter_mode_darken">تغميق</string>
     <string name="manga_color_filter_mode_lighten">تفتيح</string>
@@ -755,7 +755,7 @@
     <string name="manga_color_filter_mode_normal">عادي</string>
     <string name="manga_color_filter_mode_overlay">تراكب</string>
     <string name="manga_color_filter_mode_screen">شاشة</string>
-    <string name="manga_color_filter_red">الأحمر</string>
+    <string name="color_filter_red">الأحمر</string>
     <string name="manga_custom_brightness">سطوع مخصص</string>
     <string name="manga_custom_color_filter">فلتر ألوان مخصص</string>
     <string name="manga_grayscale">تدرج رمادي</string>
@@ -765,7 +765,7 @@
     <string name="manga_nav_both">التمرير والضغط</string>
     <string name="manga_nav_swipe">التمرير</string>
     <string name="manga_nav_tap_edges">الضغط على الحواف</string>
-    <string name="manga_reader_auto_scroll">التمرير التلقائي</string>
+    <string name="reader_auto_scroll">التمرير التلقائي</string>
     <string name="manga_reader_chapter_failed">فشل تحميل الفصل. تحقق من الاتصال وحاول مرة أخرى.</string>
     <string name="manga_reader_chapter_list">قائمة الفصول</string>
     <string name="manga_reader_chapter_list_current">الحالي</string>

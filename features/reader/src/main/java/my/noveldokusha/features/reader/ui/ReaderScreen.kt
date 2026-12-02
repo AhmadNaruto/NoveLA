@@ -294,7 +294,7 @@ internal fun ReaderScreen(
                                 ) {
                                     Icon(
                                         if (autoscrollOn) Icons.Filled.Pause else Icons.Outlined.PlayArrow,
-                                        contentDescription = stringResource(R.string.manga_reader_auto_scroll),
+                                        contentDescription = stringResource(R.string.reader_auto_scroll),
                                         modifier = Modifier.size(20.dp),
                                         tint = if (autoscrollOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                     )
@@ -321,7 +321,7 @@ internal fun ReaderScreen(
                                     Icon(Icons.Filled.Remove, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
                                 }
                                 Text(
-                                    text = stringResource(R.string.manga_autoscroll_speed_value, speed),
+                                    text = stringResource(R.string.reader_autoscroll_speed_value, speed),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     textAlign = TextAlign.Center,

@@ -701,7 +701,7 @@ internal fun StyleSettingDialog(
         val green = ((parsedColor shr 8) and 0xFF).toFloat()
         val blue = (parsedColor and 0xFF).toFloat()
         PillSlider(
-            label = stringResource(R.string.manga_color_filter_red),
+            label = stringResource(R.string.color_filter_red),
             value = red,
             valueRange = 0f..255f,
             onValueChange = { r ->
@@ -713,7 +713,7 @@ internal fun StyleSettingDialog(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
         )
         PillSlider(
-            label = stringResource(R.string.manga_color_filter_green),
+            label = stringResource(R.string.color_filter_green),
             value = green,
             valueRange = 0f..255f,
             onValueChange = { g ->
@@ -725,7 +725,7 @@ internal fun StyleSettingDialog(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
         )
         PillSlider(
-            label = stringResource(R.string.manga_color_filter_blue),
+            label = stringResource(R.string.color_filter_blue),
             value = blue,
             valueRange = 0f..255f,
             onValueChange = { b ->

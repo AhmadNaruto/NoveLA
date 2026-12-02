@@ -129,44 +129,12 @@ internal fun CatalogList(
                 onClick = { onSourceClick(it.catalog) },
                 modifier = Modifier.animateItem(),
                 headlineContent = {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = it.catalog.displayName(),
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        val contentType = it.catalog.contentType
-                        val labelRes = when (contentType) {
-                            "manga" -> StringsR.string.content_type_manga
-                            "video" -> StringsR.string.content_type_video
-                            else -> StringsR.string.content_type_novel
-                        }
-                        val bgColor = when (contentType) {
-                            "manga" -> colorAccent().copy(alpha = 0.12f)
-                            "video" -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f)
-                            else -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f)
-                        }
-                        val fgColor = when (contentType) {
-                            "manga" -> colorAccent()
-                            "video" -> MaterialTheme.colorScheme.secondary
-                            else -> MaterialTheme.colorScheme.tertiary
-                        }
-                        Text(
-                            text = stringResource(labelRes),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = fgColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .background(bgColor, RoundedCornerShape(4.dp))
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
-                        )
-                    }
+                    Text(
+                        text = it.catalog.displayName(),
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 },
                 supportingContent = {
                     val languageCode = it.catalog.languageTag
@@ -228,11 +196,9 @@ internal fun CatalogList(
                             }
                         }
                         val extensionId = translationSettingsExtensionIds[it.catalog.id]
-                        if (extensionId != null && it.catalog.contentType !in setOf("manga", "video")) {
+                        if (extensionId != null) {
                             // Открываем настройки под catalog.id (ключ чтения каскада) — для
                             // Lua-плагинов он равен metadata.id ("lua_<ext.id>" или кастомному id).
-                            // Для манга-источников переводить нечего (контент — картинки), для
-                            // аниме (video) — тоже, поэтому иконка переводчика скрывается.
                             IconButton(onClick = { onTranslationSettingsClick(it.catalog.id) }) {
                                 Icon(
                                     Icons.Filled.Translate,

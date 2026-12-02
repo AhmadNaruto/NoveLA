@@ -5,7 +5,6 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Close
@@ -231,13 +230,6 @@ fun LibraryScreen(
                                                 showDropdownMenu.value = false
                                                 libraryModel.toggleSelectionMode()
                                             }
-                                        )
-                                        androidx.compose.material3.DropdownMenuItem(
-                                            leadingIcon = {
-                                                Icon(Icons.Filled.FileOpen, stringResource(id = R.string.import_epub))
-                                            },
-                                            text = { Text(stringResource(id = R.string.import_epub)) },
-                                            onClick = my.noveldokusha.tooling.epub_importer.onDoImportFile()
                                         )
                                     }
                                 }

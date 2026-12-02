@@ -753,11 +753,11 @@
     <string name="regex_cleanup_move_to_global_description">Ajouter les règles de ce roman à la liste globale et effacer celles spécifiques au roman</string>
     <string name="regex_cleanup_remove_novel_rules">Supprimer les règles du roman</string>
     <string name="regex_cleanup_remove_novel_rules_description">Supprimer toutes les règles regex spécifiques à ce roman. Les règles globales s\'appliquent toujours.</string>
-    <string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+    <string name="reader_autoscroll_speed_value">%1$d dp/s</string>
     <string name="manga_color_filter_alpha">Alpha</string>
-    <string name="manga_color_filter_blue">Bleu</string>
+    <string name="color_filter_blue">Bleu</string>
     <string name="manga_color_filter_custom">Filtre personnalisé</string>
-    <string name="manga_color_filter_green">Vert</string>
+    <string name="color_filter_green">Vert</string>
     <string name="manga_color_filter_mode">Mode de filtre</string>
     <string name="manga_color_filter_mode_darken">Assombrir</string>
     <string name="manga_color_filter_mode_lighten">Éclaircir</string>
@@ -765,7 +765,7 @@
     <string name="manga_color_filter_mode_normal">Normal</string>
     <string name="manga_color_filter_mode_overlay">Superposition</string>
     <string name="manga_color_filter_mode_screen">Écran</string>
-    <string name="manga_color_filter_red">Rouge</string>
+    <string name="color_filter_red">Rouge</string>
     <string name="manga_custom_brightness">Luminosité personnalisée</string>
     <string name="manga_custom_color_filter">Filtre de couleur personnalisé</string>
     <string name="manga_grayscale">Niveaux de gris</string>
@@ -775,7 +775,7 @@
     <string name="manga_nav_both">Glissement et appuis</string>
     <string name="manga_nav_swipe">Glissement</string>
     <string name="manga_nav_tap_edges">Appuis sur les bords</string>
-    <string name="manga_reader_auto_scroll">Défilement automatique</string>
+    <string name="reader_auto_scroll">Défilement automatique</string>
     <string name="manga_reader_chapter_failed">Échec du chargement du chapitre. Vérifiez la connexion et réessayez.</string>
     <string name="manga_reader_no_pages">Aucune page dans ce chapitre</string>
     <string name="manga_reader_chapter_list">Liste des chapitres</string>

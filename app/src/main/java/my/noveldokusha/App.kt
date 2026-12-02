@@ -51,6 +51,7 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
         var appContext: Context? = null
 
         fun appendStartupLog(msg: String) {
+            if (!BuildConfig.DEBUG) return
             val line = "${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())} $msg\n"
             android.util.Log.i("NOVELA_STARTUP", msg)
             try {

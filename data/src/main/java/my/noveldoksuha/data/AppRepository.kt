@@ -7,8 +7,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import my.noveldokusha.core.AppFileResolver
-import my.noveldokusha.core.Response
-import my.noveldokusha.core.isContentUri
 import my.noveldokusha.feature.local_database.AppDatabase
 import my.noveldokusha.feature.local_database.DAOs.LibraryDao
 import my.noveldokusha.feature.local_database.tables.Book
@@ -27,10 +25,8 @@ class AppRepository @Inject constructor(
     val bookChapters: BookChaptersRepository,
     val chapterBody: ChapterBodyRepository,
     private val appFileResolver: AppFileResolver,
-    private val localBookImporterRepository: LocalBookImporterRepository,
     val downloaderRepository: DownloaderRepository,
     private val libraryDao: LibraryDao,
-    private val downloadedPageChaptersStore: DownloadedPageChaptersStore,
 ) {
     val settings = Settings()
     val eventDataRestored = MutableSharedFlow<Unit>()
@@ -42,24 +38,14 @@ class AppRepository @Inject constructor(
         contentType: String = "",
         coverImageUrl: String = ""
     ): Boolean {
-        val realUrl = appFileResolver.getLocalIfContentType(bookUrl, bookFolderName = bookTitle)
-        val normalizedUrl = normalizeBookUrl(realUrl)
-        val result = if (bookUrl.isContentUri && libraryBooks.get(normalizedUrl) == null) {
-            localBookImporterRepository.importFromContentUri(
-                contentUri = bookUrl,
-                bookTitle = bookTitle,
-                addToLibrary = true
-            ) is Response.Success
-        } else {
-            libraryBooks.toggleBookmark(
-                bookUrl = normalizedUrl,
-                bookTitle = bookTitle,
-                rating = rating,
-                contentType = contentType,
-                coverImageUrl = coverImageUrl
-            )
-        }
-        return result
+        val normalizedUrl = normalizeBookUrl(bookUrl)
+        return libraryBooks.toggleBookmark(
+            bookUrl = normalizedUrl,
+            bookTitle = bookTitle,
+            rating = rating,
+            contentType = contentType,
+            coverImageUrl = coverImageUrl
+        )
     }
 
     /**
@@ -102,14 +88,10 @@ class AppRepository @Inject constructor(
 
             if (nonLibraryBookUrls.isNotEmpty()) {
                 Timber.d("clearNonLibraryData: Removing ${nonLibraryBookUrls.size} non-library books")
-                // Файлы скачанных страничных глав удаляем ДО удаления глав:
-                // deleteBookChapters находит ряды по JOIN с Chapter.
-                downloadedPageChaptersStore.deleteBookChapters(nonLibraryBookUrls)
                 db.transaction {
                     nonLibraryBookUrls.chunked(500).forEach { chunk ->
                         db.chapterTranslationDao().deleteTranslationsByBookUrls(chunk)
                         db.chapterBodyDao().removeChapterBodiesByBookUrls(chunk)
-                        db.chapterPagesDao().removeChapterPagesByBookUrls(chunk)
                         db.chapterDao().removeAllFromBooks(chunk)
                     }
                     db.libraryDao().removeBooksByUrls(nonLibraryBookUrls)
@@ -131,7 +113,6 @@ class AppRepository @Inject constructor(
             db.transaction {
                 db.chapterDao().removeAllNonLibraryRows()
                 db.chapterBodyDao().removeAllNonChapterRows()
-                db.chapterPagesDao().removeAllNonChapterRows()
                 db.chapterTranslationDao().removeOrphanedTranslations()
             }
         }
@@ -146,27 +127,10 @@ class AppRepository @Inject constructor(
         }
 
         /**
-         * Clears all cached manga page-chapter files.
-         * Library books, chapters, and progress are NOT affected.
-         */
-        suspend fun clearMangaCache() = withContext(Dispatchers.IO) {
-            db.chapterPagesDao().deleteAll()
-            downloadedPageChaptersStore.deleteAll()
-        }
-
-        /**
          * Approximate size (in bytes) of all cached novel chapter bodies.
          */
         suspend fun getNovelCacheSizeBytes(): Long =
             db.chapterBodyDao().getCacheSizeBytes()
-
-        /**
-         * Approximate size (in bytes) of all cached manga page-chapter files.
-         * Includes real bytes of downloaded page-chapter files on disk.
-         */
-        suspend fun getMangaCacheSizeBytes(): Long =
-            db.chapterPagesDao().getCacheSizeBytes() +
-                downloadedPageChaptersStore.getDiskSizeBytes()
 
         /**
          * Folder where additional book data like images is stored.

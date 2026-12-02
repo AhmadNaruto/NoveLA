@@ -134,7 +134,6 @@ internal class SourceCatalogViewModel @Inject constructor(
     val state = SourceCatalogScreenState(
         sourceCatalogNameStrId = mutableIntStateOf(source.nameStrId),
         sourceCatalogName      = mutableStateOf(source.name),
-        sourceContentType      = source.contentType,
         searchTextInput        = stateHandle.asMutableStateOf("searchTextInput") { "" },
         toolbarMode            = stateHandle.asMutableStateOf("toolbarMode") { ToolbarMode.MAIN },
         fetchIterator          = PagedListIteratorState(viewModelScope) {

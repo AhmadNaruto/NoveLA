@@ -65,7 +65,6 @@ import my.noveldokusha.extensions.ExtensionsManagerViewModel
 import my.noveldokusha.extensions.ExtensionsScreenEvent
 import my.noveldokusha.extensions.PluginTranslationSettingsDialog
 import my.noveldokusha.tooling.novel_migration.ui.MigrationTabContent
-import androidx.compose.material3.FilterChip
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -252,33 +251,13 @@ fun CatalogExplorerScreen(
 
                 // Language filter chips row
                 if (uiState.selectedTabIndex == 0) {
-                    Column {
-                        LanguageFilterChips(
-                            selected = uiState.selectedLanguages,
-                            all = availableLanguages.map { ChipOption(id = it.code, label = it.name) },
-                            onToggle = viewModel::toggleSourceLanguage,
-                            onClearAll = viewModel::clearLanguageFilter,
-                            visible = uiState.showLanguageChips,
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        ) {
-                            val contentTypeOptions = listOf(
-                                "" to stringResource(StringsR.string.all_categories),
-                                "manga" to stringResource(StringsR.string.content_type_manga),
-                                "novel" to stringResource(StringsR.string.content_type_novel),
-                                "video" to stringResource(StringsR.string.content_type_video),
-                            )
-                            contentTypeOptions.forEach { (value, label) ->
-                                FilterChip(
-                                    selected = uiState.selectedContentType == value,
-                                    onClick = { viewModel.toggleContentType(value) },
-                                    label = { Text(label) },
-                                )
-                            }
-                        }
-                    }
+                    LanguageFilterChips(
+                        selected = uiState.selectedLanguages,
+                        all = availableLanguages.map { ChipOption(id = it.code, label = it.name) },
+                        onToggle = viewModel::toggleSourceLanguage,
+                        onClearAll = viewModel::clearLanguageFilter,
+                        visible = uiState.showLanguageChips,
+                    )
                 } else {
                     LanguageFilterChips(
                         selected = extensionsState.selectedLanguages,
@@ -294,11 +273,9 @@ fun CatalogExplorerScreen(
             when (uiState.selectedTabIndex) {
                 0 -> {
                     // Browse tab content
-                    val filteredSources = remember(uiState.sourcesList, uiState.selectedLanguages, uiState.selectedContentType) {
+                    val filteredSources = remember(uiState.sourcesList, uiState.selectedLanguages) {
                         uiState.sourcesList.filter { item ->
-                            val langOk = uiState.selectedLanguages.isEmpty() || item.catalog.isLocalSource || item.catalog.languageTag in uiState.selectedLanguages
-                            val typeOk = uiState.selectedContentType.isEmpty() || item.catalog.contentType == uiState.selectedContentType || (uiState.selectedContentType == "novel" && item.catalog.contentType.isEmpty())
-                            langOk && typeOk
+                            uiState.selectedLanguages.isEmpty() || item.catalog.languageTag in uiState.selectedLanguages
                         }
                     }
                     CatalogList(

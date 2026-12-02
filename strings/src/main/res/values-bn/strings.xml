@@ -743,11 +743,11 @@
     <string name="regex_cleanup_move_to_global_description">এই উপন্যাসের নিয়মগুলো গ্লোবাল তালিকায় যোগ করুন এবং উপন্যাস-নির্দিষ্ট নিয়মগুলো মুছে ফেলুন</string>
     <string name="regex_cleanup_remove_novel_rules">উপন্যাসের নিয়ম মুছুন</string>
     <string name="regex_cleanup_remove_novel_rules_description">এই উপন্যাসের নির্দিষ্ট সব Regex নিয়ম সরান। গ্লোবাল নিয়ম প্রযোজ্য থাকবে।</string>
-    <string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+    <string name="reader_autoscroll_speed_value">%1$d dp/s</string>
     <string name="manga_color_filter_alpha">আলফা</string>
-    <string name="manga_color_filter_blue">নীল</string>
+    <string name="color_filter_blue">নীল</string>
     <string name="manga_color_filter_custom">কাস্টম ফিল্টার</string>
-    <string name="manga_color_filter_green">সবুজ</string>
+    <string name="color_filter_green">সবুজ</string>
     <string name="manga_color_filter_mode">ফিল্টার মোড</string>
     <string name="manga_color_filter_mode_darken">গাঢ় করা</string>
     <string name="manga_color_filter_mode_lighten">হালকা করা</string>
@@ -755,7 +755,7 @@
     <string name="manga_color_filter_mode_normal">সাধারণ</string>
     <string name="manga_color_filter_mode_overlay">ওভারলে</string>
     <string name="manga_color_filter_mode_screen">স্ক্রিন</string>
-    <string name="manga_color_filter_red">লাল</string>
+    <string name="color_filter_red">লাল</string>
     <string name="manga_custom_brightness">কাস্টম উজ্জ্বলতা</string>
     <string name="manga_custom_color_filter">কাস্টম কালার ফিল্টার</string>
     <string name="manga_grayscale">গ্রেস্কেল</string>
@@ -765,7 +765,7 @@
     <string name="manga_nav_both">সোয়াইপ এবং ট্যাপ</string>
     <string name="manga_nav_swipe">সোয়াইপ</string>
     <string name="manga_nav_tap_edges">প্রান্তে ট্যাপ</string>
-    <string name="manga_reader_auto_scroll">অটো-স্ক্রল</string>
+    <string name="reader_auto_scroll">অটো-স্ক্রল</string>
     <string name="manga_reader_chapter_failed">অধ্যায় লোড করা ব্যর্থ হয়েছে। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।</string>
     <string name="manga_reader_chapter_list">অধ্যায়ের তালিকা</string>
     <string name="manga_reader_chapter_list_current">বর্তমান</string>

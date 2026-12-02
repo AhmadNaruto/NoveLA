@@ -36,8 +36,7 @@ class ScraperRepository @Inject constructor(
             catalogs
                 .map { CatalogItem(catalog = it, pinned = it.id in pinnedIds) }
                 .sortedWith(
-                    compareByDescending<CatalogItem> { it.catalog.isLocalSource }
-                        .thenByDescending { it.pinned }
+                    compareByDescending<CatalogItem> { it.pinned }
                         .thenBy { it.catalog.resolveName(context).lowercase(Locale.ROOT) }
                 )
         }.flowOn(Dispatchers.Default)

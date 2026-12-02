@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import my.noveldokusha.core.ExtensionManager
 import my.noveldokusha.core.atomicWrite
+import my.noveldokusha.core.isNovelContentType
 import timber.log.Timber
 import java.io.File
 import javax.inject.Inject
@@ -117,30 +118,33 @@ class LuaSourceProviderImpl @Inject constructor(
             }
             // Ожидаемое число источников — для детекции частичной загрузки.
             // null = не удалось прочитать БД, считаем загрузку полной.
-            val expectedCount = runCatching { extensionRepository.getEnabledExtensions().size }.getOrNull()
+            val expectedCount = runCatching {
+                extensionRepository.getEnabledExtensions().count { isNovelContentType(it.contentType) }
+            }.getOrNull()
 
             try {
                 luaSourceLoader.loadAllSources()
                     .onSuccess { sources ->
-                        _sourcesFlow.value = sources
-                        _loadedSourcesFlow.value = sources
-                        saveCache(sources)
+                        val novelSources = sources.filter { isNovelContentType(it.contentType) }
+                        _sourcesFlow.value = novelSources
+                        _loadedSourcesFlow.value = novelSources
+                        saveCache(novelSources)
                         // Пост-загрузочная сигнатура: скачанные при первой загрузке .lua
                         // меняют mtime — если сохранить до-загрузочную, debounce-эмит
                         // сделает лишний полный проход. И только при полной загрузке:
                         // частичный успех (сеть упала при скачивании части расширений)
                         // оставляет сигнатуру устаревшей, и следующий эмит ретраит
                         // недостающие источники.
-                        val complete = expectedCount == null || sources.size >= expectedCount
-                        if (sources.isNotEmpty() && complete) {
+                        val complete = expectedCount == null || novelSources.size >= expectedCount
+                        if (novelSources.isNotEmpty() && complete) {
                             lastSignature = computeSignature()
                         } else if (!complete) {
                             Timber.w(
-                                "LuaSourceProvider: partial load (${sources.size}/$expectedCount), keeping stale signature for retry"
+                                "LuaSourceProvider: partial load (${novelSources.size}/$expectedCount), keeping stale signature for retry"
                             )
                         }
                         if (!loadedSignal.isCompleted) loadedSignal.complete(Unit)
-                        Timber.d("LuaSourceProvider: loaded ${sources.size} sources")
+                        Timber.d("LuaSourceProvider: loaded ${novelSources.size} sources")
                     }
                     .onFailure { err ->
                         if (!loadedSignal.isCompleted) loadedSignal.complete(Unit)
@@ -161,6 +165,7 @@ class LuaSourceProviderImpl @Inject constructor(
     private suspend fun computeSignature(): String {
         val enabled = try {
             extensionRepository.getEnabledExtensions()
+                .filter { isNovelContentType(it.contentType) }
         } catch (e: Exception) {
             Timber.e(e, "computeSignature: getEnabledExtensions failed")
             // Уникальная строка: сбой чтения БД не должен совпадать с lastSignature,

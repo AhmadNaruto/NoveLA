@@ -16,7 +16,6 @@ class CachedSource(
     override val nameStrId: Int,
     override val name: String?,
     override val baseUrl: String,
-    override val isLocalSource: Boolean = false,
     override val language: LanguageCode? = null,
     override val catalogUrl: String = baseUrl,
     override val iconUrl: String? = null,

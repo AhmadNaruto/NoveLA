@@ -758,7 +758,7 @@
 <string name="manga_reader_settings">Tetapan pembaca</string>
 <string name="manga_reader_general">Umum</string>
 <string name="manga_reader_controls">Kawalan</string>
-<string name="manga_reader_auto_scroll">Auto-skrol</string>
+<string name="reader_auto_scroll">Auto-skrol</string>
 <string name="manga_reader_reading_mode">Mod bacaan</string>
 <string name="manga_reader_transitions_pager">Peralihan halaman (pager)</string>
 <string name="manga_reader_transitions_webtoon">Peralihan halaman (webtoon)</string>
@@ -782,9 +782,9 @@
 <string name="manga_color_filter_mode_lighten">Cerahkan</string>
 <string name="manga_color_filter_mode_darken">Gelapkan</string>
 <string name="manga_color_filter_alpha">Alfa</string>
-<string name="manga_color_filter_red">Merah</string>
-<string name="manga_color_filter_green">Hijau</string>
-<string name="manga_color_filter_blue">Biru</string>
+<string name="color_filter_red">Merah</string>
+<string name="color_filter_green">Hijau</string>
+<string name="color_filter_blue">Biru</string>
 <string name="manga_color_filter_custom">Penapis tersuai</string>
 <string name="manga_custom_brightness">Kecerahan tersuai</string>
 <string name="manga_reader_chapter_list">Senarai bab</string>
@@ -792,7 +792,7 @@
     <string name="manga_reader_chapter_list_empty">Tiada bab</string>
     <string name="manga_reader_no_pages">Tiada halaman dalam bab ini</string>
 <string name="manga_reader_open_in_browser">Buka dalam pelayar</string>
-<string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+<string name="reader_autoscroll_speed_value">%1$d dp/s</string>
 <string name="manga_grayscale">Skala kelabu</string>
 <string name="manga_inverted_colors">Warna terbalik</string>
 <string name="export">Eksport</string>

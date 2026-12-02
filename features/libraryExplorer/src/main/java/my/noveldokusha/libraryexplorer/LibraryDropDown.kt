@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -16,7 +15,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
-import my.noveldokusha.tooling.epub_importer.onDoImportFile
 
 @Composable
 internal fun LibraryDropDown(
@@ -63,13 +61,6 @@ internal fun LibraryDropDown(
                         onDismiss()
                         onSelectionModeToggle()
                     }
-                )
-                DropdownMenuItem(
-                    leadingIcon = {
-                        Icon(Icons.Filled.FileOpen, stringResource(id = R.string.import_epub))
-                    },
-                    text = { Text(stringResource(id = R.string.import_epub)) },
-                    onClick = onDoImportFile()
                 )
             }
         }

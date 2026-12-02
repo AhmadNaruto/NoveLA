@@ -753,11 +753,11 @@
     <string name="regex_cleanup_move_to_global_description">Adicionar as regras deste romance à lista global e limpar as específicas do romance</string>
     <string name="regex_cleanup_remove_novel_rules">Excluir regras do romance</string>
     <string name="regex_cleanup_remove_novel_rules_description">Remover todas as regras de regex específicas deste romance. As regras globais continuam valendo.</string>
-    <string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+    <string name="reader_autoscroll_speed_value">%1$d dp/s</string>
     <string name="manga_color_filter_alpha">Alfa</string>
-    <string name="manga_color_filter_blue">Azul</string>
+    <string name="color_filter_blue">Azul</string>
     <string name="manga_color_filter_custom">Filtro personalizado</string>
-    <string name="manga_color_filter_green">Verde</string>
+    <string name="color_filter_green">Verde</string>
     <string name="manga_color_filter_mode">Modo de filtro</string>
     <string name="manga_color_filter_mode_darken">Escurecer</string>
     <string name="manga_color_filter_mode_lighten">Clarear</string>
@@ -765,7 +765,7 @@
     <string name="manga_color_filter_mode_normal">Normal</string>
     <string name="manga_color_filter_mode_overlay">Sobreposição</string>
     <string name="manga_color_filter_mode_screen">Tela</string>
-    <string name="manga_color_filter_red">Vermelho</string>
+    <string name="color_filter_red">Vermelho</string>
     <string name="manga_custom_brightness">Brilho personalizado</string>
     <string name="manga_custom_color_filter">Filtro de cores personalizado</string>
     <string name="manga_grayscale">Escala de cinza</string>
@@ -775,7 +775,7 @@
     <string name="manga_nav_both">Deslizar e toques</string>
     <string name="manga_nav_swipe">Deslizar</string>
     <string name="manga_nav_tap_edges">Toques nas bordas</string>
-    <string name="manga_reader_auto_scroll">Rolagem automática</string>
+    <string name="reader_auto_scroll">Rolagem automática</string>
     <string name="manga_reader_chapter_failed">Falha ao carregar o capítulo. Verifique a conexão e tente novamente.</string>
     <string name="manga_reader_no_pages">Nenhuma página neste capítulo</string>
     <string name="manga_reader_chapter_list">Lista de capítulos</string>

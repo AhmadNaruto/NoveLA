@@ -1,9 +1,7 @@
 package my.noveldokusha.features.main
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build.VERSION
 import android.os.Build.VERSION_CODES
 import android.os.Bundle
@@ -51,7 +49,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 
-import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import dagger.hilt.android.AndroidEntryPoint
@@ -66,7 +63,6 @@ import my.noveldokusha.catalogexplorer.CatalogExplorerScreen
 import my.noveldokusha.libraryexplorer.LibraryScreen
 import my.noveldokusha.settings.SettingsScreen
 import my.noveldokusha.navigation.NavigationRoutes
-import my.noveldokusha.tooling.epub_importer.BookImportService
 import my.noveldokusha.historyexplorer.HistoryScreen
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -281,51 +277,12 @@ open class MainActivity : BaseActivity() {
                 }
             }
         }
-
-        handleIntent(intent)
     }
 
     private fun requestPushNotificationPermission() {
         val result = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
         if (result != PackageManager.PERMISSION_GRANTED) {
             requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-
-    private fun handleIntent(intent: Intent) {
-        val action = intent.action ?: return
-        val type = intent.type
-
-        when (action) {
-            Intent.ACTION_SEND -> {
-                if (type == "application/epub+zip"
-                    || type == "application/octet-stream"
-                    || type == "application/fb2"
-                    || type == "application/x-fictionbook+xml"
-                ) {
-                    handleSharedEpub(intent)
-                }
-            }
-
-            Intent.ACTION_VIEW -> {
-                handleViewedEpub(intent)
-            }
-        }
-    }
-
-    private fun handleViewedEpub(intent: Intent) {
-        val epubUri: Uri? = intent.data
-        if (epubUri != null) {
-            BookImportService.start(ctx = this, uri = epubUri)
-        }
-    }
-
-    private fun handleSharedEpub(intent: Intent) {
-        val epubUri: Uri? = IntentCompat.getParcelableExtra(
-            intent, Intent.EXTRA_STREAM, Uri::class.java
-        )
-        if (epubUri != null) {
-            BookImportService.start(ctx = this, uri = epubUri)
         }
     }
 }

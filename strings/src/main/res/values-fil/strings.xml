@@ -743,11 +743,11 @@
     <string name="regex_cleanup_move_to_global_description">Idagdag ang mga panuntunan ng nobelang ito sa global na listahan at i-clear ang mga partikular sa nobela</string>
     <string name="regex_cleanup_remove_novel_rules">Tanggalin ang mga panuntunan ng nobela</string>
     <string name="regex_cleanup_remove_novel_rules_description">Alisin ang lahat ng panuntunan ng regex na partikular sa nobelang ito. Nalalapat pa rin ang mga global na panuntunan.</string>
-    <string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+    <string name="reader_autoscroll_speed_value">%1$d dp/s</string>
     <string name="manga_color_filter_alpha">Alpha</string>
-    <string name="manga_color_filter_blue">Asul</string>
+    <string name="color_filter_blue">Asul</string>
     <string name="manga_color_filter_custom">Custom na filter</string>
-    <string name="manga_color_filter_green">Berde</string>
+    <string name="color_filter_green">Berde</string>
     <string name="manga_color_filter_mode">Mode ng filter</string>
     <string name="manga_color_filter_mode_darken">Padilimin</string>
     <string name="manga_color_filter_mode_lighten">Paliwanagin</string>
@@ -755,7 +755,7 @@
     <string name="manga_color_filter_mode_normal">Normal</string>
     <string name="manga_color_filter_mode_overlay">I-overlay</string>
     <string name="manga_color_filter_mode_screen">Screen</string>
-    <string name="manga_color_filter_red">Pula</string>
+    <string name="color_filter_red">Pula</string>
     <string name="manga_custom_brightness">Custom na liwanag</string>
     <string name="manga_custom_color_filter">Custom na filter ng kulay</string>
     <string name="manga_grayscale">Grayscale</string>
@@ -765,7 +765,7 @@
     <string name="manga_nav_both">Pag-swipe at pag-tap</string>
     <string name="manga_nav_swipe">Pag-swipe</string>
     <string name="manga_nav_tap_edges">Pag-tap sa mga gilid</string>
-    <string name="manga_reader_auto_scroll">Awtomatikong pag-scroll</string>
+    <string name="reader_auto_scroll">Awtomatikong pag-scroll</string>
     <string name="manga_reader_chapter_failed">Hindi ma-load ang kabanata. Suriin ang koneksyon at subukang muli.</string>
     <string name="manga_reader_chapter_list">Listahan ng mga kabanata</string>
     <string name="manga_reader_chapter_list_current">Kasalukuyan</string>

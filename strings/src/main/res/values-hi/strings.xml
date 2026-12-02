@@ -758,7 +758,7 @@
 <string name="manga_reader_settings">रीडर सेटिंग्स</string>
 <string name="manga_reader_general">सामान्य</string>
 <string name="manga_reader_controls">नियंत्रण</string>
-<string name="manga_reader_auto_scroll">स्वतः स्क्रॉल</string>
+<string name="reader_auto_scroll">स्वतः स्क्रॉल</string>
 <string name="manga_reader_reading_mode">पठन मोड</string>
 <string name="manga_reader_transitions_pager">पृष्ठ संक्रमण (पेजर)</string>
 <string name="manga_reader_transitions_webtoon">पृष्ठ संक्रमण (वेबटून)</string>
@@ -782,9 +782,9 @@
 <string name="manga_color_filter_mode_lighten">हल्का करें</string>
 <string name="manga_color_filter_mode_darken">गहरा करें</string>
 <string name="manga_color_filter_alpha">अल्फा</string>
-<string name="manga_color_filter_red">लाल</string>
-<string name="manga_color_filter_green">हरा</string>
-<string name="manga_color_filter_blue">नीला</string>
+<string name="color_filter_red">लाल</string>
+<string name="color_filter_green">हरा</string>
+<string name="color_filter_blue">नीला</string>
 <string name="manga_color_filter_custom">कस्टम फ़िल्टर</string>
 <string name="manga_custom_brightness">कस्टम चमक</string>
 <string name="manga_reader_chapter_list">अध्याय सूची</string>
@@ -792,7 +792,7 @@
     <string name="manga_reader_chapter_list_empty">कोई अध्याय नहीं</string>
     <string name="manga_reader_no_pages">इस अध्याय में कोई पृष्ठ नहीं है</string>
 <string name="manga_reader_open_in_browser">ब्राउज़र में खोलें</string>
-<string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+<string name="reader_autoscroll_speed_value">%1$d dp/s</string>
 <string name="manga_grayscale">ग्रेस्केल</string>
 <string name="manga_inverted_colors">उल्टे रंग</string>
 <string name="export">निर्यात करें</string>

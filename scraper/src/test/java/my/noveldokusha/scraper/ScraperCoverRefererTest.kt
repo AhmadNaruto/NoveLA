@@ -35,7 +35,6 @@ class ScraperCoverRefererTest {
         whenever(provider.loadedSourcesFlow).thenReturn(MutableStateFlow(list))
         return Scraper(
             networkClient = mock(),
-            localSources = emptySet(),
             appPreferences = mock(),
             luaSourceProvider = provider
         )

@@ -1,16 +1,12 @@
 package my.noveldokusha.globalsourcesearch
 
 import androidx.compose.animation.ExperimentalAnimationApi
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,7 +35,6 @@ import my.noveldokusha.coreui.components.ToolbarMode
 import my.noveldokusha.coreui.components.TopAppBarSearch
 import my.noveldokusha.coreui.theme.InternalTheme
 import my.noveldokusha.feature.local_database.BookMetadata
-import my.noveldokusha.strings.R as StringsR
 
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalAnimationApi::class)
@@ -53,8 +48,6 @@ internal fun GlobalSourceSearchScreen(
     onPressBack: () -> Unit,
     getLibraryBadge: (String, String) -> LibraryBadgeState? = { _, _ -> null },
     libraryBadgeData: State<LibraryBadgeMaps> = androidx.compose.runtime.mutableStateOf(LibraryBadgeMaps()),
-    selectedScope: String = "",
-    onScopeChange: (String) -> Unit = {},
 ) {
     val focusRequester = remember { FocusRequester() }
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(
@@ -115,27 +108,6 @@ internal fun GlobalSourceSearchScreen(
                                 scrollBehavior = scrollBehavior,
                             )
                         }
-                    }
-                }
-
-                // Селектор типа контента: показывается всегда (и при входе
-                // из глобального поиска, и со страницы книги).
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    val scopeOptions = listOf(
-                        "" to stringResource(StringsR.string.all_categories),
-                        "novel" to stringResource(StringsR.string.content_type_novel),
-                        "manga" to stringResource(StringsR.string.content_type_manga),
-                        "video" to stringResource(StringsR.string.content_type_video),
-                    )
-                    scopeOptions.forEach { (value, label) ->
-                        FilterChip(
-                            selected = selectedScope == value,
-                            onClick = { onScopeChange(value) },
-                            label = { Text(label) },
-                        )
                     }
                 }
 

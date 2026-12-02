@@ -91,12 +91,11 @@ internal fun ChaptersScreenHeader(
     translatedTitle: String?,
     translatedDescription: String?,
     isTranslating: Boolean,
-    showTranslateButton: Boolean,
     onTranslateClick: () -> Unit,
     onClearTranslationClick: () -> Unit,
     modifier: Modifier = Modifier,
     onCoverLongClick: () -> Unit,
-    onGlobalSearchClick: (input: String, contentType: String) -> Unit,
+    onGlobalSearchClick: (input: String) -> Unit,
     onScrollToLastRead: (() -> Unit)?,
     onScrollToChapter: () -> Unit,
     bookCategory: String,
@@ -199,7 +198,7 @@ internal fun ChaptersScreenHeader(
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.clickableNoIndicator {
-                                onGlobalSearchClick(bookState.title, bookState.contentType)
+                                onGlobalSearchClick(bookState.title)
                             }
                         )
                     }
@@ -446,25 +445,22 @@ internal fun ChaptersScreenHeader(
                     Spacer(modifier = Modifier.weight(1f))
                 }
 
-                // Кнопка "Перевод" — только для новелл: на страницах
-                // видео- и манга-книг переводчик не используется.
-                if (showTranslateButton) {
-                    Button(
-                        onClick = {
-                            if (translatedTitle != null || translatedDescription != null) {
-                                onClearTranslationClick()
-                            } else {
-                                onTranslateClick()
-                            }
-                        },
-                        shape = my.noveldokusha.coreui.theme.shapes.large,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier,
-                    ) {
+                Button(
+                    onClick = {
+                        if (translatedTitle != null || translatedDescription != null) {
+                            onClearTranslationClick()
+                        } else {
+                            onTranslateClick()
+                        }
+                    },
+                    shape = my.noveldokusha.coreui.theme.shapes.large,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier,
+                ) {
                         if (isTranslating) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
@@ -479,7 +475,6 @@ internal fun ChaptersScreenHeader(
                             )
                         }
                     }
-                }
 
                 // Кнопка "Перейти к главе"
                 Button(

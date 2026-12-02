@@ -32,21 +32,6 @@
 				<action android:name="android.intent.action.MAIN" />
 				<category android:name="android.intent.category.LAUNCHER" />
 			</intent-filter>
-			<intent-filter>
-				<action android:name="android.intent.action.SEND" />
-				<category android:name="android.intent.category.DEFAULT" />
-				<data android:mimeType="application/epub+zip" />
-			</intent-filter>
-			<intent-filter>
-				<action android:name="android.intent.action.VIEW" />
-
-				<category android:name="android.intent.category.DEFAULT" />
-				<category android:name="android.intent.category.BROWSABLE" />
-
-				<data android:mimeType="application/epub+zip" />
-				<data android:scheme="content" />
-				<data android:scheme="file" />
-			</intent-filter>
 		</activity>
 
 		<provider
@@ -92,14 +77,6 @@
 				<action android:name="my.noveldokusha.action.DOWNLOAD_PAUSE" />
 				<action android:name="my.noveldokusha.action.DOWNLOAD_RESUME" />
 				<action android:name="my.noveldokusha.action.DOWNLOAD_CANCEL" />
-			</intent-filter>
-		</receiver>
-
-		<receiver
-			android:name="my.noveldokusha.tooling.application_workers.BookExportNotificationReceiver"
-			android:exported="false">
-			<intent-filter>
-				<action android:name="my.noveldokusha.action.CANCEL_BOOK_EXPORT" />
 			</intent-filter>
 		</receiver>
 

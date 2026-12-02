@@ -1,4 +1,4 @@
-package my.noveldokusha.features.reader.video
+package my.noveldokusha.features.chapterslist
 
 /** Состояние загрузки главы — бейдж в списке глав. */
 enum class ChapterDownloadUiState { NONE, QUEUED, DOWNLOADING, PAUSED, COMPLETED, FAILED }

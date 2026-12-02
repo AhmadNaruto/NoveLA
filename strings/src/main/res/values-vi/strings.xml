@@ -743,11 +743,11 @@
     <string name="regex_cleanup_move_to_global_description">Thêm quy tắc của truyện này vào danh sách chung và xóa các quy tắc riêng của truyện</string>
     <string name="regex_cleanup_remove_novel_rules">Xóa quy tắc của truyện</string>
     <string name="regex_cleanup_remove_novel_rules_description">Xóa tất cả quy tắc regex riêng của truyện này. Các quy tắc chung vẫn được áp dụng.</string>
-    <string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+    <string name="reader_autoscroll_speed_value">%1$d dp/s</string>
     <string name="manga_color_filter_alpha">Độ mờ</string>
-    <string name="manga_color_filter_blue">Xanh lam</string>
+    <string name="color_filter_blue">Xanh lam</string>
     <string name="manga_color_filter_custom">Bộ lọc tùy chỉnh</string>
-    <string name="manga_color_filter_green">Xanh lục</string>
+    <string name="color_filter_green">Xanh lục</string>
     <string name="manga_color_filter_mode">Chế độ bộ lọc</string>
     <string name="manga_color_filter_mode_darken">Tối hơn</string>
     <string name="manga_color_filter_mode_lighten">Sáng hơn</string>
@@ -755,7 +755,7 @@
     <string name="manga_color_filter_mode_normal">Bình thường</string>
     <string name="manga_color_filter_mode_overlay">Lớp phủ</string>
     <string name="manga_color_filter_mode_screen">Màn hình</string>
-    <string name="manga_color_filter_red">Đỏ</string>
+    <string name="color_filter_red">Đỏ</string>
     <string name="manga_custom_brightness">Độ sáng tùy chỉnh</string>
     <string name="manga_custom_color_filter">Bộ lọc màu tùy chỉnh</string>
     <string name="manga_grayscale">Thang xám</string>
@@ -765,7 +765,7 @@
     <string name="manga_nav_both">Vuốt và chạm</string>
     <string name="manga_nav_swipe">Vuốt</string>
     <string name="manga_nav_tap_edges">Chạm mép</string>
-    <string name="manga_reader_auto_scroll">Tự động cuộn</string>
+    <string name="reader_auto_scroll">Tự động cuộn</string>
     <string name="manga_reader_chapter_failed">Không tải được chương. Kiểm tra kết nối và thử lại.</string>
     <string name="manga_reader_chapter_list">Danh sách chương</string>
     <string name="manga_reader_chapter_list_current">Hiện tại</string>

@@ -753,11 +753,11 @@
     <string name="regex_cleanup_move_to_global_description">Dołącz reguły tej powieści do globalnej listy i wyczyść reguły specyficzne dla powieści</string>
     <string name="regex_cleanup_remove_novel_rules">Usuń reguły powieści</string>
     <string name="regex_cleanup_remove_novel_rules_description">Usuń wszystkie reguły wyrażeń regularnych specyficzne dla tej powieści. Reguły globalne pozostaną aktywne.</string>
-    <string name="manga_autoscroll_speed_value">%1$d dp/s</string>
+    <string name="reader_autoscroll_speed_value">%1$d dp/s</string>
     <string name="manga_color_filter_alpha">Alfa</string>
-    <string name="manga_color_filter_blue">Niebieski</string>
+    <string name="color_filter_blue">Niebieski</string>
     <string name="manga_color_filter_custom">Filtr niestandardowy</string>
-    <string name="manga_color_filter_green">Zielony</string>
+    <string name="color_filter_green">Zielony</string>
     <string name="manga_color_filter_mode">Tryb filtra</string>
     <string name="manga_color_filter_mode_darken">Przyciemnij</string>
     <string name="manga_color_filter_mode_lighten">Rozjaśnij</string>
@@ -765,7 +765,7 @@
     <string name="manga_color_filter_mode_normal">Normalny</string>
     <string name="manga_color_filter_mode_overlay">Nakładka</string>
     <string name="manga_color_filter_mode_screen">Ekran</string>
-    <string name="manga_color_filter_red">Czerwony</string>
+    <string name="color_filter_red">Czerwony</string>
     <string name="manga_custom_brightness">Niestandardowa jasność</string>
     <string name="manga_custom_color_filter">Niestandardowy filtr kolorów</string>
     <string name="manga_grayscale">Skala szarości</string>
@@ -775,7 +775,7 @@
     <string name="manga_nav_both">Przesuwanie i dotknięcia</string>
     <string name="manga_nav_swipe">Przesuwanie</string>
     <string name="manga_nav_tap_edges">Dotknięcia krawędzi</string>
-    <string name="manga_reader_auto_scroll">Auto-przewijanie</string>
+    <string name="reader_auto_scroll">Auto-przewijanie</string>
     <string name="manga_reader_chapter_failed">Nie udało się załadować rozdziału. Sprawdź połączenie i spróbuj ponownie.</string>
     <string name="manga_reader_no_pages">Brak stron w tym rozdziale</string>
     <string name="manga_reader_chapter_list">Lista rozdziałów</string>

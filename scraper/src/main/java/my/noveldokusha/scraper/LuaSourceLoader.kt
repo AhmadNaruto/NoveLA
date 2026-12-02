@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import my.noveldokusha.core.AppCacheConfig
 import my.noveldokusha.core.ExtensionManager
+import my.noveldokusha.core.isNovelContentType
 import my.noveldokusha.network.NetworkClient
 import my.noveldokusha.network.postRequest
 import my.noveldokusha.scraper.configs.SourceMetadata
@@ -1371,6 +1372,7 @@ class LuaSourceLoader @Inject constructor(
     private suspend fun loadInstalledSources(): List<SourceInterface> {
         val enabled = try {
             extensionRepository.getEnabledExtensions()
+                .filter { isNovelContentType(it.contentType) }
         } catch (e: Exception) {
             Timber.e(e, "getEnabledExtensions failed")
             return emptyList()
@@ -1403,8 +1405,12 @@ class LuaSourceLoader @Inject constructor(
         if (!file.exists()) return null
         return try {
             val script = luaEngine.loadScript(file.readText(Charsets.UTF_8))
-            createLuaSourceAdapter(context, script, luaEngine, iconUrl, id)
-                .also { cache.put(id, it); Timber.d("Loaded from disk: $id") }
+            val adapter = createLuaSourceAdapter(context, script, luaEngine, iconUrl, id)
+            if (!isNovelContentType(adapter.contentType)) {
+                Timber.d("Skipped non-novel Lua source [$id] (${adapter.contentType})")
+                return null
+            }
+            adapter.also { cache.put(id, it); Timber.d("Loaded from disk: $id") }
         } catch (e: Exception) {
             Timber.e(e, "Compile error for $id")
             null
