@@ -101,7 +101,6 @@ dependencies {
 
     implementation(projects.tooling.localDatabase)
     implementation(projects.tooling.textTranslator.domain)
-    implementation(projects.tooling.textToSpeech)
     implementation(projects.tooling.applicationWorkers)
     implementation(projects.tooling.novelMigration)
 

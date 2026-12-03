@@ -1,7 +1,5 @@
 package my.noveldokusha.features.reader.manager
 
-import android.content.Context
-import dagger.hilt.android.qualifiers.ApplicationContext
 import my.noveldokusha.data.AppRepository
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.TranslationSettingsResolver
@@ -17,7 +15,6 @@ import javax.inject.Singleton
 internal class ReaderSessionProvider @Inject constructor(
     private val appRepository: AppRepository,
     private val appPreferences: AppPreferences,
-    @ApplicationContext private val context: Context,
     private val translationManager: TranslationManager,
     private val translationSettingsResolver: TranslationSettingsResolver,
     private val readerRepository: ReaderRepository,
@@ -36,7 +33,6 @@ internal class ReaderSessionProvider @Inject constructor(
             translationManager = translationManager,
             translationSettingsResolver = translationSettingsResolver,
             appPreferences = appPreferences,
-            context = context,
             readerRepository = readerRepository,
             readerViewHandlersActions = readerViewHandlersActions,
             chapterTranslationDao = chapterTranslationDao,

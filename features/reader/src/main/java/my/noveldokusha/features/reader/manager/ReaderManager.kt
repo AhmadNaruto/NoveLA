@@ -52,9 +52,4 @@ internal class ReaderManager @Inject constructor(
         close()
         onCloseRequested.trySend(Unit)
     }
-
-    fun detachSession() {
-        Timber.d("ReaderManager.detachSession")
-        readerViewHandlersActions.invalidate()
-    }
 }

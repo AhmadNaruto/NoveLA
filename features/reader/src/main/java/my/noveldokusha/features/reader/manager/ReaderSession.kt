@@ -1,48 +1,33 @@
 package my.noveldokusha.features.reader.manager
 
 import timber.log.Timber
-import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.snapshotFlow
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelChildren
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import my.noveldokusha.data.AppRepository
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.TranslationSettingsResolver
 import my.noveldokusha.features.reader.ReaderRepository
 import my.noveldokusha.features.reader.decodeLastReadPosition
-import my.noveldokusha.features.reader.domain.ChapterLoaded
 import my.noveldokusha.features.reader.domain.ChapterState
-import my.noveldokusha.features.reader.domain.ReaderItem
 import my.noveldokusha.features.reader.domain.ReaderState
 import my.noveldokusha.features.reader.domain.ReadingChapterPosStats
 import my.noveldokusha.features.reader.domain.chapterReadPercentage
 import my.noveldokusha.features.reader.features.ReaderChaptersLoader
 import my.noveldokusha.features.reader.features.ReaderLiveTranslation
 import my.noveldokusha.features.reader.features.ReaderManualHighlight
-import my.noveldokusha.features.reader.features.ReaderTextToSpeech
-import my.noveldokusha.features.reader.services.FloatingTtsService
-import my.noveldokusha.features.reader.services.NarratorMediaControlsService
 import my.noveldokusha.network.interceptors.CloudflareBypassSignal
 import my.noveldokusha.features.reader.tools.ChaptersIsReadRoutine
 import my.noveldokusha.features.reader.ui.ReaderViewHandlersActions
 import my.noveldokusha.text_translator.domain.TranslationManager
-import my.noveldokusha.text_to_speech.Utterance
 import my.noveldokusha.feature.local_database.DAOs.ChapterTranslationDao
 import my.noveldokusha.feature.local_database.tables.Chapter
 import kotlin.properties.Delegates
@@ -55,7 +40,6 @@ internal class ReaderSession(
     private val appPreferences: AppPreferences,
     private val readerRepository: ReaderRepository,
     readerViewHandlersActions: ReaderViewHandlersActions,
-    @ApplicationContext private val context: Context,
     translationManager: TranslationManager,
     translationSettingsResolver: TranslationSettingsResolver,
     private val chapterTranslationDao: ChapterTranslationDao,
@@ -63,7 +47,7 @@ internal class ReaderSession(
     private val scope: CoroutineScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineName("ReaderSession") +
             CoroutineExceptionHandler { _, throwable ->
-                Timber.e(throwable, "ReaderSession: uncaught exception in TTS scope")
+                Timber.e(throwable, "ReaderSession: uncaught exception")
             }
     )
 
@@ -88,31 +72,14 @@ internal class ReaderSession(
     ) { _, old, new ->
         chapterUrl = new.chapterUrl
         readerLiveTranslation.currentChapterUrl = new.chapterUrl
-        if (
-            old.chapterUrl != new.chapterUrl &&
-            savePositionMode.value == SavePositionMode.Reading
-        ) {
+        if (old.chapterUrl != new.chapterUrl) {
             readerRepository.saveBookLastReadPositionState(bookUrl, new, old)
         }
-    }
-
-    private enum class SavePositionMode { Reading, Speaking }
-
-    private val savePositionMode = derivedStateOf {
-        if (readerTextToSpeech.isSpeaking.value) SavePositionMode.Speaking else SavePositionMode.Reading
     }
 
     val readingStats = mutableStateOf<ReadingChapterPosStats?>(null)
     val readingChapterProgressPercentage = derivedStateOf {
         readingStats.value?.chapterReadPercentage() ?: 0f
-    }
-
-    val speakerStats = derivedStateOf {
-        val item = readerTextToSpeech.currentTextPlaying.value.itemPos
-        readerChaptersLoader.getItemContext(
-            chapterIndex = item.chapterIndex,
-            chapterItemPosition = item.chapterItemPosition
-        )
     }
 
     val readerLiveTranslation = ReaderLiveTranslation(
@@ -154,74 +121,10 @@ internal class ReaderSession(
 
     val items = readerChaptersLoader.getItems()
 
-    private var ttsCurrentChapterIndex: Int = -1
-
-    var readerTextToSpeech: ReaderTextToSpeech
-
-    var readerManualHighlight: ReaderManualHighlight
-
-    init {
-        readerTextToSpeech = ReaderTextToSpeech(
-            coroutineScope = scope,
-            context = context,
-            items = items,
-            chapterLoadedFlow = readerChaptersLoader.chapterLoadedFlow,
-            isChapterIndexLoaded = readerChaptersLoader::isChapterIndexLoaded,
-            isChapterIndexValid = readerChaptersLoader::isChapterIndexValid,
-            tryLoadPreviousChapter = readerChaptersLoader::tryLoadPrevious,
-            loadNextChapter = readerChaptersLoader::tryLoadNext,
-            customSavedVoices = appPreferences.READER_TEXT_TO_SPEECH_SAVED_PREDEFINED_LIST.state(scope),
-            setCustomSavedVoices = {
-                appPreferences.READER_TEXT_TO_SPEECH_SAVED_PREDEFINED_LIST.value = it
-            },
-            getPreferredVoiceId = { appPreferences.READER_TEXT_TO_SPEECH_VOICE_ID.value },
-            setPreferredVoiceId = { appPreferences.READER_TEXT_TO_SPEECH_VOICE_ID.value = it },
-            getPreferredVoiceEngine = { appPreferences.READER_TEXT_TO_SPEECH_VOICE_ENGINE.value },
-            setPreferredVoiceEngine = { appPreferences.READER_TEXT_TO_SPEECH_VOICE_ENGINE.value = it },
-            getPreferredVoiceSpeed = { appPreferences.READER_TEXT_TO_SPEECH_VOICE_SPEED.value },
-            setPreferredVoiceSpeed = { appPreferences.READER_TEXT_TO_SPEECH_VOICE_SPEED.value = it },
-            getPreferredVoicePitch = { appPreferences.READER_TEXT_TO_SPEECH_VOICE_PITCH.value },
-            setPreferredVoicePitch = { appPreferences.READER_TEXT_TO_SPEECH_VOICE_PITCH.value = it },
-            getPreferredVoiceIdForOriginal = { appPreferences.READER_TEXT_TO_SPEECH_VOICE_ID_ORIGINAL.value },
-            setPreferredVoiceIdForOriginal = { appPreferences.READER_TEXT_TO_SPEECH_VOICE_ID_ORIGINAL.value = it },
-            getParallelEnabled = appPreferences.TRANSLATION_PARALLEL_ENABLED.state(scope)::value,
-            getParallelOrder = appPreferences.TRANSLATION_PARALLEL_ORDER.state(scope)::value,
-            onBufferLow = {
-                val currentChapterIndex = ttsCurrentChapterIndex
-                if (currentChapterIndex < 0) return@ReaderTextToSpeech
-                if (
-                    readerTextToSpeech.isSpeaking.value &&
-                    !readerChaptersLoader.hasLoadingError &&
-                    !readerChaptersLoader.isLastChapter(currentChapterIndex)
-                ) {
-                    val nextChapterIndex = currentChapterIndex + 1
-                    if (!readerChaptersLoader.isChapterIndexLoaded(nextChapterIndex)) {
-                        runCatching { readerChaptersLoader.tryLoadNext() }
-                            .onFailure { Timber.w(it, "onBufferLow: tryLoadNext failed") }
-                    }
-                }
-            },
-            onSpeakerPaused = { itemPos ->
-                // При паузе позиция TTS становится источником зеркала currentChapter,
-                // чтобы view-записи (onPause/W-obs) не начинались с устаревшей главы:
-                // без этого «Last read» оставался на последней ВИДИМОЙ главе, а не на
-                // реально прослушанной TTS. Тот же ChapterState уходит и в репозиторий.
-                currentChapter = saveLastReadPositionStateSpeaker(itemPos)
-            },
-        )
-
-        readerManualHighlight = ReaderManualHighlight(
-            items = items,
-            scope = scope,
-            stopTextToSpeech = { runCatching { readerTextToSpeech.stop() } },
-        )
-
-        scope.launch {
-            readerLiveTranslation.onDisplaySettingsChanged.collect {
-                readerTextToSpeech.onParallelModeOrderChanged()
-            }
-        }
-    }
+    val readerManualHighlight = ReaderManualHighlight(
+        items = items,
+        scope = scope,
+    )
 
     fun init() {
         initLoadData()
@@ -232,7 +135,6 @@ internal class ReaderSession(
             )
             readerRepository.upsertReadingHistory(bookUrl, chapterUrl)
         }
-        initReaderTTSObservers()
 
         scope.launch {
             CloudflareBypassSignal.bypassCompleted.collect { host ->
@@ -287,116 +189,6 @@ internal class ReaderSession(
         }
     }
 
-    private fun initReaderTTSObservers() {
-        // Взаимное исключение: когда TTS начинает говорить, ручная подсветка сбрасывается
-        scope.launch(Dispatchers.Main.immediate) {
-            snapshotFlow { readerTextToSpeech.isSpeaking.value }
-                .filter { it }
-                .collect { readerManualHighlight.clear() }
-        }
-
-        scope.launch {
-            readerTextToSpeech
-                .currentReaderItem
-                .collect { item ->
-                    ttsCurrentChapterIndex = item.itemPos.chapterIndex
-                }
-        }
-
-        scope.launch {
-            readerTextToSpeech.reachedChapterEndFlowChapterIndex.collect { chapterIndex ->
-                withContext(Dispatchers.Main.immediate) {
-                    runCatching {
-                        val chapterUrl = readerChaptersLoader.orderedChapters
-                            .getOrNull(chapterIndex)?.url ?: return@withContext
-                        markChapterEndAsSeen(chapterUrl)
-                        if (readerChaptersLoader.isLastChapter(chapterIndex)) return@withContext
-                        if (readerChaptersLoader.hasLoadingError) return@withContext
-                        val nextChapterIndex = chapterIndex + 1
-                        if (readerChaptersLoader.isChapterContentReady(nextChapterIndex)) {
-                            readerTextToSpeech.readChapterStartingFromStart(
-                                chapterIndex = nextChapterIndex
-                            )
-                        } else launch {
-                            readerChaptersLoader.tryLoadNext()
-                            readerChaptersLoader.chapterLoadedFlow
-                                .filter { it.type == ChapterLoaded.Type.Next }
-                                .take(1)
-                                .collect {
-                                    readerTextToSpeech.readChapterStartingFromStart(
-                                        chapterIndex = nextChapterIndex
-                                    )
-                                }
-                        }
-                    }.onFailure { Timber.w(it, "reachedChapterEnd handler failed for $chapterIndex") }
-                }
-            }
-        }
-
-        scope.launch(Dispatchers.Main.immediate) {
-            snapshotFlow { readerTextToSpeech.isActive.value }
-                .filter { it }
-                .collectLatest {
-                    NarratorMediaControlsService.start(context)
-                }
-        }
-
-        scope.launch(Dispatchers.Main.immediate) {
-            readerTextToSpeech
-                .currentReaderItem
-                .filter { it.playState == Utterance.PlayState.PLAYING || it.playState == Utterance.PlayState.LOADING }
-                .filter { savePositionMode.value == SavePositionMode.Speaking }
-                .collect { saveLastReadPositionStateSpeaker(it.itemPos) }
-        }
-
-        scope.launch(Dispatchers.Main.immediate) {
-            readerTextToSpeech
-                .currentReaderItem
-                .filter { it.playState == Utterance.PlayState.PLAYING || it.playState == Utterance.PlayState.LOADING }
-                .filter { savePositionMode.value == SavePositionMode.Speaking }
-                .collect {
-                    val item = it.itemPos
-                    if (item !is ReaderItem.ParagraphLocation) {
-                        Timber.d("readStatus-collect: skip non-ParagraphLocation: ${item::class.simpleName} pos=${item.chapterItemPosition}")
-                        return@collect
-                    }
-                    Timber.d("readStatus-collect: ${item.location} chapterUrl=${item.chapterUrl} pos=${item.chapterItemPosition}")
-                    when (item.location) {
-                        ReaderItem.Location.FIRST -> markChapterStartAsSeen(chapterUrl = item.chapterUrl)
-                        ReaderItem.Location.LAST -> markChapterEndAsSeen(chapterUrl = item.chapterUrl)
-                        ReaderItem.Location.MIDDLE -> Unit
-                    }
-                }
-        }
-
-        scope.launch(Dispatchers.Main.immediate) {
-            readerTextToSpeech
-                .currentReaderItem
-                .filter { it.playState == Utterance.PlayState.PLAYING }
-                .collect { item ->
-                    val stats = readerChaptersLoader.getItemContext(
-                        chapterIndex = item.itemPos.chapterIndex,
-                        chapterItemPosition = item.itemPos.chapterItemPosition
-                    )
-                    if (stats != null) {
-                        readingStats.value = stats
-                    }
-                }
-        }
-    }
-
-    fun startSpeaker(itemIndex: Int) {
-        NarratorMediaControlsService.start(context)
-        val startingItem = items.getOrNull(itemIndex) ?: return
-        readerTextToSpeech.start()
-        scope.launch {
-            readerTextToSpeech.readChapterStartingFromItemIndex(
-                itemIndex = itemIndex,
-                chapterIndex = startingItem.chapterIndex
-            )
-        }
-    }
-
     fun startManualHighlight(itemIndex: Int) {
         readerManualHighlight.startFromItemIndex(itemIndex)
     }
@@ -407,44 +199,18 @@ internal class ReaderSession(
 
     fun close() {
         readerChaptersLoader.coroutineContext.cancel()
-        if (readerTextToSpeech.isActive.value) {
-            saveLastReadPositionStateSpeaker(
-                item = readerTextToSpeech.currentTextPlaying.value.itemPos
-            )
-        } else {
-            when (savePositionMode.value) {
-                SavePositionMode.Reading -> readerRepository.saveBookLastReadPositionState(
-                    bookUrl,
-                    currentChapter
-                )
-                SavePositionMode.Speaking -> saveLastReadPositionStateSpeaker(
-                    item = readerTextToSpeech.currentTextPlaying.value.itemPos
-                )
-            }
-        }
-        readerTextToSpeech.stop()
+        readerRepository.saveBookLastReadPositionState(bookUrl, currentChapter)
         readerLiveTranslation.close()
         Timber.d("ReaderSession.close: calling readRoutine.sync()")
         readRoutine.sync()
         readRoutine.close()
-        readerTextToSpeech.shutdownTts()
-        NarratorMediaControlsService.stop(context)
         scope.cancel()
-        runCatching { FloatingTtsService.stop(context) }
-    }
-
-    fun requestTtsStop() {
-        runCatching { readerTextToSpeech.stop() }
-        runCatching { FloatingTtsService.stop(context) }
     }
 
     fun reloadReader(chapterLastState: ChapterState) {
-        // Перестройка списка: старые позиции подсветок больше не существуют,
-        // иначе ручная подсветка/TTS указывают на чужой или несуществующий абзац.
+        // Перестройка списка: старые позиции подсветки больше не существуют.
         readerManualHighlight.clear()
         readerChaptersLoader.restartInitial(chapterLastState)
-        readerTextToSpeech.stop()
-        readerTextToSpeech.clearActiveItemState()
     }
 
     fun updateInfoViewTo(itemIndex: Int, userHasScrolled: Boolean = false) {
@@ -456,24 +222,6 @@ internal class ReaderSession(
 
         val progress = stats.chapterReadPercentage()
         val chapterIndex = stats.chapterIndex
-
-        if (
-            userHasScrolled &&
-            readerTextToSpeech.isActive.value &&
-            !readerTextToSpeech.isSpeaking.value &&
-            chapterIndex >= ttsCurrentChapterIndex + 1
-        ) {
-            Timber.d("Auto-stop TTS: user on chapter $chapterIndex, TTS was on $ttsCurrentChapterIndex")
-            // Авто-остановка: позиция TTS сбрасывается к первому видимому элементу, чтобы
-            // следующий «Старт» начинал с него, а не со старой далёкой позиции (пауза на
-            // главе N, скролл на N+2 → озвучка шла с главы N). Сброс ставит валидный
-            // chapterIndex → isThereActiveItem остаётся true, isActive не гаснет и
-            // уведомление/мини-плеер TTS продолжают жить.
-            readerTextToSpeech.stop()
-            readerTextToSpeech.forceResetState(
-                items.getOrNull(itemIndex) as? ReaderItem.Position
-            )
-        }
 
         if (chapterIndex != lastChapterIndex) {
             if (lastChapterIndex != -1 && readerChaptersLoader.hasLoadingError) {
@@ -519,24 +267,5 @@ internal class ReaderSession(
             bookUrl = bookUrl,
             newChapter = currentChapter
         )
-    }
-
-    /**
-     * Сохраняет позицию озвучки в репозиторий и возвращает построенный [ChapterState],
-     * чтобы вызывающая сторона (пауза TTS) могла зеркалить его в [currentChapter]
-     * без повторного построения.
-     */
-    private fun saveLastReadPositionStateSpeaker(item: ReaderItem.Position): ChapterState {
-        val chapterState = ChapterState(
-            chapterUrl = item.chapterUrl,
-            chapterItemPosition = item.chapterItemPosition,
-            offset = 0,
-            savedWithSplit = appPreferences.READER_SENTENCE_SPLITTING.value
-        )
-        readerRepository.saveBookLastReadPositionState(
-            bookUrl = bookUrl,
-            newChapter = chapterState
-        )
-        return chapterState
     }
 }

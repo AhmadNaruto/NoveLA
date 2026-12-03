@@ -19,11 +19,9 @@ dependencies {
     implementation(projects.features.settings)
     implementation(projects.navigation)
     implementation(projects.tooling.localDatabase)
-    implementation(projects.tooling.textToSpeech)
     implementation(projects.tooling.textTranslator.domain)
     implementation(projects.networking)
 
-    implementation(libs.androidx.media)
     implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.androidx.lifecycle.livedata.ktx)
     implementation(libs.compose.androidx.activity)

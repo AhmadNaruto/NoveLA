@@ -15,7 +15,6 @@ import kotlinx.coroutines.withContext
 import my.noveldokusha.core.Response
 import my.noveldokusha.core.chapterContentIssue
 import my.noveldokusha.features.reader.ReaderRepository
-import my.noveldokusha.features.reader.domain.ChapterLoaded
 import my.noveldokusha.features.reader.domain.ChapterState
 import my.noveldokusha.features.reader.domain.ChapterStats
 import my.noveldokusha.features.reader.domain.ChapterUrl
@@ -74,7 +73,6 @@ internal class ReaderChaptersLoader(
     // Used to remap a saved reading position when the split setting has changed.
     private val paragraphStructureByUrl = mutableMapOf<ChapterUrl, List<ReaderItem>>()
     val loadedChapters = mutableSetOf<ChapterUrl>()
-    val chapterLoadedFlow = MutableSharedFlow<ChapterLoaded>()
     private val items: MutableList<ReaderItem> = ArrayList()
     private val loaderQueue = mutableSetOf<LoadChapter.Type>()
     private val chapterLoaderFlow = MutableSharedFlow<LoadChapter>(extraBufferCapacity = 1)
@@ -351,7 +349,6 @@ internal class ReaderChaptersLoader(
             )
         )
         readerState = ReaderState.IDLE
-        chapterLoadedFlow.emit(ChapterLoaded(chapterIndex = index, type = ChapterLoaded.Type.Initial))
     }
 
     private suspend fun loadInitialChapter(
@@ -399,7 +396,6 @@ internal class ReaderChaptersLoader(
         )
         readerViewHandlersActions.doForceUpdateListViewState()
         readerViewHandlersActions.doSetInitialPosition(restoredPosition)
-        chapterLoadedFlow.emit(ChapterLoaded(chapterIndex = chapterIndex, type = ChapterLoaded.Type.Initial))
         readerState = ReaderState.IDLE
         Timber.d("ReaderLoad: loadInitialChapter DONE chapterIndex=$chapterIndex")
     }
@@ -450,7 +446,6 @@ internal class ReaderChaptersLoader(
             skipLoadedCheck = true,
             maintainOnSuccess = true)
 
-        chapterLoadedFlow.emit(ChapterLoaded(chapterIndex = previousIndex, type = ChapterLoaded.Type.Previous))
         readerState = ReaderState.IDLE
         flushPendingPrune()
     }
@@ -488,7 +483,6 @@ internal class ReaderChaptersLoader(
         val nextIndex = lastChapterIndex + 1
 
         addChapter(chapterIndex = nextIndex, insert = insert, insertAll = insertAll, remove = remove)
-        chapterLoadedFlow.emit(ChapterLoaded(chapterIndex = nextIndex, type = ChapterLoaded.Type.Next))
         readerState = ReaderState.IDLE
         flushPendingPrune()
     }
