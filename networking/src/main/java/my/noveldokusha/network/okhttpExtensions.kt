@@ -33,14 +33,16 @@ private suspend fun Call.await(): Response = withContext(Dispatchers.IO) {
 
 suspend fun OkHttpClient.call(builder: Request.Builder) = newCall(builder.build()).await()
 
+fun Response.toHtmlString(charset: String = Charsets.UTF_8.name()): String =
+    String(body.bytes(), Charset.forName(charset))
+
 fun Response.toDocument(): Document {
     val html = body.string()
     return Jsoup.parse(html, request.url.toString())
 }
 
 fun Response.toDocument(charset: String): Document {
-    val bytes = body.bytes()
-    val html = String(bytes, Charset.forName(charset))
+    val html = toHtmlString(charset)
     val baseUrl = request.url.toString()
     return Jsoup.parse(html, baseUrl)
 }

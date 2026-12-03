@@ -13,6 +13,7 @@ import my.noveldokusha.core.map
 import my.noveldokusha.network.NetworkClient
 import my.noveldokusha.network.getRequest
 import my.noveldokusha.network.toDocument
+import my.noveldokusha.network.toHtmlString
 import my.noveldokusha.scraper.Scraper
 import my.noveldokusha.scraper.SourceInterface
 import my.noveldokusha.scraper.TextExtractor
@@ -220,15 +221,15 @@ class DownloaderRepository @Inject constructor(
                         val headers = buildChapterHeaders(chapterPageUrl)
 
                         Timber.d("bookChapter: setting tag=source:${source.id} for url=$chapterPageUrl")
-                        val doc = networkClient.call(
+                        val rawHtml = networkClient.call(
                             getRequest(chapterPageUrl).apply {
                                 headers.forEach { (k, v) -> header(k, v) }
                                 cacheControl(CacheControl.FORCE_NETWORK)
                                 tag(String::class.java, "source:${source.id}")
                             }
-                        ).use { it.toDocument(source.charset) }
+                        ).use { it.toHtmlString(source.charset) }
 
-                        val body = source.getChapterText(doc)?.takeIf { it.isNotBlank() }
+                        val body = source.getChapterText(rawHtml, chapterPageUrl)?.takeIf { it.isNotBlank() }
                             ?: run {
                                 Timber.w(
                                     "bookChapter: source ${source.id} returned no body for $chapterUrl"

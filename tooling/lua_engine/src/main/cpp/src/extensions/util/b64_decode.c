@@ -33,6 +33,9 @@ b64_decode_ex (const char *src, size_t len, size_t *decsize) {
   unsigned char buf[3];
   unsigned char tmp[4];
 
+  int saw_pad = 0;
+  int pad_count = 0;
+
   // alloc
   if (b64_buf_malloc(&decbuf) == -1) { return NULL; }
 
@@ -40,10 +43,16 @@ b64_decode_ex (const char *src, size_t len, size_t *decsize) {
   while (len--) {
     unsigned char ch = (unsigned char)src[j++];
     if (isspace(ch)) { continue; }
-    if ('=' == ch) { break; }
+    if ('=' == ch) {
+      saw_pad = 1;
+      pad_count++;
+      if (pad_count > 2) { free(decbuf.ptr); return NULL; }
+      continue;
+    }
+    if (saw_pad) { free(decbuf.ptr); return NULL; }
     if ('-' == ch) ch = '+';
     else if ('_' == ch) ch = '/';
-    if (!(isalnum(ch) || '+' == ch || '/' == ch)) { break; }
+    if (!(isalnum(ch) || '+' == ch || '/' == ch)) { free(decbuf.ptr); return NULL; }
 
     // read up to 4 bytes at a time into `tmp'
     tmp[i++] = ch;
@@ -75,6 +84,11 @@ b64_decode_ex (const char *src, size_t len, size_t *decsize) {
       // reset
       i = 0;
     }
+  }
+
+  if (i == 1 || (saw_pad && (i + pad_count != 4))) {
+    free(decbuf.ptr);
+    return NULL;
   }
 
   // remainder

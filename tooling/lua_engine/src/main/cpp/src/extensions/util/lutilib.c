@@ -26,7 +26,10 @@ static int l_base64_encode(lua_State *L) {
     return 1;
 }
 
-static int l_base64_decode(lua_State *L) {
+static int l_base64_decode_raw(lua_State *L, int strict_type) {
+    if (strict_type && lua_type(L, 1) != LUA_TSTRING) {
+        return luaL_argerror(L, 1, "expected string");
+    }
     size_t len = 0;
     const char *str = luaL_checklstring(L, 1, &len);
     size_t out_len = 0;
@@ -38,6 +41,14 @@ static int l_base64_decode(lua_State *L) {
     lua_pushlstring(L, (const char *)decoded, out_len);
     free(decoded);
     return 1;
+}
+
+static int l_base64_decode(lua_State *L) {
+    return l_base64_decode_raw(L, 0);
+}
+
+static int l_base64_decode_bytes(lua_State *L) {
+    return l_base64_decode_raw(L, 1);
 }
 
 static int l_url_encode(lua_State *L) {
@@ -73,11 +84,9 @@ static int l_aes_decrypt(lua_State *L) {
     const char *key = luaL_checklstring(L, 2, &key_len);
     const char *iv = luaL_checklstring(L, 3, &iv_len);
 
-    if (key_len != 16) {
-        return luaL_error(L, "aes_decrypt: Key must be exactly 16 bytes for AES-128, got %d", (int)key_len);
-    }
-    if (iv_len != 16) {
-        return luaL_error(L, "aes_decrypt: IV must be exactly 16 bytes, got %d", (int)iv_len);
+    if (key_len != 16 || iv_len != 16) {
+        lua_pushnil(L);
+        return 1;
     }
 
     size_t raw_len = 0;
@@ -287,6 +296,7 @@ static int l_unescape_unicode(lua_State *L) {
 static const struct luaL_Reg utillib[] = {
     {"base64_encode", l_base64_encode},
     {"base64_decode", l_base64_decode},
+    {"base64_decode_bytes", l_base64_decode_bytes},
     {"url_encode", l_url_encode},
     {"url_encode_charset", l_url_encode},
     {"aes_decrypt", l_aes_decrypt},

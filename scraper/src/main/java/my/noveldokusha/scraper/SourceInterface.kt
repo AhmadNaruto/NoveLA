@@ -46,6 +46,9 @@ sealed interface SourceInterface {
 
     suspend fun getChapterText(doc: Document): String? = null
 
+    suspend fun getChapterText(html: String, url: String): String? =
+        getChapterText(org.jsoup.Jsoup.parse(html, url))
+
     interface Base : SourceInterface
     interface Catalog : SourceInterface {
         val catalogUrl: String

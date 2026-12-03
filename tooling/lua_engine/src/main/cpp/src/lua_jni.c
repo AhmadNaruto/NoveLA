@@ -1091,8 +1091,46 @@ Java_com_github_anaruto_lua_Globals_nativeClose(JNIEnv *env, jclass clazz, jlong
     }
 }
 
+static int compile_jstring_chunk(JNIEnv *env, lua_State *L, jstring jscript, jstring jname) {
+    size_t scriptLen = 0;
+    char *script = jstring_to_utf8_dup(env, jscript, &scriptLen);
+    if (script == NULL) {
+        throw_lua_error(env, "Out of memory decoding Lua script");
+        return 0;
+    }
+    char *name = jname ? jstring_to_utf8_dup(env, jname, NULL) : NULL;
+    int status = luaL_loadbuffer(L, script, scriptLen, name ? name : "chunk");
+    free(script);
+    if (name) free(name);
+
+    if (status != LUA_OK) {
+        size_t errLen = 0;
+        const char *err = lua_tolstring(L, -1, &errLen);
+        throw_lua_error_len(env, err ? err : "Compilation error", err ? errLen : 17);
+        lua_pop(L, 1);
+        return 0;
+    }
+    return 1;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_github_anaruto_lua_Globals_nativeLoad(JNIEnv *env, jclass clazz, jlong ptr, jstring jscript, jstring jname) {
+    (void)clazz;
+    lua_State *L = to_lua_state(ptr);
+    if (L == NULL || jscript == NULL) {
+        throw_lua_error(env, "Invalid Lua state or null script");
+        return -1;
+    }
+    if (!compile_jstring_chunk(env, L, jscript, jname)) {
+        return -1;
+    }
+
+    int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    return (jint)ref;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_github_anaruto_lua_Globals_nativeLoadIsolated(JNIEnv *env, jclass clazz, jlong ptr, jstring jscript, jstring jname) {
     (void)clazz;
     lua_State *L = to_lua_state(ptr);
     if (L == NULL || jscript == NULL) {
@@ -1107,7 +1145,7 @@ Java_com_github_anaruto_lua_Globals_nativeLoad(JNIEnv *env, jclass clazz, jlong 
         return -1;
     }
     char *name = jname ? jstring_to_utf8_dup(env, jname, NULL) : NULL;
-    int status = luaL_loadbuffer(L, script, scriptLen, name ? name : "chunk");
+    int status = luaL_loadbufferx(L, script, scriptLen, name ? name : "chunk", "t");
     free(script);
     if (name) free(name);
 
@@ -1117,6 +1155,16 @@ Java_com_github_anaruto_lua_Globals_nativeLoad(JNIEnv *env, jclass clazz, jlong 
         throw_lua_error_len(env, err ? err : "Compilation error", err ? errLen : 17);
         lua_pop(L, 1);
         return -1;
+    }
+
+    // Bind fresh isolated _ENV table inheriting _G for safe module execution
+    lua_newtable(L);
+    lua_newtable(L);
+    lua_pushglobaltable(L);
+    lua_setfield(L, -2, "__index");
+    lua_setmetatable(L, -2);
+    if (lua_setupvalue(L, -2, 1) == NULL) {
+        lua_pop(L, 1);
     }
 
     int ref = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -1573,6 +1621,96 @@ Java_com_github_anaruto_lua_Globals_nativeAttachResponseMetatable(JNIEnv *env, j
     ensure_novela_response_mt(L);
     lua_setmetatable(L, -2);
     lua_pop(L, 1); // pop table
+}
+
+JNIEXPORT jint JNICALL
+Java_com_github_anaruto_lua_Globals_nativeBuildResponseTable(
+    JNIEnv *env,
+    jclass clazz,
+    jlong ptr,
+    jboolean success,
+    jint code,
+    jstring bodyText,
+    jbyteArray bodyBytes,
+    jstring requestUrl,
+    jobjectArray headerKeys,
+    jobjectArray headerValues
+) {
+    (void)clazz;
+    lua_State *L = to_lua_state(ptr);
+    if (L == NULL) {
+        return -1;
+    }
+
+    lua_createtable(L, 0, 5); // [resp]
+    lua_pushboolean(L, success ? 1 : 0);
+    lua_setfield(L, -2, "success");
+    lua_pushinteger(L, (lua_Integer)code);
+    lua_setfield(L, -2, "code");
+
+    if (bodyBytes != NULL) {
+        jsize len = (*env)->GetArrayLength(env, bodyBytes);
+        lua_createtable(L, (int)len, 0); // [resp, byteTable]
+        jbyte chunk[4096];
+        jsize offset = 0;
+        lua_Integer lua_idx = 1;
+        while (offset < len) {
+            jsize n = len - offset;
+            if (n > (jsize)sizeof(chunk)) n = (jsize)sizeof(chunk);
+            (*env)->GetByteArrayRegion(env, bodyBytes, offset, n, chunk);
+            for (jsize i = 0; i < n; i++) {
+                lua_pushinteger(L, (lua_Integer)((unsigned char)chunk[i]));
+                lua_rawseti(L, -2, lua_idx++);
+            }
+            offset += n;
+        }
+        lua_setfield(L, -2, "body");
+    } else if (bodyText != NULL) {
+        push_jstring_utf8(env, L, bodyText);
+        lua_setfield(L, -2, "body");
+    } else {
+        lua_pushliteral(L, "");
+        lua_setfield(L, -2, "body");
+    }
+
+    if (requestUrl != NULL) {
+        push_jstring_utf8(env, L, requestUrl);
+        lua_setfield(L, -2, "_request_url");
+    }
+
+    jsize kcount = (headerKeys != NULL && headerValues != NULL) ? (*env)->GetArrayLength(env, headerKeys) : 0;
+    jsize vcount = (headerKeys != NULL && headerValues != NULL) ? (*env)->GetArrayLength(env, headerValues) : 0;
+    jsize nheaders = kcount < vcount ? kcount : vcount;
+    lua_createtable(L, 0, (int)nheaders); // [resp, headers]
+    for (jsize i = 0; i < nheaders; i++) {
+        jstring jk = (jstring)(*env)->GetObjectArrayElement(env, headerKeys, i);
+        jstring jv = (jstring)(*env)->GetObjectArrayElement(env, headerValues, i);
+        if (jk != NULL && jv != NULL) {
+            push_jstring_utf8(env, L, jk); // [resp, headers, k]
+            lua_pushvalue(L, -1);          // [resp, headers, k, k]
+            lua_rawget(L, -3);             // [resp, headers, k, listOrNil]
+            if (lua_isnil(L, -1)) {
+                lua_pop(L, 1);             // [resp, headers, k]
+                lua_createtable(L, 1, 0);  // [resp, headers, k, newList]
+                lua_pushvalue(L, -2);      // [resp, headers, k, newList, k]
+                lua_pushvalue(L, -2);      // [resp, headers, k, newList, k, newList]
+                lua_rawset(L, -5);         // headers[k] = newList; [resp, headers, k, newList]
+            }
+            lua_Integer nextIdx = (lua_Integer)luaL_len(L, -1) + 1;
+            push_jstring_utf8(env, L, jv); // [resp, headers, k, list, v]
+            lua_rawseti(L, -2, nextIdx);   // list[nextIdx] = v; [resp, headers, k, list]
+            lua_pop(L, 2);                 // [resp, headers]
+        }
+        if (jk != NULL) (*env)->DeleteLocalRef(env, jk);
+        if (jv != NULL) (*env)->DeleteLocalRef(env, jv);
+    }
+    lua_setfield(L, -2, "headers"); // [resp]
+
+    ensure_novela_response_mt(L); // [resp, mt]
+    lua_setmetatable(L, -2);      // [resp]
+
+    int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    return (jint)ref;
 }
 
 JNIEXPORT void JNICALL

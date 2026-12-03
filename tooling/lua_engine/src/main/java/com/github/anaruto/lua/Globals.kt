@@ -104,6 +104,10 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         external fun nativeLoad(ptr: Long, script: String, chunkname: String): Int
 
         @JvmStatic
+        @JvmName("nativeLoadIsolated")
+        external fun nativeLoadIsolated(ptr: Long, script: String, chunkname: String): Int
+
+        @JvmStatic
         @JvmName("nativeLoadBytes")
         external fun nativeLoadBytes(ptr: Long, bytes: ByteArray, chunkname: String): Int
 
@@ -168,6 +172,19 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         external fun nativeAttachResponseMetatable(ptr: Long, tableRef: Int)
 
         @JvmStatic
+        @JvmName("nativeBuildResponseTable")
+        external fun nativeBuildResponseTable(
+            ptr: Long,
+            success: Boolean,
+            code: Int,
+            bodyText: String?,
+            bodyBytes: ByteArray?,
+            requestUrl: String?,
+            headerKeys: Array<String>?,
+            headerValues: Array<String>?
+        ): Int
+
+        @JvmStatic
         @JvmName("nativeAttachGlobalIndexMetatable")
         external fun nativeAttachGlobalIndexMetatable(ptr: Long, tableRef: Int)
 
@@ -206,6 +223,16 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         nativeSanitizeSandbox(statePtr)
     }
 
+    private inline fun compileToFunction(errorContext: String, compile: () -> Int): LuaFunction =
+        synchronized(this) {
+            checkState()
+            val ref = compile()
+            if (ref == -1) {
+                throw LuaError("Failed to compile script chunk: $errorContext")
+            }
+            NativeLuaFunction(statePtr, ref)
+        }
+
     /**
      * Compiles a Lua script chunk into an executable [LuaFunction].
      *
@@ -213,14 +240,15 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
      * @param chunkname Identifying name for error reporting (default: "chunk").
      * @return [LuaFunction] chunk ready to be called via `.call()` or `.invoke()`.
      */
-    fun load(script: String, chunkname: String = "chunk"): LuaFunction = synchronized(this) {
-        checkState()
-        val ref = nativeLoad(statePtr, script, chunkname)
-        if (ref == -1) {
-            throw LuaError("Failed to compile script chunk: $chunkname")
-        }
-        NativeLuaFunction(statePtr, ref)
-    }
+    fun load(script: String, chunkname: String = "chunk"): LuaFunction =
+        compileToFunction(chunkname) { nativeLoad(statePtr, script, chunkname) }
+
+    /**
+     * Compiles a text-only Lua module chunk into a [LuaFunction] bound to a fresh
+     * isolated environment table whose `__index` delegates reads to `_G`.
+     */
+    fun loadIsolated(script: String, chunkname: String = "chunk"): LuaFunction =
+        compileToFunction(chunkname) { nativeLoadIsolated(statePtr, script, chunkname) }
 
     /**
      * Compiles a Lua script file from the given path into an executable [LuaFunction].
@@ -279,6 +307,54 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         if (table is NativeLuaTable) {
             nativeAttachResponseMetatable(statePtr, table.ref)
         }
+    }
+
+    /**
+     * Builds a complete HTTP response Lua table (`success`, `code`, `body`, optional `_request_url`,
+     * lowercase-keyed `headers`, and `:toHtml()`/`:to_html()` metatable) in a single JNI call.
+     */
+    fun buildResponseTable(
+        success: Boolean,
+        code: Int,
+        bodyText: String?,
+        bodyBytes: ByteArray?,
+        requestUrl: String?,
+        headers: Map<String, List<String>>
+    ): LuaTable = synchronized(this) {
+        checkState()
+        drainUnrefs()
+        val keys: Array<String>?
+        val values: Array<String>?
+        if (headers.isEmpty()) {
+            keys = null
+            values = null
+        } else {
+            val kList = ArrayList<String>(headers.size)
+            val vList = ArrayList<String>(headers.size)
+            headers.forEach { (k, vals) ->
+                val lower = k.lowercase(java.util.Locale.ROOT)
+                vals.forEach { v ->
+                    kList.add(lower)
+                    vList.add(v)
+                }
+            }
+            keys = kList.toTypedArray()
+            values = vList.toTypedArray()
+        }
+        val ref = nativeBuildResponseTable(
+            statePtr,
+            success,
+            code,
+            bodyText,
+            bodyBytes,
+            requestUrl,
+            keys,
+            values
+        )
+        if (ref == -1) {
+            throw LuaError("Failed to build native response table")
+        }
+        NativeLuaTable(statePtr, ref)
     }
 
     /**

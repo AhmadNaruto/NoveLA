@@ -2,6 +2,7 @@ package my.noveldokusha.scraper
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -266,6 +267,13 @@ open class LuaSourceAdapter(
         )
     }
 
+    protected fun luaErrorResponse(fnName: String, e: Exception): Response.Error {
+        if (e is CancellationException) throw e
+        Timber.e(e, "Lua $fnName [${metadata.id}]")
+        val msg = e.message?.takeIf { it.isNotBlank() } ?: "Unknown Lua error"
+        return Response.Error("[${metadata.id}] $fnName: $msg", e)
+    }
+
     // ── SourceInterface.Catalog ───────────────────────────────────────────────
 
     override suspend fun getCatalogList(index: Int): Response<PagedList<BookResult>> =
@@ -280,10 +288,7 @@ open class LuaSourceAdapter(
                 }
                 checkShowError() ?: convertLuaResultToPagedList(result)
             } catch (e: Exception) {
-                checkShowError() ?: run {
-                    Timber.e(e, "Lua getCatalogList [${metadata.id}]")
-                    Response.Error(e.message ?: "Unknown Lua error", e)
-                }
+                checkShowError() ?: luaErrorResponse("getCatalogList", e)
             }
         }
 
@@ -297,10 +302,7 @@ open class LuaSourceAdapter(
                 )
                 checkShowError() ?: convertLuaResultToPagedList(result)
             } catch (e: Exception) {
-                checkShowError() ?: run {
-                    Timber.e(e, "Lua getCatalogSearch [${metadata.id}]")
-                    Response.Error(e.message ?: "Unknown Lua error", e)
-                }
+                checkShowError() ?: luaErrorResponse("getCatalogSearch", e)
             }
         }
 
@@ -311,8 +313,7 @@ open class LuaSourceAdapter(
                     script.get("getBookTitle").call(LuaValue.valueOf(bookUrl)).optjstring(null)
                 )
             } catch (e: Exception) {
-                Timber.e(e, "Lua getBookTitle [${metadata.id}]")
-                Response.Error(e.message ?: "Unknown error", e)
+                luaErrorResponse("getBookTitle", e)
             }
         }
 
@@ -323,8 +324,7 @@ open class LuaSourceAdapter(
                     script.get("getBookCoverImageUrl").call(LuaValue.valueOf(bookUrl)).optjstring(null)
                 )
             } catch (e: Exception) {
-                Timber.e(e, "Lua getBookCoverImageUrl [${metadata.id}]")
-                Response.Error(e.message ?: "Unknown error", e)
+                luaErrorResponse("getBookCoverImageUrl", e)
             }
         }
 
@@ -335,8 +335,7 @@ open class LuaSourceAdapter(
                     script.get("getBookDescription").call(LuaValue.valueOf(bookUrl)).optjstring(null)
                 )
             } catch (e: Exception) {
-                Timber.e(e, "Lua getBookDescription [${metadata.id}]")
-                Response.Error(e.message ?: "Unknown error", e)
+                luaErrorResponse("getBookDescription", e)
             }
         }
 
@@ -355,8 +354,7 @@ open class LuaSourceAdapter(
                 }
                 Response.Success(genres)
             } catch (e: Exception) {
-                Timber.e(e, "Lua getBookGenres [${metadata.id}]")
-                Response.Error(e.message ?: "Unknown error", e)
+                luaErrorResponse("getBookGenres", e)
             }
         }
 
@@ -373,8 +371,7 @@ open class LuaSourceAdapter(
                 }
                 Response.Success(value)
             } catch (e: Exception) {
-                Timber.e(e, "Lua $fnName [${metadata.id}]")
-                Response.Error(e.message ?: "Unknown error", e)
+                luaErrorResponse(fnName, e)
             }
         }
 
@@ -404,10 +401,7 @@ open class LuaSourceAdapter(
                     Response.Success(chapters)
                 }
             } catch (e: Exception) {
-                checkShowError() ?: run {
-                    Timber.e(e, "Lua getChapterList [${metadata.id}]")
-                    Response.Error(e.message ?: "Unknown Lua error", e)
-                }
+                checkShowError() ?: luaErrorResponse("getChapterList", e)
             }
         }
 
@@ -448,28 +442,39 @@ open class LuaSourceAdapter(
                     )
                 }
             } catch (e: Exception) {
-                checkShowError() ?: run {
-                    Timber.e(e, "Lua parsePage [${metadata.id}] page=$page")
-                    Response.Error(e.message ?: "Unknown Lua error", e)
+                checkShowError() ?: luaErrorResponse("parsePage", e)
+            }
+        }
+
+    override suspend fun getChapterText(html: String, url: String): String? =
+        withLuaScript { script ->
+            luaEngine.resetShowError()
+            Timber.d("LuaSourceAdapter: getChapterText [${metadata.id}] url='$url'")
+            try {
+                val result = script.get("getChapterText").call(
+                    LuaValue.valueOf(html),
+                    LuaValue.valueOf(url)
+                )
+                luaEngine.getPendingShowError()?.let { (title, message, authUrl) ->
+                    throw PluginShowErrorException(title, message, authUrl)
                 }
+                result.optjstring(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PluginShowErrorException) {
+                throw e
+            } catch (e: Exception) {
+                luaEngine.getPendingShowError()?.let { (title, message, authUrl) ->
+                    throw PluginShowErrorException(title, message, authUrl)
+                }
+                Timber.e(e, "Lua getChapterText [${metadata.id}] url=$url")
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: "Unknown Lua error"
+                throw IllegalStateException("[${metadata.id}] getChapterText: $msg", e)
             }
         }
 
     override suspend fun getChapterText(doc: Document): String? =
-        withLuaScript { script ->
-            luaEngine.resetShowError()
-            val html = doc.outerHtml()
-            val url  = doc.location()
-            Timber.d("LuaSourceAdapter: url='$url'")
-            val result = script.get("getChapterText").call(
-                LuaValue.valueOf(html),
-                LuaValue.valueOf(url)
-            )
-            luaEngine.getPendingShowError()?.let { (title, message, authUrl) ->
-                throw PluginShowErrorException(title, message, authUrl)
-            }
-            result.optjstring(null)
-        }
+        getChapterText(doc.outerHtml(), doc.location())
 
     override suspend fun getChapterListHash(bookUrl: String): Response<String?> =
         withLuaScript { script ->
@@ -478,8 +483,7 @@ open class LuaSourceAdapter(
                 if (fn.isnil()) Response.Success(null)
                 else Response.Success(fn.call(LuaValue.valueOf(bookUrl)).optjstring(null))
             } catch (e: Exception) {
-                Timber.e(e, "Lua getChapterListHash [${metadata.id}]")
-                Response.Error(e.message ?: "Unknown error", e)
+                luaErrorResponse("getChapterListHash", e)
             }
         }
 
@@ -493,10 +497,7 @@ open class LuaSourceAdapter(
                 val result = fn.call()
                 checkShowError() ?: Response.Success(parseLuaFilterList(result))
             } catch (e: Exception) {
-                checkShowError() ?: run {
-                    Timber.e(e, "Lua getFilterList [$id]")
-                    Response.Error(e.message ?: "Unknown Lua error", e)
-                }
+                checkShowError() ?: luaErrorResponse("getFilterList", e)
             }
         }
 
@@ -518,10 +519,7 @@ open class LuaSourceAdapter(
                 }
                 checkShowError() ?: convertLuaResultToPagedList(result)
             } catch (e: Exception) {
-                checkShowError() ?: run {
-                    Timber.e(e, "Lua getCatalogFiltered [$id]")
-                    Response.Error(e.message ?: "Unknown Lua error", e)
-                }
+                checkShowError() ?: luaErrorResponse("getCatalogFiltered", e)
             }
         }
 

@@ -19,6 +19,105 @@
 #define HTML_DOCUMENT_MT "html.document"
 #define HTML_ELEMENT_MT  "html.element"
 #define HTML_ELEMENTS_MT "html.elements"
+#define HTML_CSS_CTX_MT  "html.css_ctx"
+#define HTML_CSS_CTX_REG "__novela_html_css_ctx"
+
+typedef struct {
+    lxb_css_parser_t *parser;
+    lxb_selectors_t *selectors;
+    bool in_use;
+} LuaHtmlCssCtx;
+
+static int html_css_ctx_gc(lua_State *L) {
+    LuaHtmlCssCtx *ctx = (LuaHtmlCssCtx *)lua_touserdata(L, 1);
+    if (ctx != NULL) {
+        if (ctx->selectors != NULL) {
+            lxb_selectors_destroy(ctx->selectors, true);
+            ctx->selectors = NULL;
+        }
+        if (ctx->parser != NULL) {
+            lxb_css_parser_destroy(ctx->parser, true);
+            ctx->parser = NULL;
+        }
+    }
+    return 0;
+}
+
+static LuaHtmlCssCtx *acquire_css_ctx(
+    lua_State *L,
+    lxb_css_parser_t **out_parser,
+    lxb_selectors_t **out_selectors
+) {
+    lua_getfield(L, LUA_REGISTRYINDEX, HTML_CSS_CTX_REG);
+    LuaHtmlCssCtx *cached = (LuaHtmlCssCtx *)luaL_testudata(L, -1, HTML_CSS_CTX_MT);
+    if (cached == NULL) {
+        lua_pop(L, 1);
+        LuaHtmlCssCtx *ud = (LuaHtmlCssCtx *)lua_newuserdata(L, sizeof(LuaHtmlCssCtx));
+        ud->parser = lxb_css_parser_create();
+        ud->selectors = lxb_selectors_create();
+        ud->in_use = false;
+        if (luaL_newmetatable(L, HTML_CSS_CTX_MT)) {
+            lua_pushcfunction(L, html_css_ctx_gc);
+            lua_setfield(L, -2, "__gc");
+        }
+        lua_setmetatable(L, -2);
+        if (ud->parser != NULL && ud->selectors != NULL &&
+            lxb_css_parser_init(ud->parser, NULL) == LXB_STATUS_OK &&
+            lxb_selectors_init(ud->selectors) == LXB_STATUS_OK) {
+            lua_pushvalue(L, -1);
+            lua_setfield(L, LUA_REGISTRYINDEX, HTML_CSS_CTX_REG);
+            cached = ud;
+        } else {
+            if (ud->selectors) {
+                lxb_selectors_destroy(ud->selectors, true);
+                ud->selectors = NULL;
+            }
+            if (ud->parser) {
+                lxb_css_parser_destroy(ud->parser, true);
+                ud->parser = NULL;
+            }
+        }
+    }
+    lua_pop(L, 1);
+
+    if (cached != NULL && !cached->in_use && cached->parser != NULL && cached->selectors != NULL) {
+        cached->in_use = true;
+        *out_parser = cached->parser;
+        *out_selectors = cached->selectors;
+        return cached;
+    }
+
+    lxb_css_parser_t *p = lxb_css_parser_create();
+    lxb_selectors_t *s = lxb_selectors_create();
+    if (p != NULL && s != NULL &&
+        lxb_css_parser_init(p, NULL) == LXB_STATUS_OK &&
+        lxb_selectors_init(s) == LXB_STATUS_OK) {
+        *out_parser = p;
+        *out_selectors = s;
+        return NULL;
+    }
+    if (s) lxb_selectors_destroy(s, true);
+    if (p) lxb_css_parser_destroy(p, true);
+    *out_parser = NULL;
+    *out_selectors = NULL;
+    return NULL;
+}
+
+static void release_css_ctx(
+    LuaHtmlCssCtx *cached,
+    lxb_css_parser_t *parser,
+    lxb_selectors_t *selectors
+) {
+    if (cached != NULL) {
+        if (cached->parser != NULL) {
+            cached->parser->memory = NULL;
+        }
+        cached->in_use = false;
+    } else {
+        if (selectors) lxb_selectors_destroy(selectors, true);
+        if (parser) lxb_css_parser_destroy(parser, true);
+    }
+}
 
 typedef struct {
     lxb_html_document_t *doc;
@@ -276,16 +375,21 @@ static int run_css_selector(lua_State *L, lxb_dom_node_t *root_node, int owner_i
         return 1;
     }
 
-    lxb_css_parser_t *css_parser = lxb_css_parser_create();
-    lxb_status_t status = lxb_css_parser_init(css_parser, NULL);
-    if (status != LXB_STATUS_OK) {
-        lxb_css_parser_destroy(css_parser, true);
-        return luaL_error(L, "html: failed to initialize css parser");
+    lxb_css_parser_t *css_parser = NULL;
+    lxb_selectors_t *selectors = NULL;
+    LuaHtmlCssCtx *cached_ctx = acquire_css_ctx(L, &css_parser, &selectors);
+    if (css_parser == NULL || selectors == NULL) {
+        release_css_ctx(cached_ctx, css_parser, selectors);
+        return luaL_error(L, "html: failed to initialize css parser/selectors engine");
     }
 
     lxb_css_selector_list_t *list = lxb_css_selectors_parse(css_parser, (const lxb_char_t *)css, css_len);
     if (list == NULL || css_parser->status != LXB_STATUS_OK) {
-        lxb_css_parser_destroy(css_parser, true);
+        if (list != NULL) {
+            lxb_css_selector_list_destroy_memory(list);
+            css_parser->memory = NULL;
+        }
+        release_css_ctx(cached_ctx, css_parser, selectors);
         if (first_only) {
             lua_pushnil(L);
         } else {
@@ -293,15 +397,6 @@ static int run_css_selector(lua_State *L, lxb_dom_node_t *root_node, int owner_i
             luaL_setmetatable(L, HTML_ELEMENTS_MT);
         }
         return 1;
-    }
-
-    lxb_selectors_t *selectors = lxb_selectors_create();
-    status = lxb_selectors_init(selectors);
-    if (status != LXB_STATUS_OK) {
-        lxb_css_selector_list_destroy_memory(list);
-        lxb_selectors_destroy(selectors, true);
-        lxb_css_parser_destroy(css_parser, true);
-        return luaL_error(L, "html: failed to initialize selectors engine");
     }
 
     SelectCtx sctx;
@@ -321,9 +416,9 @@ static int run_css_selector(lua_State *L, lxb_dom_node_t *root_node, int owner_i
 
     (void)lxb_selectors_find(selectors, root_node, list, select_find_cb, &sctx);
 
-    lxb_selectors_destroy(selectors, true);
     lxb_css_selector_list_destroy_memory(list);
-    lxb_css_parser_destroy(css_parser, true);
+    css_parser->memory = NULL;
+    release_css_ctx(cached_ctx, css_parser, selectors);
 
     if (first_only) {
         if (sctx.found_node != NULL) {
@@ -1256,11 +1351,10 @@ static int html_remove_global(lua_State *L) {
     }
 
     if (nargs >= 2) {
-        lxb_css_parser_t *parser = lxb_css_parser_create();
-        lxb_selectors_t *selectors = lxb_selectors_create();
-        if (parser != NULL && selectors != NULL &&
-            lxb_css_parser_init(parser, NULL) == LXB_STATUS_OK &&
-            lxb_selectors_init(selectors) == LXB_STATUS_OK) {
+        lxb_css_parser_t *parser = NULL;
+        lxb_selectors_t *selectors = NULL;
+        LuaHtmlCssCtx *cached_ctx = acquire_css_ctx(L, &parser, &selectors);
+        if (parser != NULL && selectors != NULL) {
             RemoveCollector col;
             col.cap = 32;
             col.count = 0;
@@ -1299,8 +1393,7 @@ static int html_remove_global(lua_State *L) {
                 free(col.nodes);
             }
         }
-        if (selectors) lxb_selectors_destroy(selectors, true);
-        if (parser) lxb_css_parser_destroy(parser, true);
+        release_css_ctx(cached_ctx, parser, selectors);
     }
 
     luaL_Buffer b;

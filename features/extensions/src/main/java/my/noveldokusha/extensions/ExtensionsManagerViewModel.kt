@@ -149,6 +149,20 @@ class ExtensionsManagerViewModel @Inject constructor(
                 }
 
                 @Suppress("UNCHECKED_CAST")
+                val libraries = (repoIndex["libraries"] as? List<*>)
+                    ?.mapNotNull { it as? Map<String, Any> }
+                    ?: emptyList()
+                if (libraries.isNotEmpty()) {
+                    try {
+                        luaSourceLoader.syncLibraries(libraries, forceRefresh = forceRefresh)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.w(e, "Failed to sync Lua libraries")
+                    }
+                }
+
+                @Suppress("UNCHECKED_CAST")
                 val languages = repoIndex["languages"] as Map<String, Map<String, Any>>
                 val fetchSemaphore = Semaphore(6)
                 val allExt = coroutineScope {
@@ -189,7 +203,7 @@ class ExtensionsManagerViewModel @Inject constructor(
                                                 version          = installedVer ?: remoteVer,
                                                 remoteVersion    = remoteVer,
                                                 codeUrl          = src["url"] as String,
-                                                iconUrl          = src["icon"] as String,
+                                                iconUrl          = (src["icon"] as? String).orEmpty(),
                                                 language         = langCode,
                                                 isInstalled      = installedVer != null,
                                                 isEnabled        = isEnabled(id),
@@ -461,8 +475,9 @@ class ExtensionsManagerViewModel @Inject constructor(
                 _state.update { it.copy(error = context.getString(my.noveldokusha.strings.R.string.lua_empty_error)) }
                 return@withLock
             }
-            if (luaSourceLoader.validateScript(code, fileName).isFailure) {
-                _state.update { it.copy(error = context.getString(my.noveldokusha.strings.R.string.lua_compile_error)) }
+            val validation = luaSourceLoader.validateScript(code, fileName)
+            if (validation.isFailure) {
+                _state.update { it.copy(error = formatLuaCompileError(validation.exceptionOrNull())) }
                 return@withLock
             }
 
@@ -564,8 +579,9 @@ class ExtensionsManagerViewModel @Inject constructor(
     fun saveLuaEditor() = viewModelScope.launch {
         val id = _state.value.luaEditorExtensionId ?: return@launch
         val code = _state.value.luaEditorCode
-        if (luaSourceLoader.validateScript(code, "$id.lua").isFailure) {
-            _state.update { it.copy(luaEditorError = context.getString(my.noveldokusha.strings.R.string.lua_compile_error)) }
+        val validation = luaSourceLoader.validateScript(code, "$id.lua")
+        if (validation.isFailure) {
+            _state.update { it.copy(luaEditorError = formatLuaCompileError(validation.exceptionOrNull())) }
             return@launch
         }
         val newContentType = luaField(code, "content_type", "novel")
@@ -815,6 +831,17 @@ class ExtensionsManagerViewModel @Inject constructor(
             }
             false
         } catch (e: Exception) { false }
+    }
+
+    private fun formatLuaCompileError(error: Throwable?): String {
+        val prefix = context.getString(my.noveldokusha.strings.R.string.lua_compile_error)
+        val raw = error?.message?.substringBefore("\nstack traceback:")
+            ?.lineSequence()
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.take(3)
+            ?.joinToString(" ")
+        return if (!raw.isNullOrBlank()) "$prefix: $raw" else prefix
     }
 
 }

@@ -81,12 +81,12 @@ LUALIB_API void luaL_openselectedlibs (lua_State *L, int load, int preload) {
   /* if loading all/standard libraries, make json, regex, crypto/util, html, and lexbor available globally */
   if (load != 0) {
     luaL_requiref(L, LUA_JSONLIBNAME, luaopen_json, 1);
-    /* export json_parse, json_stringify, and json_encode to global environment for NoveLA compatibility */
+    /* export json_parse, json_stringify (legacy), and json_encode (canonical) */
     lua_getfield(L, -1, "decode");
     lua_setglobal(L, "json_parse");
-    lua_getfield(L, -1, "encode");
-    lua_pushvalue(L, -1);
+    lua_getfield(L, -1, "stringify");
     lua_setglobal(L, "json_stringify");
+    lua_getfield(L, -1, "encode");
     lua_setglobal(L, "json_encode");
     lua_pop(L, 1);
 
@@ -104,6 +104,8 @@ LUALIB_API void luaL_openselectedlibs (lua_State *L, int load, int preload) {
     lua_setglobal(L, "base64_encode");
     lua_getfield(L, -1, "base64_decode");
     lua_setglobal(L, "base64_decode");
+    lua_getfield(L, -1, "base64_decode_bytes");
+    lua_setglobal(L, "base64_decode_bytes");
     lua_getfield(L, -1, "url_encode");
     lua_setglobal(L, "url_encode");
     lua_getfield(L, -1, "url_encode_charset");
@@ -146,6 +148,18 @@ LUALIB_API void luaL_openselectedlibs (lua_State *L, int load, int preload) {
     lua_setglobal(L, "html_remove");
     lua_getfield(L, -1, "url_resolve");
     lua_setglobal(L, "url_resolve");
+    lua_pop(L, 1);
+
+    /* Lua 5.1/5.2 compatibility: expose table.unpack as global unpack */
+    lua_getglobal(L, LUA_TABLIBNAME);
+    if (lua_istable(L, -1)) {
+        lua_getfield(L, -1, "unpack");
+        if (lua_isfunction(L, -1)) {
+            lua_setglobal(L, "unpack");
+        } else {
+            lua_pop(L, 1);
+        }
+    }
     lua_pop(L, 1);
   }
 }

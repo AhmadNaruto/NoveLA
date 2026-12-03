@@ -881,10 +881,7 @@ internal class ReaderChaptersLoader(
                         if (msg != null) "${res.pluginErrorTitle}\n\n$msg" else res.pluginErrorTitle!!
                     } else {
                         val rawDetail = res.exception.message?.takeIf { it.isNotBlank() } ?: res.message
-                        val detail = ERROR_DETAIL_PATTERN
-                            .find(rawDetail)?.groupValues?.get(1)?.trim()
-                            ?: rawDetail.lines().lastOrNull { it.isNotBlank() }?.trim()
-                            ?: rawDetail
+                        val detail = extractErrorDetail(rawDetail)
                         if (java.util.Locale.getDefault().language == "ru")
                             "Ошибка загрузки: $detail\n\nВозможные причины: защита Cloudflare, требуется авторизация или проблема с источником. Попробуйте открыть в браузере."
                         else
@@ -1031,6 +1028,21 @@ internal class ReaderChaptersLoader(
         private const val WINDOW_AHEAD = 2
         private const val WINDOW_BEHIND = 2
         private val ERROR_DETAIL_PATTERN = Regex(""":\d+\s+(\[?\w.*?)$""", RegexOption.DOT_MATCHES_ALL)
+
+        private fun extractErrorDetail(rawDetail: String): String {
+            if (rawDetail.contains("stack traceback:", ignoreCase = true)) {
+                val headline = rawDetail.substringBefore("stack traceback:")
+                    .lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                if (headline.isNotBlank()) return headline
+            }
+            return ERROR_DETAIL_PATTERN
+                .find(rawDetail)?.groupValues?.get(1)?.trim()
+                ?: rawDetail.lines().lastOrNull { it.isNotBlank() }?.trim()
+                ?: rawDetail
+        }
     }
 }
 

@@ -32,7 +32,6 @@ import my.noveldokusha.core.utils.parseYamlMap
 import my.noveldokusha.core.utils.toJsonString
 import java.io.File
 import java.net.URI
-import java.security.MessageDigest
 import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -156,9 +155,10 @@ class LuaEngine @Inject constructor(
         chunkName: String = SCRIPT_CHUNK_NAME,
     ): LoadedLuaScript = withContext(Dispatchers.IO) {
         val globals = createSandboxGlobals()
+        val resolvedChunk = normalizeChunkName(chunkName)
         try {
             registerApi(globals)
-            val result = withTimeout(10_000) { loadScriptChunk(globals, luaCode, chunkName).call() }
+            val result = withTimeout(10_000) { loadScriptChunk(globals, luaCode, resolvedChunk).call() }
             LoadedLuaScript(globals, wrapScriptResult(globals, result))
         } catch (t: Throwable) {
             runCatching { globals.close() }
@@ -177,27 +177,27 @@ class LuaEngine @Inject constructor(
 
     /**
      * Возвращает chunk-функцию скрипта, предпочитая скомпилированный байткод с диска.
-     * Ключ кэша = sha256(исходник) + тег версии LuaJ, поэтому изменение скрипта
-     * или апгрейд движка автоматически инвалидируют кэш. При повреждённом/несовместимом
-     * байткоде удаляем файл и перекомпилируем из текста.
+     * Ключ кэша = sha256(chunkName + исходник) + тег версии Lua, поэтому изменение скрипта,
+     * имени чанка или апгрейд движка автоматически инвалидируют кэш.
      */
     private fun loadScriptChunk(
         globals: Globals,
         luaCode: String,
         chunkName: String = SCRIPT_CHUNK_NAME,
     ): LuaValue {
-        val cacheFile = bytecodeCacheFile(luaCode)
+        val resolvedChunk = normalizeChunkName(chunkName)
+        val cacheFile = bytecodeCacheFile(luaCode, resolvedChunk)
         if (cacheFile.exists()) {
             try {
                 val bytes = cacheFile.readBytes()
                 usedBytecodeCache.add(cacheFile.name)
-                return loadLuaBytecodeChunk(globals, bytes, chunkName)
+                return loadLuaBytecodeChunk(globals, bytes, resolvedChunk)
             } catch (e: Exception) {
                 Timber.w(e, "Corrupt Lua bytecode cache, recompiling: ${cacheFile.name}")
                 cacheFile.delete()
             }
         }
-        val bytes = compileLuaBytecode(globals, luaCode, chunkName)
+        val bytes = compileLuaBytecode(globals, luaCode, resolvedChunk)
         try {
             cacheFile.parentFile?.mkdirs()
             atomicWrite(cacheFile, bytes)
@@ -205,13 +205,11 @@ class LuaEngine @Inject constructor(
         } catch (e: Exception) {
             Timber.w(e, "Failed to save Lua bytecode cache: ${cacheFile.name}")
         }
-        return loadLuaBytecodeChunk(globals, bytes, chunkName)
+        return loadLuaBytecodeChunk(globals, bytes, resolvedChunk)
     }
 
-    private fun bytecodeCacheFile(luaCode: String): File {
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(luaCode.toByteArray(Charsets.UTF_8))
-        val hash = digest.joinToString("") { b -> (b.toInt() and 0xFF).toString(16).padStart(2, '0') }
+    private fun bytecodeCacheFile(luaCode: String, chunkName: String): File {
+        val hash = sha256Hex("$chunkName\n$luaCode".toByteArray(Charsets.UTF_8))
         return File(bytecodeDir, "$hash-$LUAC_TAG.lbc")
     }
 
@@ -281,7 +279,10 @@ class LuaEngine @Inject constructor(
         g.set("url_encode_charset",     UrlEncodeCharsetFunction()     as LuaValue)
         g.set("string_normalize",       StringNormalizeFunction()      as LuaValue)
         g.set("string_clean",           StringCleanFunction()          as LuaValue)
-        // Misc (native C extensions json, regex, html, util are preloaded by linit.c)
+        // Modules & v2 crypto/unpack APIs (native C json, regex, html, util are preloaded by linit.c)
+        g.set("require_lib",            RequireLibFunction(g)          as LuaValue)
+        registerLuaCryptoAndUnpackApis(g)
+        // Misc
         g.set("detect_pagination",      DetectPaginationFunction()     as LuaValue)
         g.set("sleep",                  SleepFunction()                as LuaValue)
         g.set("log_info",               LogInfoFunction()              as LuaValue)
@@ -542,37 +543,16 @@ class LuaEngine @Inject constructor(
         }
     }
 
-    private fun buildHeadersTable(headers: Map<String, List<String>>): LuaTable = LuaTable().also { h ->
-        headers.forEach { (k, values) ->
-            val vt = LuaTable()
-            values.forEachIndexed { i, v -> vt.set(i + 1, LuaValue.valueOf(v)) }
-            h.set(k.lowercase(), vt)
-        }
-    }
-
-    /** Materializes [raw] as a Lua response table with headers and `:toHtml()`/`:to_html()`. */
-    private fun buildResponseTable(globals: Globals, raw: RawHttpResponse): LuaTable {
-        val bodyValue: LuaValue = if (raw.binaryBody != null) {
-            LuaTable().also { byteTable ->
-                for (i in raw.binaryBody.indices) {
-                    byteTable.set(i + 1, LuaValue.valueOf(raw.binaryBody[i].toInt() and 0xFF))
-                }
-            }
-        } else {
-            LuaValue.valueOf(raw.body ?: "")
-        }
-        val headersTable = buildHeadersTable(raw.headers)
-        val table = globals.newTable()
-        table.set("success", LuaValue.valueOf(raw.success))
-        table.set("body", bodyValue)
-        table.set("code", LuaValue.valueOf(raw.code))
-        if (!raw.requestUrl.isNullOrEmpty()) {
-            table.set("_request_url", LuaValue.valueOf(raw.requestUrl))
-        }
-        table.set("headers", headersTable)
-        globals.attachResponseMetatable(table)
-        return table
-    }
+    /** Materializes [raw] as a Lua response table with headers and `:toHtml()`/`:to_html()` via a single JNI call. */
+    private fun buildResponseTable(globals: Globals, raw: RawHttpResponse): LuaTable =
+        globals.buildResponseTable(
+            success = raw.success,
+            code = raw.code,
+            bodyText = if (raw.binaryBody == null) (raw.body ?: "") else null,
+            bodyBytes = raw.binaryBody,
+            requestUrl = raw.requestUrl,
+            headers = raw.headers,
+        )
 
     // ── Дефолтные заголовки для Lua HTTP-функций ─────────────────────────────
 
@@ -903,6 +883,56 @@ class LuaEngine @Inject constructor(
         override fun call(arg: LuaValue): LuaValue { Timber.e("Lua: ${arg.optjstring("")}"); return LuaValue.NIL }
     }
 
+    // ── Shared Lua libraries (require_lib) ────────────────────────────────────
+
+    private data class CachedLuaLib(
+        val table: LuaTable,
+        val lastModified: Long,
+        val size: Long,
+    )
+
+    private inner class RequireLibFunction(private val globals: Globals) : OneArgFunction() {
+        private val cache = HashMap<String, CachedLuaLib>()
+        private val loading = HashSet<String>()
+
+        override fun call(arg: LuaValue): LuaValue {
+            val id = checkLuaText(arg, "require_lib", 1)
+            if (!isValidLibraryId(id)) {
+                throw LuaError("require_lib: invalid library id '$id'")
+            }
+            return synchronized(globals) {
+                val file = luaLibFile(context, id)
+                if (!file.isFile) {
+                    cache.remove(id)
+                    throw LuaError("require_lib: library '$id' not found")
+                }
+                if (!loading.add(id)) {
+                    throw LuaError("require_lib: cyclic dependency detected for '$id'")
+                }
+                try {
+                    val mtime = file.lastModified()
+                    val size = file.length()
+                    cache[id]?.let { entry ->
+                        if (entry.lastModified == mtime && entry.size == size) {
+                            return@synchronized entry.table
+                        }
+                    }
+                    val code = file.readText(Charsets.UTF_8)
+                    val chunk = globals.loadIsolated(code, "@lib/$id.lua")
+                    val result = chunk.call()
+                    if (!result.istable()) {
+                        throw LuaError("require_lib: library '$id' must return a table, got ${result.typename()}")
+                    }
+                    val table = result.checktable()
+                    cache[id] = CachedLuaLib(table, mtime, size)
+                    table
+                } finally {
+                    loading.remove(id)
+                }
+            }
+        }
+    }
+
     // ── Java ↔ Lua ────────────────────────────────────────────────────────────
 
     fun convertToLua(obj: Any?): LuaValue = when (obj) {
@@ -925,12 +955,29 @@ class LuaEngine @Inject constructor(
 
     companion object {
         private const val LUA_BYTECODE_DIR = "lua_bytecode"
-        private const val SCRIPT_CHUNK_NAME = "script"
+        private const val SCRIPT_CHUNK_NAME = "script.lua"
 
         // Тег версии Lua in .lbc filename: engine upgrade invalidates old bytecode automatically.
-        private const val LUAC_TAG = "5.5.1-native"
+        private const val LUAC_TAG = "5.5.1-native-v2"
+
+        private fun normalizeChunkName(rawName: String): String {
+            val trimmed = rawName.trim()
+            return when {
+                trimmed.isEmpty() -> "@$SCRIPT_CHUNK_NAME"
+                trimmed.startsWith("@") || trimmed.startsWith("=") -> trimmed
+                else -> "@$trimmed"
+            }
+        }
     }
 }
+
+private val VALID_LIBRARY_ID_REGEX = Regex("^[a-z0-9_]+$")
+
+internal fun isValidLibraryId(id: String): Boolean = VALID_LIBRARY_ID_REGEX.matches(id)
+
+internal fun luaLibDir(context: Context): File = File(context.filesDir, "lua_extensions/lib")
+
+internal fun luaLibFile(context: Context, id: String): File = File(luaLibDir(context), "$id.lua")
 
 // ── Песочница и байткод-утилиты (top-level internal для unit-тестов) ─────────
 
@@ -1111,6 +1158,87 @@ class LuaSourceLoader @Inject constructor(
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    suspend fun syncLibraries(
+        libraries: List<Map<String, Any>>,
+        forceRefresh: Boolean = false
+    ) = withContext(Dispatchers.IO) {
+        if (libraries.isEmpty()) return@withContext
+        val libDir = luaLibDir(context).also { it.mkdirs() }
+        val pool = Dispatchers.IO.limitedParallelism(4)
+        coroutineScope {
+            libraries.map { entry ->
+                async(pool) {
+                    syncSingleLibrary(entry, libDir, forceRefresh)
+                }
+            }.awaitAll()
+        }
+    }
+
+    private suspend fun syncSingleLibrary(
+        entry: Map<String, Any>,
+        libDir: File,
+        forceRefresh: Boolean
+    ) {
+        val id = (entry["id"] as? String)?.trim() ?: return
+        if (!isValidLibraryId(id)) {
+            Timber.w("syncLibraries: rejected invalid library id '$id'")
+            return
+        }
+        val url = (entry["url"] as? String)?.trim()?.takeIf { it.isNotBlank() } ?: return
+        if (!SsrfGuard.isSafeUrl(url)) {
+            Timber.w("syncLibraries: blocked unsafe url for '$id': $url")
+            return
+        }
+        val expectedSha = (entry["sha256"] as? String)?.trim()?.lowercase(Locale.ROOT)
+            ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+            ?: run {
+                Timber.w("syncLibraries: missing/invalid sha256 for '$id'")
+                return
+            }
+
+        val targetFile = File(libDir, "$id.lua")
+        val existingSha = targetFile.takeIf { it.isFile }?.let { sha256Hex(it.readBytes()) }
+        if (!forceRefresh && existingSha == expectedSha) {
+            return
+        }
+
+        try {
+            val builder = getRequest(url).apply {
+                tag(LuaSsrfTag::class.java, LuaSsrfTag)
+                if (forceRefresh) header("Cache-Control", "no-cache")
+            }
+            val bytes = networkClient.call(builder).use { response ->
+                val finalUrl = response.request.url.toString()
+                if (!SsrfGuard.isSafeUrl(finalUrl)) {
+                    Timber.w("syncLibraries: blocked unsafe redirect for '$id': $finalUrl")
+                    return
+                }
+                if (!response.isSuccessful) {
+                    Timber.w("syncLibraries: download failed for '$id': HTTP ${response.code}")
+                    return
+                }
+                response.body.bytes()
+            }
+            if (bytes.isEmpty()) {
+                Timber.w("syncLibraries: empty response for '$id'")
+                return
+            }
+            val actualSha = sha256Hex(bytes)
+            if (actualSha != expectedSha) {
+                Timber.w("syncLibraries: sha256 mismatch for '$id' (expected=$expectedSha, actual=$actualSha)")
+                return
+            }
+            if (existingSha != actualSha) {
+                atomicWrite(targetFile, bytes)
+                Timber.d("Synced Lua library $id.lua")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "syncLibraries: failed to sync '$id'")
         }
     }
 
