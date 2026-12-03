@@ -1231,7 +1231,10 @@ class LuaSourceLoader @Inject constructor(
             return null
         }
         return try {
-            val lease = LuaScriptLease { block -> withCachedVm(id, block) }
+            val lease = object : LuaScriptLease {
+                override suspend fun <T> withScript(block: suspend (LuaValue) -> T): T =
+                    withCachedVm(id, block)
+            }
             val adapter = createLuaSourceAdapter(context, loaded.script, luaEngine, iconUrl, id, scriptLease = lease)
             if (!isNovelContentType(adapter.contentType)) {
                 Timber.d("Skipped non-novel Lua source [$id] (${adapter.contentType})")

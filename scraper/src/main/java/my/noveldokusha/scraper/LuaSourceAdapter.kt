@@ -36,7 +36,7 @@ import timber.log.Timber
  * Lua-функцию каждый раз, без кэширования List<LuaFilter> в адаптере.
  */
 
-fun interface LuaScriptLease {
+interface LuaScriptLease {
     suspend fun <T> withScript(block: suspend (LuaValue) -> T): T
 }
 
