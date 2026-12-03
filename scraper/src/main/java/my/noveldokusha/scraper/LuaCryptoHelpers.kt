@@ -50,6 +50,18 @@ internal fun checkLuaText(value: LuaValue, fnName: String, argIndex: Int): Strin
     return value.checkjstring()
 }
 
+internal fun checkPositiveInt(value: LuaValue, fnName: String, argIndex: Int, name: String): Int {
+    if (!value.isnumber()) {
+        throw LuaError("$fnName: bad argument #$argIndex (number expected, got ${value.typename()})")
+    }
+    val d = value.todouble()
+    val i = value.toint()
+    if (i < 1 || d != i.toDouble()) {
+        throw LuaError("$fnName: $name must be a positive integer")
+    }
+    return i
+}
+
 internal fun registerLuaCryptoAndUnpackApis(globals: Globals) {
     globals.set("sha256", Sha256Function() as LuaValue)
     globals.set("md5", Md5Function() as LuaValue)
@@ -115,27 +127,11 @@ internal class HmacSha256Function : TwoArgFunction() {
 }
 
 internal class Pbkdf2Function : VarArgFunction() {
-    override fun onInvoke(args: Varargs): Varargs {
+    override fun invoke(args: Varargs): Varargs {
         val password = checkLuaText(args.arg(1), "pbkdf2", 1)
         val salt = checkLuaBytes(args.arg(2), "pbkdf2", 2)
-        val iterArg = args.arg(3)
-        if (!iterArg.isnumber()) {
-            throw LuaError("pbkdf2: bad argument #3 (number expected, got ${iterArg.typename()})")
-        }
-        val iterDouble = iterArg.todouble()
-        val iterations = iterArg.toint()
-        if (iterations < 1 || iterDouble != iterations.toDouble()) {
-            throw LuaError("pbkdf2: iterations must be a positive integer")
-        }
-        val dkLenArg = args.arg(4)
-        if (!dkLenArg.isnumber()) {
-            throw LuaError("pbkdf2: bad argument #4 (number expected, got ${dkLenArg.typename()})")
-        }
-        val dkLenDouble = dkLenArg.todouble()
-        val dkLen = dkLenArg.toint()
-        if (dkLen < 1 || dkLenDouble != dkLen.toDouble()) {
-            throw LuaError("pbkdf2: dkLen must be a positive integer")
-        }
+        val iterations = checkPositiveInt(args.arg(3), "pbkdf2", 3, "iterations")
+        val dkLen = checkPositiveInt(args.arg(4), "pbkdf2", 4, "dkLen")
         val hashArg = args.arg(5)
         val hash = if (hashArg.isnil()) "sha256" else checkLuaText(hashArg, "pbkdf2", 5).lowercase(Locale.ROOT)
         val algo = when (hash) {
@@ -155,7 +151,7 @@ internal class Pbkdf2Function : VarArgFunction() {
 }
 
 internal class AesGcmDecryptFunction : VarArgFunction() {
-    override fun onInvoke(args: Varargs): Varargs {
+    override fun invoke(args: Varargs): Varargs {
         val key = checkLuaBytes(args.arg(1), "aes_gcm_decrypt", 1)
         val iv = checkLuaBytes(args.arg(2), "aes_gcm_decrypt", 2)
         val ct = checkLuaBytes(args.arg(3), "aes_gcm_decrypt", 3)
