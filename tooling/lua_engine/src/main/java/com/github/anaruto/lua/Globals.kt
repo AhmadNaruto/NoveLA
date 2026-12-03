@@ -323,9 +323,6 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
     val isNativeEngine: Boolean
         get() = statePtr != 0L
 
-    val isClosed: Boolean
-        get() = statePtr == 0L
-
     override operator fun set(key: LuaValue, value: LuaValue) = synchronized(this) {
         checkState()
         if (key.isstring()) {
