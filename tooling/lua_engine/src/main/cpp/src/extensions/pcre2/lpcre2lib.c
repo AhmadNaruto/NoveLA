@@ -107,6 +107,26 @@ static void release_cached_regex(regex_cache_entry_t *entry) {
     pthread_mutex_unlock(&s_cache_mutex);
 }
 
+#define PCRE2_SAFE_MATCH_LIMIT 100000u
+#define PCRE2_SAFE_DEPTH_LIMIT 1000u
+
+static pcre2_match_context *create_safe_match_context(void) {
+    pcre2_match_context *mcontext = pcre2_match_context_create(NULL);
+    if (mcontext != NULL) {
+        pcre2_set_match_limit(mcontext, PCRE2_SAFE_MATCH_LIMIT);
+        pcre2_set_depth_limit(mcontext, PCRE2_SAFE_DEPTH_LIMIT);
+    }
+    return mcontext;
+}
+
+static PCRE2_SIZE advance_utf8_offset(const char *text, PCRE2_SIZE text_len, PCRE2_SIZE offset) {
+    offset++;
+    while (offset < text_len && (((unsigned char)text[offset] & 0xC0) == 0x80)) {
+        offset++;
+    }
+    return offset;
+}
+
 /*
  * regex_match(text, pattern) -> table of matched substrings
  * Compatible with NoveLA & Shosetsu Regex(pattern).findAll(text).
@@ -132,12 +152,13 @@ static int l_regex_match(lua_State *L) {
         release_cached_regex(entry);
         return 1;
     }
+    pcre2_match_context *mcontext = create_safe_match_context();
 
     PCRE2_SIZE offset = 0;
     int count = 0;
 
     while (offset <= text_len) {
-        int rc = pcre2_match(re, (PCRE2_SPTR)text, text_len, offset, 0, match_data, NULL);
+        int rc = pcre2_match(re, (PCRE2_SPTR)text, text_len, offset, 0, match_data, mcontext);
         if (rc < 0) {
             break;
         }
@@ -155,10 +176,11 @@ static int l_regex_match(lua_State *L) {
         if (end > offset) {
             offset = end;
         } else {
-            offset++;
+            offset = advance_utf8_offset(text, text_len, offset);
         }
     }
 
+    if (mcontext) pcre2_match_context_free(mcontext);
     pcre2_match_data_free(match_data);
     release_cached_regex(entry);
     return 1;
@@ -204,6 +226,7 @@ static int l_regex_replace(lua_State *L) {
         return 1;
     }
 
+    pcre2_match_context *mcontext = create_safe_match_context();
     PCRE2_SIZE out_len = out_cap;
     uint32_t sub_options = PCRE2_SUBSTITUTE_GLOBAL | PCRE2_SUBSTITUTE_EXTENDED |
                            PCRE2_SUBSTITUTE_UNSET_EMPTY | PCRE2_SUBSTITUTE_OVERFLOW_LENGTH;
@@ -214,7 +237,7 @@ static int l_regex_replace(lua_State *L) {
         0,
         sub_options,
         match_data,
-        NULL,
+        mcontext,
         (PCRE2_SPTR)repl,
         repl_len,
         (PCRE2_UCHAR *)out_buf,
@@ -233,7 +256,7 @@ static int l_regex_replace(lua_State *L) {
                 0,
                 sub_options,
                 match_data,
-                NULL,
+                mcontext,
                 (PCRE2_SPTR)repl,
                 repl_len,
                 (PCRE2_UCHAR *)out_buf,
@@ -250,6 +273,7 @@ static int l_regex_replace(lua_State *L) {
     }
 
     if (out_buf && out_buf != stack_buf) free(out_buf);
+    if (mcontext) pcre2_match_context_free(mcontext);
     pcre2_match_data_free(match_data);
     release_cached_regex(entry);
     return 1;
@@ -282,7 +306,9 @@ static int l_regex_test(lua_State *L) {
         return 1;
     }
 
-    int rc = pcre2_match(re, (PCRE2_SPTR)text, text_len, 0, 0, match_data, NULL);
+    pcre2_match_context *mcontext = create_safe_match_context();
+    int rc = pcre2_match(re, (PCRE2_SPTR)text, text_len, 0, 0, match_data, mcontext);
+    if (mcontext) pcre2_match_context_free(mcontext);
     pcre2_match_data_free(match_data);
     release_cached_regex(entry);
 
@@ -324,17 +350,20 @@ static int l_regex_find(lua_State *L) {
         return 1;
     }
 
+    pcre2_match_context *mcontext = create_safe_match_context();
     PCRE2_SIZE start_offset = (PCRE2_SIZE)(init - 1);
-    int rc = pcre2_match(re, (PCRE2_SPTR)text, text_len, start_offset, 0, match_data, NULL);
+    int rc = pcre2_match(re, (PCRE2_SPTR)text, text_len, start_offset, 0, match_data, mcontext);
     if (rc >= 0) {
         PCRE2_SIZE *ovector = pcre2_get_ovector_pointer(match_data);
         lua_pushinteger(L, (lua_Integer)(ovector[0] + 1));
         lua_pushinteger(L, (lua_Integer)ovector[1]);
+        if (mcontext) pcre2_match_context_free(mcontext);
         pcre2_match_data_free(match_data);
         release_cached_regex(entry);
         return 2;
     }
 
+    if (mcontext) pcre2_match_context_free(mcontext);
     pcre2_match_data_free(match_data);
     release_cached_regex(entry);
     lua_pushnil(L);
@@ -378,12 +407,13 @@ static int l_regex_split(lua_State *L) {
         return 1;
     }
 
+    pcre2_match_context *mcontext = create_safe_match_context();
     PCRE2_SIZE offset = 0;
     PCRE2_SIZE last_offset = 0;
     int part_idx = 1;
 
     while (offset <= text_len && (limit <= 0 || part_idx < limit)) {
-        int rc = pcre2_match(re, (PCRE2_SPTR)text, text_len, offset, 0, match_data, NULL);
+        int rc = pcre2_match(re, (PCRE2_SPTR)text, text_len, offset, 0, match_data, mcontext);
         if (rc < 0) {
             break;
         }
@@ -401,7 +431,7 @@ static int l_regex_split(lua_State *L) {
         if (end > offset) {
             offset = end;
         } else {
-            offset++;
+            offset = advance_utf8_offset(text, text_len, offset);
         }
     }
 
@@ -409,6 +439,7 @@ static int l_regex_split(lua_State *L) {
     lua_pushlstring(L, text + last_offset, text_len - last_offset);
     lua_rawseti(L, -2, part_idx);
 
+    if (mcontext) pcre2_match_context_free(mcontext);
     pcre2_match_data_free(match_data);
     release_cached_regex(entry);
     return 1;

@@ -40,15 +40,86 @@ static void push_owner_doc(lua_State *L, int idx) {
     }
 }
 
+/* Helper: check RFC 3986 URI scheme ([A-Za-z][A-Za-z0-9+.-]*:) */
+static bool has_uri_scheme(const char *s, size_t len) {
+    if (!s || len == 0 || !isalpha((unsigned char)s[0])) return false;
+    for (size_t i = 1; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == ':') return true;
+        if (c == '/' || c == '?' || c == '#') return false;
+        if (!(isalnum(c) || c == '+' || c == '-' || c == '.')) return false;
+    }
+    return false;
+}
+
+/* Helper: append normalized path (collapsing '.' and '..' segments) into luaL_Buffer */
+static void add_normalized_path(luaL_Buffer *b, const char *path, size_t path_len) {
+    if (!path || path_len == 0) {
+        luaL_addchar(b, '/');
+        return;
+    }
+    bool trailing_slash = (path[path_len - 1] == '/');
+    size_t max_segs = path_len / 2 + 2;
+    const char **seg_ptr = (const char **)malloc(max_segs * sizeof(const char *));
+    size_t *seg_len = (size_t *)malloc(max_segs * sizeof(size_t));
+    if (!seg_ptr || !seg_len) {
+        if (seg_ptr) free(seg_ptr);
+        if (seg_len) free(seg_len);
+        luaL_addlstring(b, path, path_len);
+        return;
+    }
+
+    size_t seg_count = 0;
+    size_t i = 0;
+    while (i < path_len) {
+        while (i < path_len && path[i] == '/') i++;
+        if (i >= path_len) break;
+        size_t start = i;
+        while (i < path_len && path[i] != '/') i++;
+        size_t slen = i - start;
+        if (slen == 1 && path[start] == '.') {
+            if (i == path_len) trailing_slash = true;
+            continue;
+        }
+        if (slen == 2 && path[start] == '.' && path[start + 1] == '.') {
+            if (seg_count > 0) seg_count--;
+            if (i == path_len) trailing_slash = true;
+            continue;
+        }
+        seg_ptr[seg_count] = path + start;
+        seg_len[seg_count] = slen;
+        seg_count++;
+    }
+
+    if (seg_count == 0) {
+        luaL_addchar(b, '/');
+    } else {
+        for (size_t s = 0; s < seg_count; s++) {
+            luaL_addchar(b, '/');
+            luaL_addlstring(b, seg_ptr[s], seg_len[s]);
+        }
+        if (trailing_slash) {
+            luaL_addchar(b, '/');
+        }
+    }
+
+    free(seg_ptr);
+    free(seg_len);
+}
+
 /* Helper: resolve relative URL against base URI */
 static void resolve_absolute_url(luaL_Buffer *b, const char *base, const char *rel, size_t rel_len) {
     if (!rel || rel_len == 0) return;
-    if (strncmp(rel, "http://", 7) == 0 || strncmp(rel, "https://", 8) == 0 || strncmp(rel, "data:", 5) == 0) {
+    if (has_uri_scheme(rel, rel_len)) {
         luaL_addlstring(b, rel, rel_len);
         return;
     }
-    if (strncmp(rel, "//", 2) == 0) {
-        luaL_addstring(b, "https:");
+    if (rel_len >= 2 && rel[0] == '/' && rel[1] == '/') {
+        if (base && strncmp(base, "http://", 7) == 0) {
+            luaL_addstring(b, "http:");
+        } else {
+            luaL_addstring(b, "https:");
+        }
         luaL_addlstring(b, rel, rel_len);
         return;
     }
@@ -57,33 +128,88 @@ static void resolve_absolute_url(luaL_Buffer *b, const char *base, const char *r
         return;
     }
 
-    if (rel[0] == '/') {
-        const char *scheme_end = strstr(base, "://");
-        if (scheme_end != NULL) {
-            const char *slash = strchr(scheme_end + 3, '/');
-            if (slash != NULL) {
-                luaL_addlstring(b, base, slash - base);
-            } else {
-                luaL_addstring(b, base);
-            }
-        } else {
-            luaL_addstring(b, base);
-        }
+    if (rel[0] == '#') {
+        const char *hash = strchr(base, '#');
+        size_t keep_len = hash ? (size_t)(hash - base) : strlen(base);
+        luaL_addlstring(b, base, keep_len);
         luaL_addlstring(b, rel, rel_len);
-    } else {
-        size_t blen = strlen(base);
-        const char *last_slash = strrchr(base, '/');
-        const char *scheme_end = strstr(base, "://");
-        if (last_slash != NULL && (scheme_end == NULL || last_slash > scheme_end + 2)) {
-            luaL_addlstring(b, base, last_slash - base + 1);
-        } else {
-            luaL_addstring(b, base);
-            if (blen > 0 && base[blen - 1] != '/') {
-                luaL_addchar(b, '/');
-            }
-        }
-        luaL_addlstring(b, rel, rel_len);
+        return;
     }
+
+    if (rel[0] == '?') {
+        const char *q = strchr(base, '?');
+        const char *hash = strchr(base, '#');
+        const char *cut = q;
+        if (hash && (!cut || hash < cut)) cut = hash;
+        size_t keep_len = cut ? (size_t)(cut - base) : strlen(base);
+        luaL_addlstring(b, base, keep_len);
+        luaL_addlstring(b, rel, rel_len);
+        return;
+    }
+
+    /* Split rel into path part and ?query#frag suffix */
+    size_t rel_path_len = rel_len;
+    for (size_t i = 0; i < rel_len; i++) {
+        if (rel[i] == '?' || rel[i] == '#') {
+            rel_path_len = i;
+            break;
+        }
+    }
+    const char *rel_suffix = rel + rel_path_len;
+    size_t rel_suffix_len = rel_len - rel_path_len;
+
+    const char *scheme_end = strstr(base, "://");
+    const char *auth_end = NULL;
+    if (scheme_end != NULL) {
+        const char *after_scheme = scheme_end + 3;
+        auth_end = after_scheme;
+        while (*auth_end != '\0' && *auth_end != '/' && *auth_end != '?' && *auth_end != '#') {
+            auth_end++;
+        }
+        luaL_addlstring(b, base, (size_t)(auth_end - base));
+    }
+
+    if (rel[0] == '/') {
+        add_normalized_path(b, rel, rel_path_len);
+        if (rel_suffix_len > 0) luaL_addlstring(b, rel_suffix, rel_suffix_len);
+        return;
+    }
+
+    /* Relative path: combine base directory path + rel path */
+    const char *base_path_start = auth_end ? auth_end : base;
+    size_t base_path_avail = 0;
+    while (base_path_start[base_path_avail] != '\0' &&
+           base_path_start[base_path_avail] != '?' &&
+           base_path_start[base_path_avail] != '#') {
+        base_path_avail++;
+    }
+
+    size_t dir_len = 0;
+    for (size_t i = base_path_avail; i > 0; i--) {
+        if (base_path_start[i - 1] == '/') {
+            dir_len = i;
+            break;
+        }
+    }
+
+    size_t combined_len = (dir_len > 0 ? dir_len : 1) + rel_path_len;
+    char *combined = (char *)malloc(combined_len + 1);
+    if (combined == NULL) {
+        if (dir_len > 0) luaL_addlstring(b, base_path_start, dir_len);
+        else luaL_addchar(b, '/');
+        luaL_addlstring(b, rel, rel_len);
+        return;
+    }
+    if (dir_len > 0) {
+        memcpy(combined, base_path_start, dir_len);
+        memcpy(combined + dir_len, rel, rel_path_len);
+    } else {
+        combined[0] = '/';
+        memcpy(combined + 1, rel, rel_path_len);
+    }
+    add_normalized_path(b, combined, combined_len);
+    free(combined);
+    if (rel_suffix_len > 0) luaL_addlstring(b, rel_suffix, rel_suffix_len);
 }
 
 /* Helper: push LuaHtmlElement wrapping a DOM node */
@@ -1103,17 +1229,20 @@ static lxb_status_t remove_node_cb(lxb_dom_node_t *node, lxb_css_selector_specif
     RemoveCollector *col = (RemoveCollector *)ctx;
     if (node->type != LXB_DOM_NODE_TYPE_ELEMENT) return LXB_STATUS_OK;
     if (col->count >= col->cap) {
-        col->cap *= 2;
-        col->nodes = (lxb_dom_node_t **)realloc(col->nodes, col->cap * sizeof(lxb_dom_node_t *));
+        size_t new_cap = col->cap == 0 ? 32 : col->cap * 2;
+        lxb_dom_node_t **new_nodes = (lxb_dom_node_t **)realloc(col->nodes, new_cap * sizeof(lxb_dom_node_t *));
+        if (new_nodes == NULL) return LXB_STATUS_STOP;
+        col->nodes = new_nodes;
+        col->cap = new_cap;
     }
     col->nodes[col->count++] = node;
     return LXB_STATUS_OK;
 }
 
 static int html_remove_global(lua_State *L) {
-    size_t hlen = 0, clen = 0;
+    size_t hlen = 0;
     const char *html = luaL_checklstring(L, 1, &hlen);
-    const char *css = luaL_checklstring(L, 2, &clen);
+    int nargs = lua_gettop(L);
 
     lxb_html_document_t *doc = lxb_html_document_create();
     if (!doc) {
@@ -1126,31 +1255,53 @@ static int html_remove_global(lua_State *L) {
         return 1;
     }
 
-    lxb_css_parser_t *parser = lxb_css_parser_create();
-    lxb_selectors_t *selectors = lxb_selectors_create();
-    lxb_css_selector_list_t *list = NULL;
-    if (lxb_css_parser_init(parser, NULL) == LXB_STATUS_OK && lxb_selectors_init(selectors) == LXB_STATUS_OK) {
-        list = lxb_css_selectors_parse(parser, (const lxb_char_t *)css, clen);
-    }
+    if (nargs >= 2) {
+        lxb_css_parser_t *parser = lxb_css_parser_create();
+        lxb_selectors_t *selectors = lxb_selectors_create();
+        if (parser != NULL && selectors != NULL &&
+            lxb_css_parser_init(parser, NULL) == LXB_STATUS_OK &&
+            lxb_selectors_init(selectors) == LXB_STATUS_OK) {
+            RemoveCollector col;
+            col.cap = 32;
+            col.count = 0;
+            col.nodes = (lxb_dom_node_t **)malloc(col.cap * sizeof(lxb_dom_node_t *));
+            if (col.nodes != NULL) {
+                lxb_dom_node_t *root = doc->body ? lxb_dom_interface_node(doc->body) : lxb_dom_interface_node(doc);
+                for (int arg = 2; arg <= nargs; arg++) {
+                    if (lua_type(L, arg) != LUA_TSTRING) continue;
+                    size_t clen = 0;
+                    const char *css = lua_tolstring(L, arg, &clen);
+                    if (!css || clen == 0) continue;
 
-    if (list != NULL) {
-        RemoveCollector col;
-        col.cap = 32;
-        col.count = 0;
-        col.nodes = (lxb_dom_node_t **)malloc(col.cap * sizeof(lxb_dom_node_t *));
+                    bool has_non_ws = false;
+                    for (size_t i = 0; i < clen; i++) {
+                        if (!isspace((unsigned char)css[i])) {
+                            has_non_ws = true;
+                            break;
+                        }
+                    }
+                    if (!has_non_ws) continue;
 
-        lxb_dom_node_t *root = doc->body ? lxb_dom_interface_node(doc->body) : lxb_dom_interface_node(doc);
-        lxb_selectors_find(selectors, root, list, remove_node_cb, &col);
-
-        for (size_t i = 0; i < col.count; i++) {
-            lxb_dom_node_remove(col.nodes[i]);
+                    lxb_css_selector_list_t *list = lxb_css_selectors_parse(parser, (const lxb_char_t *)css, clen);
+                    if (list != NULL) {
+                        if (parser->status == LXB_STATUS_OK) {
+                            col.count = 0;
+                            lxb_selectors_find(selectors, root, list, remove_node_cb, &col);
+                            for (size_t i = 0; i < col.count; i++) {
+                                lxb_dom_node_remove(col.nodes[i]);
+                            }
+                        }
+                        /* list_destroy_memory frees parser->memory; clear pointer so next iteration reallocates cleanly. */
+                        lxb_css_selector_list_destroy_memory(list);
+                        parser->memory = NULL;
+                    }
+                }
+                free(col.nodes);
+            }
         }
-        free(col.nodes);
-        lxb_css_selector_list_destroy_memory(list);
+        if (selectors) lxb_selectors_destroy(selectors, true);
+        if (parser) lxb_css_parser_destroy(parser, true);
     }
-
-    if (selectors) lxb_selectors_destroy(selectors, true);
-    if (parser) lxb_css_parser_destroy(parser, true);
 
     luaL_Buffer b;
     luaL_buffinit(L, &b);

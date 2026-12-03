@@ -26,6 +26,7 @@ import kotlin.random.Random
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -119,6 +120,26 @@ class ScraperNetworkClient @Inject constructor(
                 addInterceptor(CloudFareVerificationInterceptor(appContext, appPreferences, cfConnectionPool))
                 // Chrome-like header set/order on the wire (runs after BridgeInterceptor)
                 addNetworkInterceptor(ChromeHeadersInterceptor())
+                // Enforce SSRF protection on every redirect hop and post-DNS connection for Lua plugins
+                addNetworkInterceptor { chain ->
+                    val req = chain.request()
+                    if (req.tag(LuaSsrfTag::class.java) != null) {
+                        val scheme = req.url.scheme.lowercase(Locale.ROOT)
+                        if (scheme != "http" && scheme != "https") {
+                            throw IOException("SSRF blocked: unsupported scheme ($scheme)")
+                        }
+                        val socketAddr = chain.connection()?.route()?.socketAddress?.address
+                        val safe = if (socketAddr != null) {
+                            SsrfGuard.isPublicAddress(socketAddr)
+                        } else {
+                            SsrfGuard.isSafeUrl(req.url.toString())
+                        }
+                        if (!safe) {
+                            throw IOException("SSRF blocked: private/loopback address not allowed (${req.url})")
+                        }
+                    }
+                    chain.proceed(req)
+                }
                 dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
                 cookieJar(cookieJar)
                 cache(Cache(cacheDir, cacheSize))

@@ -38,12 +38,15 @@ b64_decode_ex (const char *src, size_t len, size_t *decsize) {
 
   // parse until end of source
   while (len--) {
-    // break if char is `=' or not base64 char
-    if ('=' == src[j]) { break; }
-    if (!(isalnum(src[j]) || '+' == src[j] || '/' == src[j])) { break; }
+    unsigned char ch = (unsigned char)src[j++];
+    if (isspace(ch)) { continue; }
+    if ('=' == ch) { break; }
+    if ('-' == ch) ch = '+';
+    else if ('_' == ch) ch = '/';
+    if (!(isalnum(ch) || '+' == ch || '/' == ch)) { break; }
 
     // read up to 4 bytes at a time into `tmp'
-    tmp[i++] = src[j++];
+    tmp[i++] = ch;
 
     // if 4 bytes read then decode into `buf'
     if (4 == i) {
@@ -64,7 +67,7 @@ b64_decode_ex (const char *src, size_t len, size_t *decsize) {
       buf[2] = ((tmp[2] & 0x3) << 6) + tmp[3];
 
       // write decoded buffer to `decbuf.ptr'
-      if (b64_buf_realloc(&decbuf, size + 3) == -1)  return NULL;
+      if (b64_buf_realloc(&decbuf, size + 3) == -1) { free(decbuf.ptr); return NULL; }
       for (i = 0; i < 3; ++i) {
         ((unsigned char*)decbuf.ptr)[size++] = buf[i];
       }
@@ -98,14 +101,14 @@ b64_decode_ex (const char *src, size_t len, size_t *decsize) {
     buf[2] = ((tmp[2] & 0x3) << 6) + tmp[3];
 
     // write remainer decoded buffer to `decbuf.ptr'
-    if (b64_buf_realloc(&decbuf, size + (i - 1)) == -1)  return NULL;
+    if (b64_buf_realloc(&decbuf, size + (i - 1)) == -1) { free(decbuf.ptr); return NULL; }
     for (j = 0; (j < i - 1); ++j) {
       ((unsigned char*)decbuf.ptr)[size++] = buf[j];
     }
   }
 
   // Make sure we have enough space to add '\0' character at end.
-  if (b64_buf_realloc(&decbuf, size + 1) == -1)  return NULL;
+  if (b64_buf_realloc(&decbuf, size + 1) == -1) { free(decbuf.ptr); return NULL; }
   ((unsigned char*)decbuf.ptr)[size] = '\0';
 
   // Return back the size of decoded string if demanded.

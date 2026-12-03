@@ -78,7 +78,7 @@ abstract class LuaValue : Varargs(), Comparable<LuaValue> {
                 is Float -> valueOf(obj.toDouble())
                 is Double -> valueOf(obj)
                 is String -> valueOf(obj)
-                is ByteArray -> valueOf(String(obj, Charsets.UTF_8))
+                is ByteArray -> LuaString.fromBytes(obj)
                 is Map<*, *> -> {
                     val table = tableOf()
                     for ((k, v) in obj) {

@@ -166,6 +166,14 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         external fun nativeAttachResponseMetatable(ptr: Long, tableRef: Int)
 
         @JvmStatic
+        @JvmName("nativeAttachGlobalIndexMetatable")
+        external fun nativeAttachGlobalIndexMetatable(ptr: Long, tableRef: Int)
+
+        @JvmStatic
+        @JvmName("nativeGlobalKeys")
+        external fun nativeGlobalKeys(ptr: Long): Array<LuaValue>
+
+        @JvmStatic
         @JvmName("nativeDoString")
         external fun nativeDoString(ptr: Long, script: String): Array<LuaValue>?
 
@@ -271,6 +279,21 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         }
     }
 
+    /**
+     * Sets a metatable on [table] whose `__index` points to the live Lua global table `_G`
+     * (without disturbing an existing custom `__index` metamethod).
+     */
+    fun attachGlobalIndexMetatable(table: LuaTable) = synchronized(this) {
+        checkState()
+        if (table is NativeLuaTable) {
+            nativeAttachGlobalIndexMetatable(statePtr, table.ref)
+        } else {
+            val mt = LuaTable()
+            mt.set(INDEX, this)
+            table.setmetatable(mt)
+        }
+    }
+
     // --- Global Variable Access (LuaJ Globals as environment table) ---
 
     override operator fun get(key: LuaValue): LuaValue = synchronized(this) {
@@ -312,21 +335,37 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         nativeSetGlobal(statePtr, key, value)
     }
 
+    override fun keys(): List<LuaValue> = synchronized(this) {
+        checkState()
+        nativeGlobalKeys(statePtr).toList()
+    }
+
+    override fun toMap(): Map<LuaValue, LuaValue> = synchronized(this) {
+        checkState()
+        val result = LinkedHashMap<LuaValue, LuaValue>()
+        for (k in keys()) {
+            result[k] = get(k)
+        }
+        result
+    }
+
     private val unrefQueue = java.lang.ref.ReferenceQueue<Any>()
     private val phantomRefs = java.util.concurrent.ConcurrentHashMap<PhantomRefKey, Boolean>()
 
-    private class PhantomRefKey(
+    internal class PhantomRefKey(
         referent: Any,
         queue: java.lang.ref.ReferenceQueue<Any>,
         val globalsPtr: Long,
-        val ref: Int
+        val ref: Int,
+        val released: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(false)
     ) : java.lang.ref.PhantomReference<Any>(referent, queue)
 
-    internal fun registerAutoUnref(obj: Any, ref: Int) {
-        if (ref == -1 || statePtr == 0L) return
+    internal fun registerAutoUnref(obj: Any, ref: Int): PhantomRefKey? {
+        if (ref == -1 || statePtr == 0L) return null
         drainUnrefs()
         val pRef = PhantomRefKey(obj, unrefQueue, statePtr, ref)
         phantomRefs[pRef] = true
+        return pRef
     }
 
     internal fun drainUnrefs() {
@@ -338,7 +377,7 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
             var p = unrefQueue.poll() as? PhantomRefKey
             while (p != null) {
                 phantomRefs.remove(p)
-                if (p.globalsPtr == statePtr && statePtr != 0L && p.ref != -1) {
+                if (p.released.compareAndSet(false, true) && p.globalsPtr == statePtr && statePtr != 0L && p.ref != -1) {
                     nativeUnref(statePtr, p.ref)
                 }
                 p = unrefQueue.poll() as? PhantomRefKey
@@ -346,8 +385,15 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         }
     }
 
-    internal fun manualUnref(ref: Int) {
+    internal fun manualUnref(ref: Int, handle: PhantomRefKey? = null) {
         synchronized(this) {
+            if (handle != null) {
+                phantomRefs.remove(handle)
+                if (!handle.released.compareAndSet(false, true)) {
+                    return
+                }
+                handle.clear()
+            }
             if (statePtr != 0L && ref != -1) {
                 nativeUnref(statePtr, ref)
             }

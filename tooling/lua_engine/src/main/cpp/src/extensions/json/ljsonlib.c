@@ -24,7 +24,8 @@ static void cjson_to_lua(lua_State *L, const cJSON *item) {
             lua_pushnumber(L, (lua_Number)d);
         }
     } else if (cJSON_IsString(item)) {
-        lua_pushstring(L, item->valuestring ? item->valuestring : "");
+        const char *s = item->valuestring ? item->valuestring : "";
+        lua_pushlstring(L, s, strlen(s));
     } else if (cJSON_IsArray(item)) {
         int count = cJSON_GetArraySize((cJSON *)item);
         lua_createtable(L, count, 0);
@@ -40,7 +41,7 @@ static void cjson_to_lua(lua_State *L, const cJSON *item) {
         const cJSON *child = NULL;
         cJSON_ArrayForEach(child, item) {
             if (child->string != NULL) {
-                lua_pushstring(L, child->string);
+                lua_pushlstring(L, child->string, strlen(child->string));
                 cjson_to_lua(L, child);
                 lua_rawset(L, -3);
             }
@@ -52,23 +53,33 @@ static void cjson_to_lua(lua_State *L, const cJSON *item) {
 
 static int is_lua_array(lua_State *L, int index, lua_Integer *out_len) {
     if (index < 0) index = lua_gettop(L) + index + 1;
-    lua_Integer len = luaL_len(L, index);
-    if (len <= 0) {
-        lua_pushnil(L);
-        if (lua_next(L, index) != 0) {
-            lua_pop(L, 2);
+    lua_Integer max_k = 0;
+    lua_Integer count = 0;
+
+    lua_pushnil(L);
+    while (lua_next(L, index) != 0) {
+        lua_pop(L, 1); // pop value, keep key
+        if (!lua_isinteger(L, -1)) {
+            lua_pop(L, 1); // pop key
             return 0;
         }
+        lua_Integer k = lua_tointeger(L, -1);
+        if (k < 1) {
+            lua_pop(L, 1); // pop key
+            return 0;
+        }
+        if (k > max_k) max_k = k;
+        count++;
+    }
+
+    if (count == 0) {
         *out_len = 0;
         return 1;
     }
-
-    lua_rawgeti(L, index, 1);
-    int has_one = !lua_isnil(L, -1);
-    lua_pop(L, 1);
-    if (!has_one) return 0;
-
-    *out_len = len;
+    if (count != max_k) {
+        return 0; // sparse table with holes -> encode as object
+    }
+    *out_len = max_k;
     return 1;
 }
 
@@ -90,8 +101,10 @@ static cJSON *lua_to_cjson(lua_State *L, int index, int depth) {
             } else {
                 return cJSON_CreateNumber(lua_tonumber(L, index));
             }
-        case LUA_TSTRING:
-            return cJSON_CreateString(lua_tostring(L, index));
+        case LUA_TSTRING: {
+            const char *s = lua_tostring(L, index);
+            return cJSON_CreateString(s ? s : "");
+        }
         case LUA_TTABLE: {
             lua_Integer len = 0;
             if (is_lua_array(L, index, &len)) {
@@ -108,15 +121,24 @@ static cJSON *lua_to_cjson(lua_State *L, int index, int depth) {
                 lua_pushnil(L);
                 while (lua_next(L, index) != 0) {
                     const char *key = NULL;
-                    char keybuf[32];
-                    if (lua_type(L, -2) == LUA_TSTRING) {
+                    char keybuf[64];
+                    int ktype = lua_type(L, -2);
+                    if (ktype == LUA_TSTRING) {
                         key = lua_tostring(L, -2);
-                    } else {
-                        snprintf(keybuf, sizeof(keybuf), "%lld", (long long)lua_tointeger(L, -2));
+                    } else if (ktype == LUA_TNUMBER) {
+                        if (lua_isinteger(L, -2)) {
+                            snprintf(keybuf, sizeof(keybuf), "%lld", (long long)lua_tointeger(L, -2));
+                        } else {
+                            snprintf(keybuf, sizeof(keybuf), "%.17g", (double)lua_tonumber(L, -2));
+                        }
                         key = keybuf;
+                    } else if (ktype == LUA_TBOOLEAN) {
+                        key = lua_toboolean(L, -2) ? "true" : "false";
                     }
-                    cJSON *child = lua_to_cjson(L, -1, depth + 1);
-                    cJSON_AddItemToObject(obj, key, child ? child : cJSON_CreateNull());
+                    if (key != NULL) {
+                        cJSON *child = lua_to_cjson(L, -1, depth + 1);
+                        cJSON_AddItemToObject(obj, key, child ? child : cJSON_CreateNull());
+                    }
                     lua_pop(L, 1);
                 }
                 return obj;

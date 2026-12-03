@@ -37,7 +37,6 @@ import my.noveldokusha.core.utils.toAny
 import my.noveldokusha.core.utils.toJsonElement
 import my.noveldokusha.core.utils.toJsonString
 import java.io.File
-import java.net.InetAddress
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Collections
@@ -46,6 +45,8 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import android.util.LruCache
+import my.noveldokusha.network.LuaSsrfTag
+import my.noveldokusha.network.SsrfGuard
 import my.noveldokusha.network.getRequest
 
 
@@ -138,19 +139,20 @@ class LuaEngine @Inject constructor(
 
     private fun createSandboxGlobals(): Globals = createLuaSandboxGlobals()
 
+    private fun wrapScriptResult(globals: Globals, result: LuaValue): LuaValue {
+        // Если скрипт вернул таблицу (return { ... }) — используем её и привязываем __index к живому _G,
+        // иначе — функции объявлены как глобальные (function name() ... end)
+        if (!result.istable()) return globals
+        val t = result.checktable()
+        globals.attachGlobalIndexMetatable(t)
+        return t
+    }
+
     suspend fun loadScript(luaCode: String): LuaValue = withContext(Dispatchers.IO) {
         val globals = createSandboxGlobals()
         registerApi(globals)
         val result = withTimeout(10_000) { loadScriptChunk(globals, luaCode).call() }
-        // Если скрипт вернул таблицу (return { ... }) — используем её,
-        // иначе — функции объявлены как глобальные (function name() ... end)
-        if (result.istable()) {
-            val t = result.checktable()
-            val mt = LuaTable()
-            mt.set(LuaValue.INDEX, globals)
-            t.setmetatable(mt)
-            t
-        } else globals
+        wrapScriptResult(globals, result)
     }
 
     /**
@@ -222,28 +224,16 @@ class LuaEngine @Inject constructor(
     suspend fun loadFromScript(scriptContent: String, iconUrl: String? = null): SourceInterface.Catalog {
         val globals = createSandboxGlobals()
         registerApi(globals)
-        val result = withTimeout(10_000) { globals.load(scriptContent).call() }
-        val luaScript = if (result.istable()) {
-            val t = result.checktable()
-            val mt = LuaTable()
-            mt.set(LuaValue.INDEX, globals)
-            t.setmetatable(mt)
-            t
-        } else globals
+        val result = withTimeout(10_000) { globals.load(scriptContent, SCRIPT_CHUNK_NAME).call() }
+        val luaScript = wrapScriptResult(globals, result)
         return createLuaSourceAdapter(context, luaScript, this, iconUrl, null)
     }
 
     suspend fun loadFromScriptWithFileName(scriptContent: String, fileName: String, iconUrl: String? = null): SourceInterface.Catalog {
         val globals = createSandboxGlobals()
         registerApi(globals)
-        val result = withTimeout(10_000) { globals.load(scriptContent).call() }
-        val luaScript = if (result.istable()) {
-            val t = result.checktable()
-            val mt = LuaTable()
-            mt.set(LuaValue.INDEX, globals)
-            t.setmetatable(mt)
-            t
-        } else globals
+        val result = withTimeout(10_000) { globals.load(scriptContent, fileName).call() }
+        val luaScript = wrapScriptResult(globals, result)
         return createLuaSourceAdapter(context, luaScript, this, iconUrl, fileName)
     }
 
@@ -258,8 +248,11 @@ class LuaEngine @Inject constructor(
         g.set("get_preference",         GetPreferenceFunction()        as LuaValue)
         g.set("set_preference",         SetPreferenceFunction()        as LuaValue)
         g.set("get_localStorage",       GetLocalStorageFunction()      as LuaValue)
-        // URL
-        g.set("url_resolve", UrlResolveFunction() as LuaValue)
+        // URL & Unicode helpers that require JVM Charset / Normalizer tables even on native engine
+        g.set("url_resolve",            UrlResolveFunction()           as LuaValue)
+        g.set("url_encode_charset",     UrlEncodeCharsetFunction()     as LuaValue)
+        g.set("string_normalize",       StringNormalizeFunction()      as LuaValue)
+        g.set("string_clean",           StringCleanFunction()          as LuaValue)
 
         // Native C extensions are preloaded by linit.c.
         // Fallback to pure Kotlin implementations only if running without native state (e.g. JVM unit tests).
@@ -274,15 +267,12 @@ class LuaEngine @Inject constructor(
             g.set("html_text",              HtmlTextFunction()             as LuaValue)
             g.set("html_remove",            HtmlRemoveFunction()           as LuaValue)
             g.set("url_encode",             UrlEncodeFunction()            as LuaValue)
-            g.set("url_encode_charset",     UrlEncodeCharsetFunction()     as LuaValue)
             g.set("regex_match",            RegexMatchFunction()           as LuaValue)
             g.set("regex_replace",          RegexReplaceFunction()         as LuaValue)
-            g.set("string_normalize",       StringNormalizeFunction()      as LuaValue)
             g.set("string_split",           StringSplitFunction()          as LuaValue)
             g.set("string_trim",            StringTrimFunction()           as LuaValue)
             g.set("string_starts_with",     StringStartsWithFunction()     as LuaValue)
             g.set("string_ends_with",       StringEndsWithFunction()       as LuaValue)
-            g.set("string_clean",           StringCleanFunction()          as LuaValue)
             g.set("unescape_unicode",       UnescapeUnicodeFunction()      as LuaValue)
             g.set("json_parse",             JsonParseFunction()            as LuaValue)
             g.set("json_stringify",         JsonStringifyFunction()        as LuaValue)
@@ -394,6 +384,7 @@ class LuaEngine @Inject constructor(
         if (!isSsrfSafe(params.url)) return RawHttpResponse.ssrfError(params.url)
         return withContext(Dispatchers.IO) {
             val builder = getRequest(params.url)
+            builder.tag(LuaSsrfTag::class.java, LuaSsrfTag)
             headers.forEach { (k, v) -> builder.header(k, v) }
             // head() меняет только метод/тело запроса, заголовки те же.
             // no-cache обязателен для пробы живости: без него OkHttp может
@@ -414,6 +405,11 @@ class LuaEngine @Inject constructor(
                 networkClient.call(builder, followRedirects = params.followRedirects)
             }
             response.use { r ->
+                val finalUrl = r.request.url.toString()
+                val initialHost = try { URI(params.url).host } catch (_: Exception) { null }
+                if (r.request.url.host != initialHost && !isSsrfSafe(finalUrl)) {
+                    return@withContext RawHttpResponse.ssrfError(finalUrl)
+                }
                 // OkHttp и так не отдаёт тело у HEAD, но читать его не нужно
                 // и здесь: проба живости возвращает пустой body по определению.
                 val bytes = if (isHead) ByteArray(0) else r.body.bytes()
@@ -510,9 +506,15 @@ class LuaEngine @Inject constructor(
                         val mediaType = (headers["Content-Type"] ?: detectContentType(bodyStr)).toMediaType()
                         val body = bodyStr.toRequestBody(mediaType)
                         val builder = postRequest(url, body = body, headers = headers.toHeaders())
+                        builder.tag(LuaSsrfTag::class.java, LuaSsrfTag)
                         if (forceNetwork) builder.header("Cache-Control", "no-cache")
                         sourceId?.let { sid -> if (sid.isNotBlank()) builder.tag(String::class.java, "source:$sid") }
                         networkClient.call(builder).use { r ->
+                            val finalUrl = r.request.url.toString()
+                            val initialHost = try { URI(url).host } catch (_: Exception) { null }
+                            if (r.request.url.host != initialHost && !isSsrfSafe(finalUrl)) {
+                                return@withContext RawHttpResponse.ssrfError(finalUrl)
+                            }
                             val bytes = r.body.bytes()
                             val s     = String(bytes, java.nio.charset.Charset.forName(charset))
                             RawHttpResponse(
@@ -640,24 +642,10 @@ class LuaEngine @Inject constructor(
     )
 
     /**
-     * Блокирует SSRF: запрещает обращаться к loopback / приватным / link-local / any-local
-     * адресам (localhost, 127.0.0.1, 10.0.2.2, внутренние сети и т.д.).
-     * Резолвит имя хоста и проверяет ВСЕ полученные адреса.
+     * Блокирует SSRF: запрещает обращаться к loopback / приватным / link-local / CGNAT / ULA
+     * адресам и не-HTTP(S) схемам. Делегирует проверку в общий SsrfGuard.
      */
-    private fun isSsrfSafe(url: String): Boolean {
-        val host = try { URI(url).host } catch (_: Exception) { null } ?: return false
-        if (host.isEmpty()) return false
-        return try {
-            InetAddress.getAllByName(host).all { addr ->
-                !addr.isLoopbackAddress &&
-                    !addr.isSiteLocalAddress &&
-                    !addr.isLinkLocalAddress &&
-                    !addr.isAnyLocalAddress
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
+    private fun isSsrfSafe(url: String): Boolean = SsrfGuard.isSafeUrl(url)
 
     /** SSRF errors carry the same payload shape as network errors. */
 
@@ -1155,7 +1143,7 @@ class LuaEngine @Inject constructor(
      */
     private inner class UrlEncodeCharsetFunction : TwoArgFunction() {
         override fun call(a1: LuaValue, a2: LuaValue): LuaValue = try {
-            val charset = a2.optjstring("UTF-8")
+            val charset = a2.optjstring("UTF-8").ifBlank { "UTF-8" }
             LuaValue.valueOf(java.net.URLEncoder.encode(a1.checkjstring(), charset))
         } catch (_: Exception) { LuaValue.NIL }
     }

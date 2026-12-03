@@ -103,10 +103,7 @@ class NativeLuaTable internal constructor(
 
     private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
     private val globals: Globals? = Globals.fromPointer(statePtr)
-
-    init {
-        globals?.registerAutoUnref(this, ref)
-    }
+    private val autoUnrefHandle: Globals.PhantomRefKey? = globals?.registerAutoUnref(this, ref)
 
     private inline fun <T> withNativeRead(fallback: T, block: (Long) -> T): T {
         val g = globals
@@ -182,7 +179,7 @@ class NativeLuaTable internal constructor(
         if (closed.compareAndSet(false, true)) {
             val g = globals
             if (g != null) {
-                g.manualUnref(ref)
+                g.manualUnref(ref, autoUnrefHandle)
             } else if (statePtr != 0L && ref != -1) {
                 Globals.nativeUnref(statePtr, ref)
             }

@@ -81,11 +81,13 @@ LUALIB_API void luaL_openselectedlibs (lua_State *L, int load, int preload) {
   /* if loading all/standard libraries, make json, regex, crypto/util, html, and lexbor available globally */
   if (load != 0) {
     luaL_requiref(L, LUA_JSONLIBNAME, luaopen_json, 1);
-    /* export json_parse and json_stringify to global environment for NoveLA compatibility */
+    /* export json_parse, json_stringify, and json_encode to global environment for NoveLA compatibility */
     lua_getfield(L, -1, "decode");
     lua_setglobal(L, "json_parse");
     lua_getfield(L, -1, "encode");
+    lua_pushvalue(L, -1);
     lua_setglobal(L, "json_stringify");
+    lua_setglobal(L, "json_encode");
     lua_pop(L, 1);
 
     luaL_requiref(L, LUA_REGEXLIBNAME, luaopen_regex, 1);
