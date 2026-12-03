@@ -856,7 +856,7 @@ internal class ReaderChaptersLoader(
                         itemTranslationAttribution?.let { backingList.add(it) }
                         backingList.addAll(itemsFinal)
                         backingList.add(ReaderItem.Divider(chapterIndex = chapterIndex))
-                        readerViewHandlersActions.forceUpdateListViewState?.invoke()
+                        readerViewHandlersActions.doForceUpdateListViewState()
                     }
                 }
                 return@_addChapterInternal true
@@ -929,17 +929,11 @@ internal class ReaderChaptersLoader(
                 "chapters=${toRemoveChapterIndices.sorted()} itemsAfter=${items.size - toRemoveItems.size}"
         )
 
-        val listView = readerViewHandlersActions.listView
-        val savedFirstVisible = listView?.firstVisiblePosition ?: 0
-        val savedTop = listView?.getChildAt(0)?.top ?: 0
         val removedCountFront = toRemoveItems.count { it.chapterIndex < currentChapterIndex }
 
-        items.removeAll(toRemoveItems)
-        readerViewHandlersActions.doForceUpdateListViewState()
-
-        if (listView != null && removedCountFront > 0) {
-            val newFirstVisible = (savedFirstVisible - removedCountFront).coerceAtLeast(0)
-            listView.setSelectionFromTop(newFirstVisible, savedTop)
+        readerViewHandlersActions.doMaintainPruneScroll(removedCountFront) {
+            items.removeAll(toRemoveItems)
+            readerViewHandlersActions.doForceUpdateListViewState()
         }
 
         for (chapterIndex in toRemoveChapterIndices) {

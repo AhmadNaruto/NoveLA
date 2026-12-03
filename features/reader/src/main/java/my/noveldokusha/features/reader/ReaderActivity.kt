@@ -7,7 +7,6 @@ import android.os.Bundle
 import timber.log.Timber
 import android.view.MotionEvent
 import android.view.WindowManager
-import android.widget.AbsListView
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
@@ -35,6 +34,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.LinearSmoothScroller
+import androidx.recyclerview.widget.RecyclerView
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -117,11 +119,10 @@ class ReaderActivity : BaseActivity() {
     private val fadeInTextLiveData = MutableLiveData(false)
     // Предотвращает загрузку следующей главы до первого реального скролла пользователя.
     // Сбрасывается в false при каждом открытии Activity, устанавливается в true только при
-    // SCROLL_STATE_TOUCH_SCROLL — реальном жесте пальцем (AOSP ставит это состояние раньше
-    // FLING, уже на первом драге). Программный скролл состояние не меняет.
+    // SCROLL_STATE_DRAGGING — реальном жесте пальцем. Программный скролл состояние не меняет.
     private var userHasScrolled = false
 
-    // ── Автопрокрутка (порт webtoon-движка на ListView) ──
+    // ── Автопрокрутка (порт webtoon-движка на RecyclerView) ──
     // Job активного цикла автопрокрутки; null = движок остановлен.
     private var autoScrollJob: Job? = null
     // Пауза по касанию/жизненному циклу: любой тач по списку останавливает скролл.
@@ -134,6 +135,7 @@ class ReaderActivity : BaseActivity() {
     private val viewModel by viewModels<ReaderViewModel>()
 
     private val viewBind by lazy { ActivityReaderBinding.inflate(layoutInflater) }
+    private val readerLayoutManager by lazy { LinearLayoutManager(this) }
     private val viewAdapter = object {
         val listView by lazy {
             ReaderItemAdapter(
@@ -232,8 +234,12 @@ class ReaderActivity : BaseActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     private fun initNovelReader(bookUrl: String, chapterUrl: String) {
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
-        viewBind.listView.adapter = viewAdapter.listView
-        readerViewHandlersActions.listView = viewBind.listView
+        viewBind.listView.apply {
+            layoutManager = readerLayoutManager
+            adapter = viewAdapter.listView
+            itemAnimator = null
+            setItemViewCacheSize(4)
+        }
 
         fadeInTextLiveData.distinctUntilChanged().observe(this) {
             if (it) {
@@ -248,7 +254,7 @@ class ReaderActivity : BaseActivity() {
         }
         lifecycleScope.launch {
             viewModel.onDisplaySettingsChanged.collect {
-                viewAdapter.listView.notifyDataSetChanged()
+                viewAdapter.listView.notifyStyleChanged()
             }
         }
         lifecycleScope.launch {
@@ -258,18 +264,19 @@ class ReaderActivity : BaseActivity() {
         }
         readerViewHandlersActions.forceUpdateListViewState = {
             withContext(Dispatchers.Main.immediate) {
-                viewAdapter.listView.notifyDataSetChanged()
+                viewAdapter.listView.syncList()
             }
         }
 
         readerViewHandlersActions.maintainStartPosition = {
             withContext(Dispatchers.Main.immediate) {
                 it()
-                val titleIndex = (0 until viewAdapter.listView.count)
-                    .indexOfFirst { viewAdapter.listView.getItem(it) is ReaderItem.Title }
+                val adapter = viewAdapter.listView
+                val titleIndex = (0 until adapter.itemCount)
+                    .indexOfFirst { pos -> adapter.getItem(pos) is ReaderItem.Title }
 
                 if (titleIndex != -1) {
-                    viewBind.listView.setSelection(titleIndex)
+                    readerLayoutManager.scrollToPositionWithOffset(titleIndex, 0)
                 }
             }
         }
@@ -281,8 +288,8 @@ class ReaderActivity : BaseActivity() {
                     chapterItemPosition = it.chapterItemPosition,
                     offset = it.chapterItemOffset
                 )
-                // Индикатор главы/прогресса обновляется только из onScroll; если
-                // setSelectionFromTop не меняет позицию, onScroll не приходит и
+                // Индикатор главы/прогресса обновляется только из onScrolled; если
+                // scrollToPositionWithOffset не меняет позицию, onScrolled не приходит и
                 // панель показывает 0/0 до первого свайпа. Дёргаем явно: к этому
                 // моменту chaptersStats уже записан (addChapter завершён).
                 updateInfoView()
@@ -291,13 +298,37 @@ class ReaderActivity : BaseActivity() {
 
         readerViewHandlersActions.maintainLastVisiblePosition = {
             withContext(Dispatchers.Main.immediate) {
-                val oldSize = viewAdapter.listView.count
-                val position = viewBind.listView.lastVisiblePosition
-                val positionView = position - viewBind.listView.firstVisiblePosition
-                val top = viewBind.listView.getChildAt(positionView).run { top - paddingTop }
+                val adapter = viewAdapter.listView
+                val oldSize = adapter.itemCount
+                val anchorPos = readerLayoutManager.findLastVisibleItemPosition()
+                val anchorTop = if (anchorPos != RecyclerView.NO_POSITION) {
+                    readerLayoutManager.findViewByPosition(anchorPos)
+                        ?.let { v -> v.top - viewBind.listView.paddingTop } ?: 0
+                } else 0
                 it()
-                val displacement = viewAdapter.listView.count - oldSize
-                viewBind.listView.setSelectionFromTop(position + displacement, top)
+                if (anchorPos != RecyclerView.NO_POSITION && adapter.itemCount > 0) {
+                    val displacement = adapter.itemCount - oldSize
+                    val targetPos = (anchorPos + displacement).coerceIn(0, adapter.itemCount - 1)
+                    readerLayoutManager.scrollToPositionWithOffset(targetPos, anchorTop)
+                }
+            }
+        }
+
+        readerViewHandlersActions.maintainPruneScroll = { removedCountFront, mutateAndSync ->
+            withContext(Dispatchers.Main.immediate) {
+                val layoutManager = readerLayoutManager
+                val savedFirstVisible = layoutManager.findFirstVisibleItemPosition()
+                val savedTop = if (savedFirstVisible != RecyclerView.NO_POSITION) {
+                    layoutManager.findViewByPosition(savedFirstVisible)
+                        ?.let { v -> v.top - viewBind.listView.paddingTop } ?: 0
+                } else 0
+                mutateAndSync()
+                val itemCount = viewAdapter.listView.itemCount
+                if (removedCountFront > 0 && savedFirstVisible != RecyclerView.NO_POSITION && itemCount > 0) {
+                    val newFirstVisible = (savedFirstVisible - removedCountFront)
+                        .coerceIn(0, itemCount - 1)
+                    layoutManager.scrollToPositionWithOffset(newFirstVisible, savedTop)
+                }
             }
         }
 
@@ -311,42 +342,42 @@ class ReaderActivity : BaseActivity() {
         // Notify manually text font changed for list view
         snapshotFlow { viewModel.state.settings.style.textFont.value }.drop(1)
             .asLiveData()
-            .observe(this) { viewAdapter.listView.notifyDataSetChanged() }
+            .observe(this) { viewAdapter.listView.notifyStyleChanged() }
 
         // Notify manually text color changed for list view
         snapshotFlow { viewModel.state.settings.style.textColor.value }.drop(1)
             .asLiveData()
-            .observe(this) { viewAdapter.listView.notifyDataSetChanged() }
+            .observe(this) { viewAdapter.listView.notifyStyleChanged() }
 
         // Notify manually text size changed for list view
         snapshotFlow { viewModel.state.settings.style.textSize.value }.drop(1)
             .asLiveData()
-            .observe(this) { viewAdapter.listView.notifyDataSetChanged() }
+            .observe(this) { viewAdapter.listView.notifyStyleChanged() }
 
         // Notify manually line height changed for list view
         snapshotFlow { viewModel.state.settings.style.lineHeight.value }.drop(1)
             .asLiveData()
-            .observe(this) { viewAdapter.listView.notifyDataSetChanged() }
+            .observe(this) { viewAdapter.listView.notifyStyleChanged() }
 
         // Notify manually paragraph spacing changed for list view
         snapshotFlow { viewModel.state.settings.style.paragraphSpacing.value }.drop(1)
             .asLiveData()
-            .observe(this) { viewAdapter.listView.notifyDataSetChanged() }
+            .observe(this) { viewAdapter.listView.notifyStyleChanged() }
 
         // Notify manually letter spacing changed for list view
         snapshotFlow { viewModel.state.settings.style.letterSpacing.value }.drop(1)
             .asLiveData()
-            .observe(this) { viewAdapter.listView.notifyDataSetChanged() }
+            .observe(this) { viewAdapter.listView.notifyStyleChanged() }
 
         // Notify manually selectable text changed for list view
         snapshotFlow { viewModel.state.settings.isTextSelectable.value }.drop(1)
             .asLiveData()
-            .observe(this) { viewAdapter.listView.notifyDataSetChanged() }
+            .observe(this) { viewAdapter.listView.notifyStyleChanged() }
 
         // Notify manual highlight changed for list view
         snapshotFlow { viewModel.state.settings.manualHighlight.highlightedItem.value }.drop(1)
             .asLiveData()
-            .observe(this) { viewAdapter.listView.notifyDataSetChanged() }
+            .observe(this) { viewAdapter.listView.onManualHighlightChanged(it) }
 
         // Notify typography style toggles changed for list view
         snapshotFlow {
@@ -363,7 +394,7 @@ class ReaderActivity : BaseActivity() {
             )
         }.drop(1)
             .asLiveData()
-            .observe(this) { viewAdapter.listView.notifyDataSetChanged() }
+            .observe(this) { viewAdapter.listView.notifyStyleChanged() }
 
         // Notify margins changed for list view
         snapshotFlow {
@@ -375,7 +406,7 @@ class ReaderActivity : BaseActivity() {
             )
         }.drop(1)
             .asLiveData()
-            .observe(this) { viewAdapter.listView.notifyDataSetChanged() }
+            .observe(this) { viewAdapter.listView.notifyStyleChanged() }
 
         // Set current screen to be kept bright always or not
         snapshotFlow { viewModel.state.settings.keepScreenOn.value }
@@ -537,24 +568,25 @@ class ReaderActivity : BaseActivity() {
             }
         }
 
-        viewBind.listView.setOnScrollListener(
-            object : AbsListView.OnScrollListener {
-                override fun onScroll(
-                    view: AbsListView?,
-                    firstVisibleItem: Int,
-                    visibleItemCount: Int,
-                    totalItemCount: Int
-                ) {
+        viewBind.listView.addOnScrollListener(
+            object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    val layoutManager = readerLayoutManager
+                    val firstVisibleItem = layoutManager.findFirstVisibleItemPosition()
+                    val lastPos = layoutManager.findLastVisibleItemPosition()
+                    val totalItemCount = viewAdapter.listView.itemCount
+
                     val firstChanged = firstVisibleItem != lastScrollFirstVisible
-                    val lastPos = firstVisibleItem + visibleItemCount - 1
                     val lastChanged = lastPos != lastScrollLastVisible
                     val countChanged = totalItemCount != lastScrollTotalCount
 
                     if (firstChanged || countChanged) {
                         lastScrollFirstVisible = firstVisibleItem
-                        updateCurrentReadingPosSavingState(
-                            firstVisibleItemIndex = viewAdapter.listView.fromPositionToIndex(firstVisibleItem)
-                        )
+                        if (firstVisibleItem != RecyclerView.NO_POSITION) {
+                            updateCurrentReadingPosSavingState(
+                                firstVisibleItemIndex = viewAdapter.listView.fromPositionToIndex(firstVisibleItem)
+                            )
+                        }
                     }
                     if (lastChanged || countChanged) {
                         lastScrollLastVisible = lastPos
@@ -564,24 +596,25 @@ class ReaderActivity : BaseActivity() {
                         lastScrollTotalCount = totalItemCount
                     }
                     // Only trigger chapter loading when the user is actually scrolling,
-                    // not during programmatic layout changes (e.g. after notifyDataSetChanged).
+                    // not during programmatic layout changes.
                     if (listIsScrolling) {
                         updateReadingState()
                     }
                 }
 
-                override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {
-                    listIsScrolling = scrollState != AbsListView.OnScrollListener.SCROLL_STATE_IDLE
-                    if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_TOUCH_SCROLL) {
+                override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                    listIsScrolling = newState != RecyclerView.SCROLL_STATE_IDLE
+                    if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
                         userHasScrolled = true
                     }
                     // When the user lifts their finger, snapshot exact pixel offset and load chapters.
                     if (!listIsScrolling) {
-                        updateCurrentReadingPosSavingState(
-                            firstVisibleItemIndex = viewAdapter.listView.fromPositionToIndex(
-                                viewBind.listView.firstVisiblePosition
+                        val firstPos = readerLayoutManager.findFirstVisibleItemPosition()
+                        if (firstPos != RecyclerView.NO_POSITION) {
+                            updateCurrentReadingPosSavingState(
+                                firstVisibleItemIndex = viewAdapter.listView.fromPositionToIndex(firstPos)
                             )
-                        )
+                        }
                         updateReadingState()
                     }
                 }
@@ -627,7 +660,7 @@ class ReaderActivity : BaseActivity() {
         setupSystemBarAppearance()
 
 
-        viewAdapter.listView.notifyDataSetChanged()
+        viewAdapter.listView.syncList()
         lifecycleScope.launch {
             delay(200)
             fadeInTextLiveData.postValue(true)
@@ -703,56 +736,72 @@ class ReaderActivity : BaseActivity() {
         )
         if (itemIndex == -1) return
         val itemPosition = viewAdapter.listView.fromIndexToPosition(itemIndex)
+        if (itemPosition == -1) return
         val newOffsetPx = 200.dpToPx(this)
-        viewAdapter.listView.notifyDataSetChanged()
-        viewBind.listView.smoothScrollToPositionFromTop(itemPosition, newOffsetPx, 500)
+        val smoothScroller = object : LinearSmoothScroller(this) {
+            override fun getVerticalSnapPreference(): Int = SNAP_TO_START
+
+            override fun calculateDtToFit(
+                viewStart: Int,
+                viewEnd: Int,
+                boxStart: Int,
+                boxEnd: Int,
+                snapPreference: Int,
+            ): Int = (boxStart + newOffsetPx) - viewStart
+
+            override fun calculateTimeForScrolling(dx: Int): Int =
+                super.calculateTimeForScrolling(dx).coerceAtMost(350)
+        }
+        smoothScroller.targetPosition = itemPosition
+        readerLayoutManager.startSmoothScroll(smoothScroller)
     }
 
     /**
      * Индекс первого ПОЛНОСТЬЮ видимого элемента списка, а не первого частично
      * срезанного сверху: если верхний ребёнок обрезан (top < paddingTop), берём
-     * следующий. Итерация по детям устойчива к флингу/оверскроллу, когда
-     * одновременно обрезано несколько верхних вью.
+     * следующий. Итерация по видимым позициям устойчива к флингу/оверскроллу,
+     * когда одновременно обрезано несколько верхних вью.
      */
     private fun getFirstFullyVisibleItemIndex(): Int {
-        val listView = viewBind.listView
-        if (listView.childCount == 0) {
-            return viewAdapter.listView.getFirstVisibleItemIndexGivenPosition(
-                listView.firstVisiblePosition
-            )
-        }
-        for (index in 0 until listView.childCount) {
-            val child = listView.getChildAt(index) ?: continue
-            if (child.top >= listView.paddingTop) {
+        val layoutManager = readerLayoutManager
+        val totalCount = viewAdapter.listView.itemCount
+        if (totalCount == 0) return -1
+        val firstPos = layoutManager.findFirstVisibleItemPosition()
+        if (firstPos == RecyclerView.NO_POSITION) return -1
+        val lastPos = layoutManager.findLastVisibleItemPosition()
+            .takeIf { it != RecyclerView.NO_POSITION }
+            ?: firstPos
+        val paddingTop = viewBind.listView.paddingTop
+        for (pos in firstPos..lastPos) {
+            val child = layoutManager.findViewByPosition(pos) ?: continue
+            if (child.top >= paddingTop) {
                 return viewAdapter.listView.getFirstVisibleItemIndexGivenPosition(
-                    (listView.firstVisiblePosition + index)
-                        .coerceAtMost(viewAdapter.listView.count - 1)
+                    pos.coerceAtMost(totalCount - 1)
                 )
             }
         }
-        // Все дети обрезаны сверху — крайний случай (оверскролл/загрузка),
-        // ограничиваемся нижней подложкой-границей.
+        // Все видимые элементы обрезаны сверху — крайний случай (оверскролл/длинный абзац),
+        // ограничиваемся последним видимым элементом.
         return viewAdapter.listView.getFirstVisibleItemIndexGivenPosition(
-            (listView.firstVisiblePosition + listView.childCount - 1)
-                .coerceAtMost(viewAdapter.listView.count - 1)
+            lastPos.coerceAtMost(totalCount - 1)
         )
     }
 
     private fun updateReadingState() {
-        val firstVisibleItem = viewBind.listView.firstVisiblePosition
-        val lastVisibleItem = viewBind.listView.lastVisiblePosition
-        val totalItemCount = viewAdapter.listView.count
-        val visibleItemCount =
-            if (totalItemCount == 0) 0 else (lastVisibleItem - firstVisibleItem + 1)
+        val firstVisibleItem = readerLayoutManager.findFirstVisibleItemPosition()
+        val lastVisibleItem = readerLayoutManager.findLastVisibleItemPosition()
+        val totalItemCount = viewAdapter.listView.itemCount
+        val hasVisibleItems = totalItemCount > 0 &&
+            firstVisibleItem != RecyclerView.NO_POSITION &&
+            lastVisibleItem != RecyclerView.NO_POSITION
 
-        val isTop = visibleItemCount != 0 && firstVisibleItem <= 1
-        val isBottom =
-            visibleItemCount != 0 && (firstVisibleItem + visibleItemCount) >= totalItemCount - 1
+        val isTop = hasVisibleItems && firstVisibleItem <= 1
+        val isBottom = hasVisibleItems && lastVisibleItem >= totalItemCount - 2
 
         when (viewModel.chaptersLoader.readerState) {
             ReaderState.IDLE -> {
                 // Загружаем следующую главу только если пользователь уже реально скроллил.
-                // Это предотвращает преждевременную загрузку при programmatic setSelectionFromTop
+                // Это предотвращает преждевременную загрузку при programmatic scrollToPositionWithOffset
                 // в начале сессии, когда список ещё короткий и isBottom сразу true.
                 if (isBottom && userHasScrolled) {
                     viewModel.chaptersLoader.tryLoadNext()
@@ -780,14 +829,15 @@ class ReaderActivity : BaseActivity() {
             chapterItemPosition = chapterItemPosition
         )
         val position = viewAdapter.listView.fromIndexToPosition(index)
-        if (index != -1) {
-            viewBind.listView.setSelectionFromTop(position, offset)
+        if (index != -1 && position != -1) {
+            readerLayoutManager.scrollToPositionWithOffset(position, offset)
         }
         fadeInTextLiveData.postValue(true)
     }
 
     private fun updateInfoView() {
-        val lastVisiblePosition = viewBind.listView.lastVisiblePosition
+        val lastVisiblePosition = readerLayoutManager.findLastVisibleItemPosition()
+        if (lastVisiblePosition == RecyclerView.NO_POSITION) return
         val itemIndex = viewAdapter.listView.fromPositionToIndex(lastVisiblePosition)
         viewModel.updateInfoViewTo(itemIndex, userHasScrolled = userHasScrolled)
     }
@@ -802,7 +852,7 @@ class ReaderActivity : BaseActivity() {
                 val speedPx = appPreferences.READER_AUTOSCROLL_SPEED.value * density
                 val (pixels, newTotal) = accumulatedPixels(speedPx, FRAME_DELTA_MS, totalPixels)
                 totalPixels = newTotal
-                if (pixels != 0) viewBind.listView.scrollListBy(pixels)
+                if (pixels != 0) viewBind.listView.scrollBy(0, pixels)
                 // Граница главы: скроллить дальше некуда — догружаем следующую главу,
                 // чтобы автопрокрутка могла продолжиться. tryLoadNext @Synchronized
                 // с внутренним queue-guard — безопасен при вызове на каждый тик.
@@ -817,11 +867,12 @@ class ReaderActivity : BaseActivity() {
     override fun onPause() {
         // Автопрокрутка не должна двигать список, пока Activity не на экране.
         autoScrollPaused = true
-        updateCurrentReadingPosSavingState(
-            firstVisibleItemIndex = viewAdapter.listView.fromPositionToIndex(
-                viewBind.listView.firstVisiblePosition
+        val firstVisiblePos = readerLayoutManager.findFirstVisibleItemPosition()
+        if (firstVisiblePos != RecyclerView.NO_POSITION) {
+            updateCurrentReadingPosSavingState(
+                firstVisibleItemIndex = viewAdapter.listView.fromPositionToIndex(firstVisiblePos)
             )
-        )
+        }
         // Explicitly save to database when app pauses
         viewModel.saveCurrentReadingPosition()
         super.onPause()
@@ -836,7 +887,7 @@ class ReaderActivity : BaseActivity() {
         }
 
         // Сброс текущего флага — семантика поля: каждый возврат в приложение снова
-        // разрешает реальный жест (TOUCH_SCROLL) как триггер догрузки глав.
+        // разрешает реальный жест (SCROLL_STATE_DRAGGING) как триггер догрузки глав.
         userHasScrolled = false
 
         if (viewModel.chaptersLoader.hasLoadingError) {
@@ -845,11 +896,12 @@ class ReaderActivity : BaseActivity() {
     }
 
     private fun reloadReaderSavingPosition() {
-        updateCurrentReadingPosSavingState(
-            firstVisibleItemIndex = viewAdapter.listView.fromPositionToIndex(
-                viewBind.listView.firstVisiblePosition
+        val firstVisiblePos = readerLayoutManager.findFirstVisibleItemPosition()
+        if (firstVisiblePos != RecyclerView.NO_POSITION) {
+            updateCurrentReadingPosSavingState(
+                firstVisibleItemIndex = viewAdapter.listView.fromPositionToIndex(firstVisiblePos)
             )
-        )
+        }
         viewModel.reloadReader()
     }
 
@@ -857,7 +909,11 @@ class ReaderActivity : BaseActivity() {
         val item = viewModel.items.getOrNull(firstVisibleItemIndex) ?: return
         if (item !is ReaderItem.Position) return
 
-        val offset = viewBind.listView.getChildAt(0)?.let { it.top - viewBind.listView.paddingTop } ?: 0
+        val firstPos = readerLayoutManager.findFirstVisibleItemPosition()
+        val offset = if (firstPos != RecyclerView.NO_POSITION) {
+            readerLayoutManager.findViewByPosition(firstPos)
+                ?.let { it.top - viewBind.listView.paddingTop } ?: 0
+        } else 0
         viewModel.readingCurrentChapter = ChapterState(
             chapterUrl = item.chapterUrl,
             chapterItemPosition = item.chapterItemPosition,

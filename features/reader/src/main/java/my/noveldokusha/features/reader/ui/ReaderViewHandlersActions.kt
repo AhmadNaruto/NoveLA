@@ -1,6 +1,5 @@
 package my.noveldokusha.features.reader.ui
 
-import android.widget.ListView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import my.noveldokusha.features.reader.domain.InitialPositionChapter
@@ -40,6 +39,12 @@ internal class ReaderViewHandlersActions @Inject constructor() {
         }
     }
 
+    suspend fun doMaintainPruneScroll(removedCountFront: Int, fn: suspend () -> Unit) {
+        withContext(Dispatchers.Main.immediate) {
+            maintainPruneScroll?.invoke(removedCountFront, fn) ?: fn()
+        }
+    }
+
     @Volatile
     var forceUpdateListViewState: (suspend () -> Unit)? = null
 
@@ -59,7 +64,7 @@ internal class ReaderViewHandlersActions @Inject constructor() {
     var introScrollToCurrentChapter: Boolean = false
 
     @Volatile
-    var listView: ListView? = null
+    var maintainPruneScroll: (suspend (removedCountFront: Int, fn: suspend () -> Unit) -> Unit)? = null
 
     fun invalidate() {
         forceUpdateListViewState = null
@@ -67,6 +72,6 @@ internal class ReaderViewHandlersActions @Inject constructor() {
         maintainStartPosition = null
         setInitialPosition = null
         showInvalidChapterDialog = null
-        listView = null
+        maintainPruneScroll = null
     }
 }
