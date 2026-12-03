@@ -2,6 +2,7 @@ package my.noveldokusha.features.reader
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import timber.log.Timber
 import android.view.MotionEvent
