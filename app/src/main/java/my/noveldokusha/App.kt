@@ -71,6 +71,19 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
             android.util.Log.e("NOVELA_CRASH", text)
             appendStartupLog("CRASH: ${throwable.javaClass.name}: ${throwable.message}")
 
+            // 0. App-private crash logs (never blocked by Scoped Storage)
+            try {
+                appContext?.let { ctx ->
+                    File(ctx.filesDir, "logs/novela_crash.txt").apply {
+                        parentFile?.mkdirs()
+                        writeText(text)
+                    }
+                    ctx.getExternalFilesDir(null)?.let { extDir ->
+                        File(extDir, "novela_crash.txt").writeText(text)
+                    }
+                }
+            } catch (_: Throwable) {}
+
             // 1. Direct file write to /sdcard/Download
             try {
                 java.io.File("/sdcard/Download/novela_crash.txt").writeText(text)

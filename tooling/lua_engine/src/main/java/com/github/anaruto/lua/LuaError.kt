@@ -5,7 +5,7 @@ package com.github.anaruto.lua
  *
  * Compatible with LuaJ's `LuaError` semantics while maintaining inheritance from [LuaException].
  */
-open class LuaError(
+open class LuaError @JvmOverloads constructor(
     message: String,
     cause: Throwable? = null
 ) : LuaException(message, cause)

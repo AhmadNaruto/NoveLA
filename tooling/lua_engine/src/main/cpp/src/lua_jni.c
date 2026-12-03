@@ -441,8 +441,19 @@ static int jni_callback_dispatcher(lua_State *L) {
         (*env)->DeleteLocalRef(env, val);
     }
 
-    jobject varargsIn = (*env)->CallStaticObjectMethod(env, g_class_Varargs, g_mid_Varargs_of, argsArray);
+    jobject varargsIn = (g_mid_Varargs_of != NULL)
+        ? (*env)->CallStaticObjectMethod(env, g_class_Varargs, g_mid_Varargs_of, argsArray)
+        : NULL;
     (*env)->DeleteLocalRef(env, argsArray);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        varargsIn = NULL;
+    }
+    if (varargsIn == NULL || g_mid_LuaFunction_invoke == NULL) {
+        if (varargsIn) (*env)->DeleteLocalRef(env, varargsIn);
+        if (should_detach) (*g_vm)->DetachCurrentThread(g_vm);
+        return luaL_error(L, "JNI callback invocation unavailable");
+    }
 
     jobject varargsOut = (*env)->CallObjectMethod(env, callback, g_mid_LuaFunction_invoke, varargsIn);
     (*env)->DeleteLocalRef(env, varargsIn);
@@ -477,7 +488,13 @@ static int jni_callback_dispatcher(lua_State *L) {
 
     int resultCount = 0;
     if (varargsOut != NULL) {
-        jobjectArray resArray = (jobjectArray)(*env)->CallObjectMethod(env, varargsOut, g_mid_Varargs_toArray);
+        jobjectArray resArray = (g_mid_Varargs_toArray != NULL)
+            ? (jobjectArray)(*env)->CallObjectMethod(env, varargsOut, g_mid_Varargs_toArray)
+            : NULL;
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            resArray = NULL;
+        }
         if (resArray != NULL) {
             jsize len = (*env)->GetArrayLength(env, resArray);
             for (jsize i = 0; i < len; i++) {
@@ -581,6 +598,55 @@ static void install_crash_handlers(void) {
 }
 #endif
 
+static int jni_lookup_failed(JNIEnv *env, const void *ptr, const char *kind, const char *name, const char *sig) {
+    if ((*env)->ExceptionCheck(env) || ptr == NULL) {
+        (*env)->ExceptionClear(env);
+#ifdef __ANDROID__
+        __android_log_print(ANDROID_LOG_ERROR, "NOVELA_LUA_JNI", "%s failed: %s %s", kind, name, sig);
+#else
+        (void)kind; (void)name; (void)sig;
+#endif
+        return 1;
+    }
+    return 0;
+}
+
+static jclass safe_find_global_class(JNIEnv *env, const char *name) {
+    jclass localCls = (*env)->FindClass(env, name);
+    if (jni_lookup_failed(env, localCls, "FindClass", name, "")) {
+        log_jni("JNI_OnLoad: FindClass failed");
+        if (localCls) (*env)->DeleteLocalRef(env, localCls);
+        return NULL;
+    }
+    jclass globalCls = (jclass)(*env)->NewGlobalRef(env, localCls);
+    (*env)->DeleteLocalRef(env, localCls);
+    return globalCls;
+}
+
+static jmethodID safe_get_method_id(JNIEnv *env, jclass cls, const char *name, const char *sig) {
+    if (cls == NULL) return NULL;
+    jmethodID mid = (*env)->GetMethodID(env, cls, name, sig);
+    return jni_lookup_failed(env, mid, "GetMethodID", name, sig) ? NULL : mid;
+}
+
+static jmethodID safe_get_static_method_id(JNIEnv *env, jclass cls, const char *name, const char *sig) {
+    if (cls == NULL) return NULL;
+    jmethodID mid = (*env)->GetStaticMethodID(env, cls, name, sig);
+    return jni_lookup_failed(env, mid, "GetStaticMethodID", name, sig) ? NULL : mid;
+}
+
+static jfieldID safe_get_field_id(JNIEnv *env, jclass cls, const char *name, const char *sig) {
+    if (cls == NULL) return NULL;
+    jfieldID fid = (*env)->GetFieldID(env, cls, name, sig);
+    return jni_lookup_failed(env, fid, "GetFieldID", name, sig) ? NULL : fid;
+}
+
+static jfieldID safe_get_static_field_id(JNIEnv *env, jclass cls, const char *name, const char *sig) {
+    if (cls == NULL) return NULL;
+    jfieldID fid = (*env)->GetStaticFieldID(env, cls, name, sig);
+    return jni_lookup_failed(env, fid, "GetStaticFieldID", name, sig) ? NULL : fid;
+}
+
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     (void)reserved;
 #ifndef NDEBUG
@@ -594,94 +660,24 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
         return JNI_ERR;
     }
 
-    jclass local_LuaValue = (*env)->FindClass(env, "com/github/anaruto/lua/LuaValue");
-    if (local_LuaValue == NULL) {
-        log_jni("JNI_OnLoad: FindClass com/github/anaruto/lua/LuaValue failed!");
-        return JNI_ERR;
-    }
-    g_class_LuaValue = (jclass)(*env)->NewGlobalRef(env, local_LuaValue);
-    (*env)->DeleteLocalRef(env, local_LuaValue);
+    g_class_LuaValue = safe_find_global_class(env, "com/github/anaruto/lua/LuaValue");
+    g_class_LuaNil = safe_find_global_class(env, "com/github/anaruto/lua/LuaNil");
+    g_class_LuaBoolean = safe_find_global_class(env, "com/github/anaruto/lua/LuaBoolean");
+    g_class_LuaInteger = safe_find_global_class(env, "com/github/anaruto/lua/LuaInteger");
+    g_class_LuaDouble = safe_find_global_class(env, "com/github/anaruto/lua/LuaDouble");
+    g_class_LuaString = safe_find_global_class(env, "com/github/anaruto/lua/LuaString");
+    g_class_LuaTable = safe_find_global_class(env, "com/github/anaruto/lua/LuaTable");
+    g_class_NativeLuaTable = safe_find_global_class(env, "com/github/anaruto/lua/NativeLuaTable");
+    g_class_LuaFunction = safe_find_global_class(env, "com/github/anaruto/lua/LuaFunction");
+    g_class_LuaUserdata = safe_find_global_class(env, "com/github/anaruto/lua/LuaUserdata");
+    g_class_NativeLuaFunction = safe_find_global_class(env, "com/github/anaruto/lua/NativeLuaFunction");
+    g_class_Varargs = safe_find_global_class(env, "com/github/anaruto/lua/Varargs");
+    g_class_LuaError = safe_find_global_class(env, "com/github/anaruto/lua/LuaError");
+    g_class_String = safe_find_global_class(env, "java/lang/String");
 
-    jclass local_LuaNil = (*env)->FindClass(env, "com/github/anaruto/lua/LuaNil");
-    if (local_LuaNil != NULL) {
-        g_class_LuaNil = (jclass)(*env)->NewGlobalRef(env, local_LuaNil);
-        (*env)->DeleteLocalRef(env, local_LuaNil);
-    }
-
-    jclass local_LuaBoolean = (*env)->FindClass(env, "com/github/anaruto/lua/LuaBoolean");
-    if (local_LuaBoolean != NULL) {
-        g_class_LuaBoolean = (jclass)(*env)->NewGlobalRef(env, local_LuaBoolean);
-        (*env)->DeleteLocalRef(env, local_LuaBoolean);
-    }
-
-    jclass local_LuaInteger = (*env)->FindClass(env, "com/github/anaruto/lua/LuaInteger");
-    if (local_LuaInteger != NULL) {
-        g_class_LuaInteger = (jclass)(*env)->NewGlobalRef(env, local_LuaInteger);
-        (*env)->DeleteLocalRef(env, local_LuaInteger);
-    }
-
-    jclass local_LuaDouble = (*env)->FindClass(env, "com/github/anaruto/lua/LuaDouble");
-    if (local_LuaDouble != NULL) {
-        g_class_LuaDouble = (jclass)(*env)->NewGlobalRef(env, local_LuaDouble);
-        (*env)->DeleteLocalRef(env, local_LuaDouble);
-    }
-
-    jclass local_LuaString = (*env)->FindClass(env, "com/github/anaruto/lua/LuaString");
-    if (local_LuaString != NULL) {
-        g_class_LuaString = (jclass)(*env)->NewGlobalRef(env, local_LuaString);
-        (*env)->DeleteLocalRef(env, local_LuaString);
-    }
-
-    jclass local_LuaTable = (*env)->FindClass(env, "com/github/anaruto/lua/LuaTable");
-    if (local_LuaTable != NULL) {
-        g_class_LuaTable = (jclass)(*env)->NewGlobalRef(env, local_LuaTable);
-        (*env)->DeleteLocalRef(env, local_LuaTable);
-    }
-
-    jclass local_NativeLuaTable = (*env)->FindClass(env, "com/github/anaruto/lua/NativeLuaTable");
-    if (local_NativeLuaTable != NULL) {
-        g_class_NativeLuaTable = (jclass)(*env)->NewGlobalRef(env, local_NativeLuaTable);
-        (*env)->DeleteLocalRef(env, local_NativeLuaTable);
-    }
-
-    jclass local_LuaFunction = (*env)->FindClass(env, "com/github/anaruto/lua/LuaFunction");
-    if (local_LuaFunction != NULL) {
-        g_class_LuaFunction = (jclass)(*env)->NewGlobalRef(env, local_LuaFunction);
-        (*env)->DeleteLocalRef(env, local_LuaFunction);
-    }
-
-    jclass local_LuaUserdata = (*env)->FindClass(env, "com/github/anaruto/lua/LuaUserdata");
-    if (local_LuaUserdata != NULL) {
-        g_class_LuaUserdata = (jclass)(*env)->NewGlobalRef(env, local_LuaUserdata);
-        (*env)->DeleteLocalRef(env, local_LuaUserdata);
-    }
-
-    jclass local_NativeLuaFunction = (*env)->FindClass(env, "com/github/anaruto/lua/NativeLuaFunction");
-    if (local_NativeLuaFunction != NULL) {
-        g_class_NativeLuaFunction = (jclass)(*env)->NewGlobalRef(env, local_NativeLuaFunction);
-        (*env)->DeleteLocalRef(env, local_NativeLuaFunction);
-    }
-
-    jclass local_Varargs = (*env)->FindClass(env, "com/github/anaruto/lua/Varargs");
-    if (local_Varargs != NULL) {
-        g_class_Varargs = (jclass)(*env)->NewGlobalRef(env, local_Varargs);
-        (*env)->DeleteLocalRef(env, local_Varargs);
-    }
-
-    jclass local_LuaError = (*env)->FindClass(env, "com/github/anaruto/lua/LuaError");
-    if (local_LuaError != NULL) {
-        g_class_LuaError = (jclass)(*env)->NewGlobalRef(env, local_LuaError);
-        g_mid_LuaError_init = (*env)->GetMethodID(env, local_LuaError, "<init>", "(Ljava/lang/String;)V");
-        (*env)->DeleteLocalRef(env, local_LuaError);
-    }
-
-    jclass local_String = (*env)->FindClass(env, "java/lang/String");
-    if (local_String != NULL) {
-        g_class_String = (jclass)(*env)->NewGlobalRef(env, local_String);
-        g_mid_String_init_bytes = (*env)->GetMethodID(env, local_String, "<init>", "([BLjava/lang/String;)V");
-        g_mid_String_getBytes_charset = (*env)->GetMethodID(env, local_String, "getBytes", "(Ljava/lang/String;)[B");
-        (*env)->DeleteLocalRef(env, local_String);
-    }
+    g_mid_LuaError_init = safe_get_method_id(env, g_class_LuaError, "<init>", "(Ljava/lang/String;)V");
+    g_mid_String_init_bytes = safe_get_method_id(env, g_class_String, "<init>", "([BLjava/lang/String;)V");
+    g_mid_String_getBytes_charset = safe_get_method_id(env, g_class_String, "getBytes", "(Ljava/lang/String;)[B");
 
     jstring local_utf8 = (*env)->NewStringUTF(env, "UTF-8");
     if (local_utf8 != NULL) {
@@ -689,64 +685,42 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
         (*env)->DeleteLocalRef(env, local_utf8);
     }
 
-    // Cache field IDs
-    g_fid_NIL = (*env)->GetStaticFieldID(env, g_class_LuaValue, "NIL", "Lcom/github/anaruto/lua/LuaNil;");
-    g_fid_TRUE = (*env)->GetStaticFieldID(env, g_class_LuaValue, "TRUE", "Lcom/github/anaruto/lua/LuaBoolean;");
-    g_fid_FALSE = (*env)->GetStaticFieldID(env, g_class_LuaValue, "FALSE", "Lcom/github/anaruto/lua/LuaBoolean;");
+    g_fid_NIL = safe_get_static_field_id(env, g_class_LuaValue, "NIL", "Lcom/github/anaruto/lua/LuaNil;");
+    g_fid_TRUE = safe_get_static_field_id(env, g_class_LuaValue, "TRUE", "Lcom/github/anaruto/lua/LuaBoolean;");
+    g_fid_FALSE = safe_get_static_field_id(env, g_class_LuaValue, "FALSE", "Lcom/github/anaruto/lua/LuaBoolean;");
 
-    // Cache method IDs
-    if (g_class_LuaInteger != NULL) {
-        g_mid_valueOf_long = (*env)->GetStaticMethodID(env, g_class_LuaInteger, "valueOf", "(J)Lcom/github/anaruto/lua/LuaInteger;");
-        g_mid_LuaInteger_longValue = (*env)->GetMethodID(env, g_class_LuaInteger, "longValue", "()J");
-    }
-    if (g_class_LuaDouble != NULL) {
-        g_mid_valueOf_double = (*env)->GetStaticMethodID(env, g_class_LuaDouble, "valueOf", "(D)Lcom/github/anaruto/lua/LuaDouble;");
-        g_mid_LuaDouble_doubleValue = (*env)->GetMethodID(env, g_class_LuaDouble, "doubleValue", "()D");
-    }
-    if (g_class_LuaString != NULL) {
-        g_mid_valueOf_string = (*env)->GetStaticMethodID(env, g_class_LuaString, "valueOf", "(Ljava/lang/String;)Lcom/github/anaruto/lua/LuaString;");
-        g_mid_LuaString_fromNativeBytes = (*env)->GetStaticMethodID(env, g_class_LuaString, "fromNativeBytes", "([B)Lcom/github/anaruto/lua/LuaString;");
-        g_mid_LuaString_toUtf8Bytes = (*env)->GetMethodID(env, g_class_LuaString, "toUtf8Bytes", "()[B");
-    }
-    if (g_class_LuaBoolean != NULL) {
-        g_mid_LuaBoolean_booleanValue = (*env)->GetMethodID(env, g_class_LuaBoolean, "booleanValue", "()Z");
-    }
-    if (g_class_LuaValue != NULL) {
-        g_mid_LuaValue_tojstring = (*env)->GetMethodID(env, g_class_LuaValue, "tojstring", "()Ljava/lang/String;");
-    }
+    g_mid_valueOf_long = safe_get_static_method_id(env, g_class_LuaInteger, "valueOf", "(J)Lcom/github/anaruto/lua/LuaInteger;");
+    g_mid_LuaInteger_longValue = safe_get_method_id(env, g_class_LuaInteger, "longValue", "()J");
+    g_mid_valueOf_double = safe_get_static_method_id(env, g_class_LuaDouble, "valueOf", "(D)Lcom/github/anaruto/lua/LuaDouble;");
+    g_mid_LuaDouble_doubleValue = safe_get_method_id(env, g_class_LuaDouble, "doubleValue", "()D");
+    g_mid_valueOf_string = safe_get_static_method_id(env, g_class_LuaString, "valueOf", "(Ljava/lang/String;)Lcom/github/anaruto/lua/LuaString;");
+    g_mid_LuaString_fromNativeBytes = safe_get_static_method_id(env, g_class_LuaString, "fromNativeBytes", "([B)Lcom/github/anaruto/lua/LuaString;");
+    g_mid_LuaString_toUtf8Bytes = safe_get_method_id(env, g_class_LuaString, "toUtf8Bytes", "()[B");
+    g_mid_LuaBoolean_booleanValue = safe_get_method_id(env, g_class_LuaBoolean, "booleanValue", "()Z");
+    g_mid_LuaValue_tojstring = safe_get_method_id(env, g_class_LuaValue, "tojstring", "()Ljava/lang/String;");
+    g_mid_LuaTable_keysArray = safe_get_method_id(env, g_class_LuaTable, "keysArray", "()[Lcom/github/anaruto/lua/LuaValue;");
+    g_mid_LuaTable_get = safe_get_method_id(env, g_class_LuaTable, "get", "(Lcom/github/anaruto/lua/LuaValue;)Lcom/github/anaruto/lua/LuaValue;");
+    g_mid_NativeLuaTable_init = safe_get_method_id(env, g_class_NativeLuaTable, "<init>", "(JI)V");
+    g_fid_NativeLuaTable_ref = safe_get_field_id(env, g_class_NativeLuaTable, "ref", "I");
+    g_mid_LuaUserdata_init = safe_get_method_id(env, g_class_LuaUserdata, "<init>", "(Ljava/lang/Object;)V");
+    g_fid_LuaUserdata_m_instance = safe_get_field_id(env, g_class_LuaUserdata, "m_instance", "Ljava/lang/Object;");
+    g_mid_NativeLuaFunction_init = safe_get_method_id(env, g_class_NativeLuaFunction, "<init>", "(JI)V");
+    g_fid_NativeLuaFunction_ref = safe_get_field_id(env, g_class_NativeLuaFunction, "ref", "I");
+    g_mid_LuaFunction_invoke = safe_get_method_id(env, g_class_LuaFunction, "invoke", "(Lcom/github/anaruto/lua/Varargs;)Lcom/github/anaruto/lua/Varargs;");
+    g_mid_Varargs_of = safe_get_static_method_id(env, g_class_Varargs, "of", "([Lcom/github/anaruto/lua/LuaValue;)Lcom/github/anaruto/lua/Varargs;");
+    g_mid_Varargs_toArray = safe_get_method_id(env, g_class_Varargs, "toArray", "()[Lcom/github/anaruto/lua/LuaValue;");
 
-    if (g_class_LuaTable != NULL) {
-        g_mid_LuaTable_keysArray = (*env)->GetMethodID(env, g_class_LuaTable, "keysArray", "()[Lcom/github/anaruto/lua/LuaValue;");
-        g_mid_LuaTable_get = (*env)->GetMethodID(env, g_class_LuaTable, "get", "(Lcom/github/anaruto/lua/LuaValue;)Lcom/github/anaruto/lua/LuaValue;");
-    }
-
-    if (g_class_NativeLuaTable != NULL) {
-        g_mid_NativeLuaTable_init = (*env)->GetMethodID(env, g_class_NativeLuaTable, "<init>", "(JI)V");
-        g_fid_NativeLuaTable_ref = (*env)->GetFieldID(env, g_class_NativeLuaTable, "ref", "I");
-    }
-
-    if (g_class_LuaUserdata != NULL) {
-        g_mid_LuaUserdata_init = (*env)->GetMethodID(env, g_class_LuaUserdata, "<init>", "(Ljava/lang/Object;)V");
-        g_fid_LuaUserdata_m_instance = (*env)->GetFieldID(env, g_class_LuaUserdata, "m_instance", "Ljava/lang/Object;");
-    }
-
-    if (g_class_NativeLuaFunction != NULL) {
-        g_mid_NativeLuaFunction_init = (*env)->GetMethodID(env, g_class_NativeLuaFunction, "<init>", "(JI)V");
-        g_fid_NativeLuaFunction_ref = (*env)->GetFieldID(env, g_class_NativeLuaFunction, "ref", "I");
-    }
-
-    if (g_class_LuaFunction != NULL) {
-        g_mid_LuaFunction_invoke = (*env)->GetMethodID(env, g_class_LuaFunction, "invoke", "(Lcom/github/anaruto/lua/Varargs;)Lcom/github/anaruto/lua/Varargs;");
-    }
-
-    if (g_class_Varargs != NULL) {
-        g_mid_Varargs_of = (*env)->GetStaticMethodID(env, g_class_Varargs, "of", "([Lcom/github/anaruto/lua/LuaValue;)Lcom/github/anaruto/lua/Varargs;");
-        g_mid_Varargs_toArray = (*env)->GetMethodID(env, g_class_Varargs, "toArray", "()[Lcom/github/anaruto/lua/LuaValue;");
-    }
-
-    if ((*env)->ExceptionCheck(env)) {
-        log_jni("WARNING: Exception occurred during JNI_OnLoad, clearing...");
-        (*env)->ExceptionClear(env);
+    if (g_class_LuaValue == NULL || g_fid_NIL == NULL || g_fid_TRUE == NULL || g_fid_FALSE == NULL ||
+        g_mid_LuaValue_tojstring == NULL || g_mid_valueOf_long == NULL || g_mid_LuaInteger_longValue == NULL ||
+        g_mid_valueOf_double == NULL || g_mid_LuaDouble_doubleValue == NULL ||
+        g_mid_valueOf_string == NULL || g_mid_LuaString_fromNativeBytes == NULL || g_mid_LuaString_toUtf8Bytes == NULL ||
+        g_mid_LuaBoolean_booleanValue == NULL || g_mid_LuaTable_keysArray == NULL || g_mid_LuaTable_get == NULL ||
+        g_mid_NativeLuaTable_init == NULL || g_fid_NativeLuaTable_ref == NULL ||
+        g_mid_NativeLuaFunction_init == NULL || g_fid_NativeLuaFunction_ref == NULL ||
+        g_mid_LuaFunction_invoke == NULL || g_mid_Varargs_of == NULL || g_mid_Varargs_toArray == NULL ||
+        g_class_LuaError == NULL || g_mid_LuaError_init == NULL || g_str_utf8 == NULL) {
+        log_jni("JNI_OnLoad: required JNI class/method/field lookup failed");
+        return JNI_ERR;
     }
 
     log_jni("JNI_OnLoad completed successfully");

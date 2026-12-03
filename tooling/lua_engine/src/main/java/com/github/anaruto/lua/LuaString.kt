@@ -38,7 +38,8 @@ class LuaString private constructor(
         fun valueOf(bytes: ByteArray): LuaString = fromBytes(bytes)
 
         @JvmStatic
-        internal fun fromNativeBytes(bytes: ByteArray): LuaString = LuaString(bytes, null)
+        @JvmName("fromNativeBytes")
+        fun fromNativeBytes(bytes: ByteArray): LuaString = LuaString(bytes, null)
     }
 
     /** Returns the underlying UTF-8 / raw byte slice for JNI marshaling without extra copying. */
