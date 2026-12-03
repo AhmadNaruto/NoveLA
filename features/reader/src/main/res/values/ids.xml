@@ -2,4 +2,8 @@
 <resources>
     <item name="reader_orig_color" type="id"/>
     <item name="reader_orig_selectability" type="id"/>
+    <item name="reader_tv_style_state" type="id"/>
+    <item name="reader_image_model" type="id"/>
+    <item name="reader_image_proxy_tried" type="id"/>
+    <item name="reader_image_failed" type="id"/>
 </resources>

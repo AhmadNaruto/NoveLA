@@ -2,14 +2,17 @@ package my.noveldokusha.features.reader.tools
 
 import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import my.noveldokusha.core.isImage
+import my.noveldokusha.core.isCoverValid
 import java.io.File
 
 internal class BackgroundImageLoader(
@@ -47,10 +50,14 @@ internal class BackgroundImageLoader(
                 lower.endsWith(".png") || lower.endsWith(".gif") || lower.endsWith(".webp")
         }
 
-        /** Единый резолвер файла импортированной фоновой картинки. */
+        private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        @Volatile
+        private var availableBackgroundsByName: Map<String, File> = emptyMap()
+
+        /** Единый резолвер файла импортированной фоновой картинки из памяти (без disk I/O на Main). */
         internal fun resolveFile(name: String): File? {
             val fileName = parsePrefValue(name) ?: return null
-            return File(backgroundsDir(), fileName).takeIf { it.exists() }
+            return availableBackgroundsByName[fileName]
         }
 
         /** Директория импортированных фоновых картинок. */
@@ -62,18 +69,21 @@ internal class BackgroundImageLoader(
                 .filter { it.isFile }
                 .sortedBy { it.name }
 
-        /** Обновляет реактивный список после импорта/удаления/старта. */
-        private fun refreshAvailableBackgrounds() {
-            availableBackgrounds.value = scanImported()
+        /** Сканирует директорию на IO и обновляет реактивный список и lookup-карту. */
+        private suspend fun refreshAvailableBackgroundsAsync() {
+            val files = withContext(Dispatchers.IO) { scanImported() }
+            val byName = files.associateBy { it.name }
+            withContext(Dispatchers.Main.immediate) {
+                availableBackgroundsByName = byName
+                availableBackgrounds.value = files
+            }
         }
 
-        /** Инициализирует статический appContext и сканирует backgroundsDir при первой конструкции. */
+        /** Инициализирует статический appContext и запускает фоновое сканирование backgroundsDir. */
         private fun initAppContext(context: Context) {
             if (!::appContext.isInitialized) {
                 appContext = context.applicationContext
-                // Первая конструкция (ReaderActivity) сканирует backgroundsDir: после рестарта
-                // процесса импортированные фоновые картинки снова видны в UI.
-                refreshAvailableBackgrounds()
+                ioScope.launch { refreshAvailableBackgroundsAsync() }
             }
         }
 
@@ -90,23 +100,15 @@ internal class BackgroundImageLoader(
         initAppContext(context)
     }
 
-    /** Импортирует фоновую картинку из content-URI: копирует файл, валидирует, обновляет список. */
-    suspend fun importBackgroundImage(uri: Uri): Result<Unit> {
+    /** Импортирует фоновую картинку из content-URI: потоково копирует файл, валидирует и возвращает имя файла. */
+    suspend fun importBackgroundImage(uri: Uri): Result<String> {
         // Копирование и валидация — на IO; обновление списка — на Main после завершения.
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                val rawName = context.contentResolver.query(uri, null, null, null, null)
-                    ?.use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            if (idx >= 0) cursor.getString(idx) else null
-                        } else null
-                    }
-                    ?: uri.lastPathSegment
-                    ?: "image"
+                val rawName = queryUriDisplayName(context, uri, fallback = "image")
 
                 var fileName = sanitizeFileName(rawName)
-                // Расширение — рекомендательное: реальный гейт — isImage ниже.
+                // Расширение — рекомендательное: реальный гейт — isCoverValid ниже.
                 if (!isValidImageExtension(fileName)) fileName += ".png"
 
                 // Запись+валидация под общим мьютексом: коллизия санитизированных имён
@@ -115,39 +117,41 @@ internal class BackgroundImageLoader(
                     val dir = backgroundsDir().apply { mkdirs() }
                     val file = File(dir, fileName)
 
-                    val input = context.contentResolver.openInputStream(uri)
-                        ?: return@runCatching error("Не удалось открыть поток для $uri")
-                    input.use { stream ->
-                        val bytes = stream.readBytes()
-                        if (bytes.size > MAX_IMPORT_BYTES) {
-                            file.delete()
-                            return@runCatching error("Файл превышает лимит ${MAX_IMPORT_BYTES} байт")
-                        }
-                        file.outputStream().use { it.write(bytes) }
+                    when (copyUriStreamWithLimit(context, uri, file, MAX_IMPORT_BYTES)) {
+                        CopyStreamResult.Success -> Unit
+                        CopyStreamResult.OpenFailed ->
+                            return@runCatching error("Не удалось открыть поток для $uri")
+                        CopyStreamResult.SizeExceeded ->
+                            return@runCatching error("Файл превышает лимит $MAX_IMPORT_BYTES байт")
                     }
 
-                    // Валидация магическими байтами: повреждённый/не-картинка файл удаляем и сообщаем об ошибке.
-                    val imageBytes = file.readBytes()
-                    if (!isImage(imageBytes)) {
+                    // Валидация по заголовку (16 байт): не грузим весь файл в кучу.
+                    if (!isCoverValid(file)) {
                         file.delete()
                         return@runCatching error("Файл не является картинкой: $fileName")
                     }
 
-                    Unit
+                    fileName
                 }
             }
         }
-        if (result.isSuccess) refreshAvailableBackgrounds()
+        if (result.isSuccess) refreshAvailableBackgroundsAsync()
         return result
     }
 
-    /** Удаляет импортированную фоновую картинку; префы-заглушки не трогает. */
-    fun deleteBackground(value: String): Boolean {
+    /** Удаляет импортированную фоновую картинку на IO; префы-заглушки не трогает. */
+    suspend fun deleteBackground(value: String): Boolean {
         if (!isImported(value)) return false
         val fileName = parsePrefValue(value) ?: return false
-        val file = File(backgroundsDir(), fileName)
-        val deleted = file.delete() || !file.exists()
-        if (deleted) refreshAvailableBackgrounds()
+        val deleted = withContext(Dispatchers.IO + NonCancellable) {
+            val file = File(backgroundsDir(), fileName)
+            file.delete() || !file.exists()
+        }
+        if (deleted) {
+            withContext(NonCancellable) {
+                refreshAvailableBackgroundsAsync()
+            }
+        }
         return deleted
     }
 }

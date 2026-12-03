@@ -22,7 +22,6 @@ import my.noveldokusha.features.reader.domain.InitialPositionChapter
 import my.noveldokusha.features.reader.domain.ReaderItem
 import my.noveldokusha.features.reader.domain.ReaderState
 import my.noveldokusha.features.reader.domain.ReadingChapterPosStats
-import my.noveldokusha.features.reader.domain.indexOfReaderItem
 import my.noveldokusha.features.reader.tools.ResolveResult
 import my.noveldokusha.features.reader.tools.SentenceSplitter
 import my.noveldokusha.features.reader.tools.applyUserRegexRules
@@ -69,9 +68,9 @@ internal class ReaderChaptersLoader(
     }
 
     val chaptersStats = mutableMapOf<ChapterUrl, ChapterStats>()
-    // Paragraph-level items per chapter (list as inserted, before sentence expansion).
-    // Used to remap a saved reading position when the split setting has changed.
-    private val paragraphStructureByUrl = mutableMapOf<ChapterUrl, List<ReaderItem>>()
+    // Compact split slot counts per paragraph-level item (instead of keeping duplicated
+    // ReaderItem lists in RAM). Empty chapters / empty arrays map lazily to unknown.
+    private val paragraphSplitCountsByUrl = mutableMapOf<ChapterUrl, IntArray>()
     val loadedChapters = mutableSetOf<ChapterUrl>()
     private val items: MutableList<ReaderItem> = ArrayList()
     private val loaderQueue = mutableSetOf<LoadChapter.Type>()
@@ -129,26 +128,6 @@ internal class ReaderChaptersLoader(
         )
     }
 
-    fun getItemContext(chapterIndex: Int, chapterItemPosition: Int): ReadingChapterPosStats? {
-        val itemIndex = indexOfReaderItem(
-            list = items,
-            chapterIndex = chapterIndex,
-            chapterItemPosition = chapterItemPosition,
-            debugSource = "getItemContext"
-        )
-        val item = items.getOrNull(itemIndex) ?: return null
-        if (item !is ReaderItem.Position) return null
-        val chapterStats = chaptersStats[item.chapterUrl] ?: return null
-        return ReadingChapterPosStats(
-            chapterIndex = chapterIndex,
-            chapterCount = orderedChapters.size,
-            chapterItemPosition = item.chapterItemPosition,
-            chapterItemsCount = chapterStats.itemsCount,
-            chapterTitle = chapterStats.chapter.title,
-            chapterUrl = chapterStats.chapter.url,
-        )
-    }
-
     fun isLastChapter(chapterIndex: Int): Boolean = chapterIndex == orderedChapters.lastIndex
     fun isChapterIndexLoaded(chapterIndex: Int): Boolean {
         return orderedChapters.getOrNull(chapterIndex)?.url
@@ -160,7 +139,7 @@ internal class ReaderChaptersLoader(
         items.any { it is ReaderItem.Body && it.chapterIndex == chapterIndex }
 
     @Synchronized fun tryLoadInitial(chapterIndex: Int) {
-        Timber.d("tryLoadInitial called, chapterIndex=$chapterIndex, stack=${Thread.currentThread().stackTrace[2]}")
+        Timber.d("tryLoadInitial called, chapterIndex=$chapterIndex")
         if (LoadChapter.Type.Initial in loaderQueue) return
         loaderQueue.add(LoadChapter.Type.Initial)
         launch { chapterLoaderFlow.emit(LoadChapter.Initial(chapterIndex = chapterIndex)) }
@@ -173,6 +152,8 @@ internal class ReaderChaptersLoader(
             items.clear()
             readerViewHandlersActions.doForceUpdateListViewState()
             loadedChapters.clear()
+            chaptersStats.clear()
+            paragraphSplitCountsByUrl.clear()
             hasLoadingError = false
             readerState = ReaderState.INITIAL_LOAD
             startChapterLoaderWatcher()
@@ -230,6 +211,7 @@ internal class ReaderChaptersLoader(
             _hasLoadingError = false
             chaptersStats.remove(chapterUrl)
             loadedChapters.remove(chapterUrl)
+            paragraphSplitCountsByUrl.remove(chapterUrl)
             loaderQueue.remove(LoadChapter.Type.Next)
 
             items.removeAll { it.chapterIndex == chapterIndex }
@@ -834,10 +816,11 @@ internal class ReaderChaptersLoader(
                     expandParagraphPairs(itemsCleaned, startPosition = bodyStartPosition)
                 } else itemsCleaned
 
+                val splitCounts = computeParagraphSplitCounts(itemsCleaned)
+
                 withContext(Dispatchers.Main.immediate) {
-                    // The paragraph-level list is the granularity used to remap a
-                    // saved position when the split setting changes.
-                    paragraphStructureByUrl[chapter.url] = itemsCleaned
+                    // Compact IntArray avoids duplicating full paragraph strings in RAM.
+                    paragraphSplitCountsByUrl[chapter.url] = splitCounts
                     chaptersStats[chapter.url] = ChapterStats(
                         chapter = chapter,
                         itemsCount = itemsFinal.size,
@@ -963,7 +946,7 @@ internal class ReaderChaptersLoader(
             val url = orderedChapters.getOrNull(chapterIndex)?.url ?: continue
             loadedChapters.remove(url)
             chaptersStats.remove(url)
-            paragraphStructureByUrl.remove(url)
+            paragraphSplitCountsByUrl.remove(url)
         }
     }
 
@@ -980,8 +963,9 @@ internal class ReaderChaptersLoader(
     ): Int {
         val currentSplit = sentenceSplittingEnabledProvider()
         if (savedWithSplit == currentSplit) return savedPos
+        val splitCounts = paragraphSplitCountsByUrl[structureUrl] ?: return savedPos
         return mapPosition(
-            paragraphLevel = paragraphStructureByUrl[structureUrl].orEmpty(),
+            splitSlotCounts = splitCounts,
             savedWithSplit = savedWithSplit,
             currentSplit = currentSplit,
             savedPos = savedPos,
@@ -1050,77 +1034,76 @@ internal class ReaderChaptersLoader(
     }
 
     companion object {
-        private const val WINDOW_AHEAD = 4
-        private const val WINDOW_BEHIND = 3
+        private const val WINDOW_AHEAD = 2
+        private const val WINDOW_BEHIND = 2
         private val ERROR_DETAIL_PATTERN = Regex(""":\d+\s+(\[?\w.*?)$""", RegexOption.DOT_MATCHES_ALL)
     }
 }
 
 /**
- * Identity of a paragraph-level item: its ordinal among the Body items and,
- * separately, among the Image items of the same chapter list.
+ * Computes the sentence-split slot count for each position item (Body / Image / Title)
+ * in a paragraph-level chapter item list, discarding text references afterwards.
  */
-private sealed interface ParagraphRef {
-    data class Body(val ordinal: Int) : ParagraphRef
-    data class Image(val ordinal: Int) : ParagraphRef
-}
-
-/**
- * Number of position slots an item occupies at the given granularity.
- * Mirrors the item/position rules of expandParagraphPairs — keep both in sync.
- */
-private fun ReaderItem.slotCount(split: Boolean): Int = when {
-    !split -> 1
-    this is ReaderItem.Body -> {
-        val translation = textTranslated
-        if (translation != null) splitParagraphPair(text, translation).size
-        else SentenceSplitter.splitParagraph(text).size
-    }
-    else -> 1
-}
-
-/** The chapter item sequence at [split] granularity, numbered from 1. */
-private fun sequenceAt(paragraphLevel: List<ReaderItem>, split: Boolean): List<ReaderItem> =
-    if (split) expandParagraphPairs(paragraphLevel, startPosition = 1)
-    else paragraphLevel.filter { it is ReaderItem.Position }
-
-/**
- * One ref per output slot, aligned with sequenceAt(paragraphLevel, split).
- * paragraphLevel comes from textToItemsConverter (Body and Image only), so the
- * ordinal counters follow the same order as the expansion.
- */
-private fun paragraphSlotRefs(paragraphLevel: List<ReaderItem>, split: Boolean): List<ParagraphRef> {
-    val refs = ArrayList<ParagraphRef>(paragraphLevel.size)
-    var bodyOrdinal = 0
-    var imageOrdinal = 0
+private fun computeParagraphSplitCounts(paragraphLevel: List<ReaderItem>): IntArray {
+    if (paragraphLevel.isEmpty()) return IntArray(0)
+    val counts = IntArray(paragraphLevel.size)
+    var posCount = 0
     for (item in paragraphLevel) {
         when (item) {
             is ReaderItem.Body -> {
-                repeat(item.slotCount(split)) { refs.add(ParagraphRef.Body(bodyOrdinal)) }
-                bodyOrdinal++
+                val translation = item.textTranslated
+                counts[posCount++] = if (translation != null) {
+                    splitParagraphPair(item.text, translation).size
+                } else {
+                    SentenceSplitter.splitParagraph(item.text).size
+                }
             }
-            is ReaderItem.Image -> {
-                repeat(item.slotCount(split)) { refs.add(ParagraphRef.Image(imageOrdinal)) }
-                imageOrdinal++
+            is ReaderItem.Image, is ReaderItem.Title -> {
+                counts[posCount++] = 1
             }
             else -> {}
         }
     }
-    return refs
+    return if (posCount == counts.size) counts else counts.copyOf(posCount)
 }
 
 /**
- * Maps a saved chapter item position from the [savedWithSplit] granularity to
- * the [currentSplit] one, using the chapter's paragraph-level item list.
- *
- * - savedPos == 0 (chapter title) stays 0.
- * - Matching flags keep the numbering untouched.
- * - The saved slot is resolved to its paragraph identity, then the first slot of
- *   that paragraph in the current granularity is returned (a split paragraph
- *   maps to its first piece).
- * - Any mismatch (unknown structure, size drift, out-of-range position) returns
- *   [savedPos] unchanged — the legacy behaviour.
+ * Maps a saved chapter item position between paragraph and sentence-split granularities
+ * using only the compact [splitSlotCounts] per-paragraph array.
  */
+internal fun mapPosition(
+    splitSlotCounts: IntArray,
+    savedWithSplit: Boolean,
+    currentSplit: Boolean,
+    savedPos: Int,
+): Int {
+    if (savedPos == 0) return 0
+    if (savedWithSplit == currentSplit) return savedPos
+    if (splitSlotCounts.isEmpty() || savedPos < 0) return savedPos
+
+    return if (!savedWithSplit) {
+        // Paragraph (1-based) -> first sentence slot of that paragraph.
+        val paragraphIndex = savedPos - 1
+        if (paragraphIndex !in splitSlotCounts.indices) return savedPos
+        var slotOffset = 1
+        for (i in 0 until paragraphIndex) {
+            slotOffset += splitSlotCounts[i]
+        }
+        slotOffset
+    } else {
+        // Split sentence slot (1-based) -> 1-based paragraph position containing it.
+        var accumulated = 0
+        for (i in splitSlotCounts.indices) {
+            accumulated += splitSlotCounts[i]
+            if (savedPos <= accumulated) {
+                return i + 1
+            }
+        }
+        savedPos
+    }
+}
+
+/** Compatibility entry point used by unit tests (delegates to [mapPosition] on IntArray). */
 internal fun mapPosition(
     paragraphLevel: List<ReaderItem>,
     savedWithSplit: Boolean,
@@ -1129,17 +1112,10 @@ internal fun mapPosition(
 ): Int {
     if (savedPos == 0) return 0
     if (savedWithSplit == currentSplit) return savedPos
-
-    val savedSequence = sequenceAt(paragraphLevel, savedWithSplit)
-    val savedRefs = paragraphSlotRefs(paragraphLevel, savedWithSplit)
-    if (savedSequence.size != savedRefs.size) return savedPos
-    val target = savedRefs.getOrNull(savedPos - 1) ?: return savedPos
-
-    val currentSequence = sequenceAt(paragraphLevel, currentSplit)
-    val currentRefs = paragraphSlotRefs(paragraphLevel, currentSplit)
-    if (currentSequence.size != currentRefs.size) return savedPos
-
-    val targetIndex = currentRefs.indexOf(target)
-    if (targetIndex == -1) return savedPos
-    return (currentSequence[targetIndex] as? ReaderItem.Position)?.chapterItemPosition ?: savedPos
+    return mapPosition(
+        splitSlotCounts = computeParagraphSplitCounts(paragraphLevel),
+        savedWithSplit = savedWithSplit,
+        currentSplit = currentSplit,
+        savedPos = savedPos,
+    )
 }

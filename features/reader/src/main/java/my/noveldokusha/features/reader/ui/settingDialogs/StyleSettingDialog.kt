@@ -441,9 +441,11 @@ internal fun StyleSettingDialog(
                                             )
                                         }
                                         IconButton(onClick = {
-                                            val deleted = fontLoader.deleteFont(item)
-                                            if (deleted && state.textFont.value == item) {
+                                            if (state.textFont.value == item) {
                                                 onTextFontChange("serif")
+                                            }
+                                            scope.launch {
+                                                fontLoader.deleteFont(item)
                                             }
                                         }) {
                                             Icon(
@@ -842,23 +844,7 @@ internal fun StyleSettingDialog(
                                 e.message ?: "Background import failed",
                                 Toast.LENGTH_SHORT
                             ).show()
-                        }.onSuccess {
-                            // ponytail: после импорта автоматически выбираем imported картинку как фон.
-                            // Имя файла вычисляем из URI так же, как в importBackgroundImage,
-                            // чтобы не дублировать логику и не полагаться на порядок сортировки.
-                            val rawName = context.contentResolver
-                                .query(uri, null, null, null, null)?.use { cursor ->
-                                    if (cursor.moveToFirst()) {
-                                        val idx = cursor.getColumnIndex(
-                                            android.provider.OpenableColumns.DISPLAY_NAME
-                                        )
-                                        if (idx >= 0) cursor.getString(idx) else null
-                                    } else null
-                                } ?: uri.lastPathSegment ?: "image"
-                            var fileName = BackgroundImageLoader.sanitizeFileName(rawName)
-                            if (!BackgroundImageLoader.isValidImageExtension(fileName)) {
-                                fileName += ".png"
-                            }
+                        }.onSuccess { fileName ->
                             onBackgroundChanged("background_file:$fileName")
                         }
                     }
@@ -877,8 +863,11 @@ internal fun StyleSettingDialog(
             if (BackgroundImageLoader.isImported(currentBackground)) {
                 TextButton(
                     onClick = {
-                        backgroundLoader.deleteBackground(currentBackground)
+                        val toDelete = currentBackground
                         onBackgroundChanged("")
+                        scope.launch {
+                            backgroundLoader.deleteBackground(toDelete)
+                        }
                     }
                 ) {
                     Icon(

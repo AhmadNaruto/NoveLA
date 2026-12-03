@@ -11,10 +11,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import my.noveldokusha.data.AppRepository
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.TranslationSettingsResolver
+import my.noveldokusha.core.models.RegexRule
 import my.noveldokusha.features.reader.ReaderRepository
 import my.noveldokusha.features.reader.decodeLastReadPosition
 import my.noveldokusha.features.reader.domain.ChapterState
@@ -58,6 +60,13 @@ internal class ReaderSession(
 
     private var lastChapterIndex: Int = -1
     private var preloadTriggeredForChapter = -1
+    @Volatile
+    private var cachedRegexRules: List<RegexRule>? = null
+
+    private fun getEffectiveRegexRules(): List<RegexRule> =
+        cachedRegexRules ?: appPreferences.effectiveRegexRules(bookUrl).also {
+            cachedRegexRules = it
+        }
 
     var bookTitle: String? = null
     var bookCoverUrl: String? = null
@@ -115,7 +124,7 @@ internal class ReaderSession(
         readerState = ReaderState.INITIAL_LOAD,
         readerViewHandlersActions = readerViewHandlersActions,
         chapterTranslationDao = chapterTranslationDao,
-        regexRulesProvider = { appPreferences.effectiveRegexRules(bookUrl) },
+        regexRulesProvider = ::getEffectiveRegexRules,
         sentenceSplittingEnabledProvider = { appPreferences.READER_SENTENCE_SPLITTING.value },
     )
 
@@ -143,6 +152,18 @@ internal class ReaderSession(
                     Timber.d("CF bypass completed for $host, retrying failed chapter")
                     readerChaptersLoader.retryFailed()
                 }
+            }
+        }
+
+        // Invalidate cached regex rules whenever global or per-novel regex prefs change.
+        scope.launch {
+            appPreferences.USER_REGEX_CLEANUP_RULES.flow().drop(1).collect {
+                cachedRegexRules = null
+            }
+        }
+        scope.launch {
+            appPreferences.USER_REGEX_CLEANUP_RULES_PER_NOVEL.flow().drop(1).collect {
+                cachedRegexRules = null
             }
         }
     }
@@ -209,6 +230,7 @@ internal class ReaderSession(
 
     fun reloadReader(chapterLastState: ChapterState) {
         // Перестройка списка: старые позиции подсветки больше не существуют.
+        cachedRegexRules = null
         readerManualHighlight.clear()
         readerChaptersLoader.restartInitial(chapterLastState)
     }

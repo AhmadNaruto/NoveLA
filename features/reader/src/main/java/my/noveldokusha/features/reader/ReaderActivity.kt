@@ -111,6 +111,9 @@ class ReaderActivity : BaseActivity() {
     internal lateinit var appRepository: AppRepository
 
     private var listIsScrolling = false
+    private var lastScrollFirstVisible = -1
+    private var lastScrollLastVisible = -1
+    private var lastScrollTotalCount = -1
     private val fadeInTextLiveData = MutableLiveData(false)
     // Предотвращает загрузку следующей главы до первого реального скролла пользователя.
     // Сбрасывается в false при каждом открытии Activity, устанавливается в true только при
@@ -148,7 +151,7 @@ class ReaderActivity : BaseActivity() {
                 currentParallelOrder = { appPreferences.TRANSLATION_PARALLEL_ORDER.value },
                 onChapterStartVisible = viewModel::markChapterStartAsSeen,
                 onChapterEndVisible = viewModel::markChapterEndAsSeen,
-                onReloadReader = viewModel::reloadReader,
+                onReloadReader = ::reloadReaderSavingPosition,
                 onRetryChapter = { chapterIndex ->
                     // Удаляет все items главы с ошибкой (включая Title/Divider),
                     // сбрасывает chaptersStats и loadedChapters для этой главы,
@@ -215,8 +218,8 @@ class ReaderActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Гарантируем инициализацию фонового лоадера (заполняет статический
-        // appContext) до setContent → ReaderScreen → backgroundLayer.
+        // Запускаем фоновое сканирование шрифтов и фонов заранее на IO.
+        fontsLoader
         backgroundLoader
 
         val intentData = IntentData(intent)
@@ -240,7 +243,7 @@ class ReaderActivity : BaseActivity() {
 
         lifecycleScope.launch {
             viewModel.onTranslatorChanged.collect {
-                viewModel.reloadReader()
+                reloadReaderSavingPosition()
             }
         }
         lifecycleScope.launch {
@@ -409,7 +412,7 @@ class ReaderActivity : BaseActivity() {
                     if (before != null &&
                         before != appPreferences.effectiveRegexRules(bookUrl)
                     ) {
-                        viewModel.reloadReader()
+                        reloadReaderSavingPosition()
                     }
                 }
             }
@@ -441,7 +444,7 @@ class ReaderActivity : BaseActivity() {
                     onParagraphFirstLetterBoldChange = { appPreferences.READER_PARAGRAPH_FIRST_LETTER_BOLD.value = it },
                     onSentenceSplittingChange = {
                         appPreferences.READER_SENTENCE_SPLITTING.value = it
-                        viewModel.reloadReader()
+                        reloadReaderSavingPosition()
                     },
                     onTextBoldChange = { appPreferences.READER_TEXT_BOLD.value = it },
                     onTextItalicChange = { appPreferences.READER_TEXT_ITALIC.value = it },
@@ -479,7 +482,7 @@ class ReaderActivity : BaseActivity() {
                         // восстанавливается не на своём месте. Один reload в конце
                         // блока покрывает итоговое состояние всех преференсов.
                         if (appPreferences.READER_SENTENCE_SPLITTING.value != splitBefore) {
-                            viewModel.reloadReader()
+                            reloadReaderSavingPosition()
                         }
                     },
                     onManualHighlightEnabledChange = {
@@ -542,12 +545,24 @@ class ReaderActivity : BaseActivity() {
                     visibleItemCount: Int,
                     totalItemCount: Int
                 ) {
-                    updateCurrentReadingPosSavingState(
-                        firstVisibleItemIndex = viewAdapter.listView.fromPositionToIndex(
-                            viewBind.listView.firstVisiblePosition
+                    val firstChanged = firstVisibleItem != lastScrollFirstVisible
+                    val lastPos = firstVisibleItem + visibleItemCount - 1
+                    val lastChanged = lastPos != lastScrollLastVisible
+                    val countChanged = totalItemCount != lastScrollTotalCount
+
+                    if (firstChanged || countChanged) {
+                        lastScrollFirstVisible = firstVisibleItem
+                        updateCurrentReadingPosSavingState(
+                            firstVisibleItemIndex = viewAdapter.listView.fromPositionToIndex(firstVisibleItem)
                         )
-                    )
-                    updateInfoView()
+                    }
+                    if (lastChanged || countChanged) {
+                        lastScrollLastVisible = lastPos
+                        updateInfoView()
+                    }
+                    if (countChanged) {
+                        lastScrollTotalCount = totalItemCount
+                    }
                     // Only trigger chapter loading when the user is actually scrolling,
                     // not during programmatic layout changes (e.g. after notifyDataSetChanged).
                     if (listIsScrolling) {
@@ -560,8 +575,13 @@ class ReaderActivity : BaseActivity() {
                     if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_TOUCH_SCROLL) {
                         userHasScrolled = true
                     }
-                    // When the user lifts their finger, check if we need to load more chapters
+                    // When the user lifts their finger, snapshot exact pixel offset and load chapters.
                     if (!listIsScrolling) {
+                        updateCurrentReadingPosSavingState(
+                            firstVisibleItemIndex = viewAdapter.listView.fromPositionToIndex(
+                                viewBind.listView.firstVisiblePosition
+                            )
+                        )
                         updateReadingState()
                     }
                 }
@@ -824,11 +844,20 @@ class ReaderActivity : BaseActivity() {
         }
     }
 
+    private fun reloadReaderSavingPosition() {
+        updateCurrentReadingPosSavingState(
+            firstVisibleItemIndex = viewAdapter.listView.fromPositionToIndex(
+                viewBind.listView.firstVisiblePosition
+            )
+        )
+        viewModel.reloadReader()
+    }
+
     private fun updateCurrentReadingPosSavingState(firstVisibleItemIndex: Int) {
         val item = viewModel.items.getOrNull(firstVisibleItemIndex) ?: return
         if (item !is ReaderItem.Position) return
 
-        val offset = viewBind.listView.run { getChildAt(0).top - paddingTop }
+        val offset = viewBind.listView.getChildAt(0)?.let { it.top - viewBind.listView.paddingTop } ?: 0
         viewModel.readingCurrentChapter = ChapterState(
             chapterUrl = item.chapterUrl,
             chapterItemPosition = item.chapterItemPosition,

@@ -3,23 +3,22 @@ package my.noveldokusha.features.reader.domain
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.graphics.Paint
 import android.text.Layout
-import android.text.Spannable
-import android.text.SpannableStringBuilder
+import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.LeadingMarginSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
+import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.TextView
 import androidx.appcompat.content.res.AppCompatResources
-import timber.log.Timber
 import coil3.load
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
@@ -38,6 +37,7 @@ import my.noveldokusha.reader.databinding.ActivityReaderListItemSpecialTitleBind
 import my.noveldokusha.reader.databinding.ActivityReaderListItemTitleBinding
 import my.noveldokusha.reader.databinding.ActivityReaderListItemTranslateAttributionBinding
 import my.noveldokusha.reader.databinding.ActivityReaderListItemTranslatingBinding
+import timber.log.Timber
 
 internal class ReaderItemAdapter(
     private val ctx: Context,
@@ -77,7 +77,7 @@ internal class ReaderItemAdapter(
     private val appFileResolver = AppFileResolver(ctx)
     private val displayMetrics = ctx.resources.displayMetrics
 
-    // Cached typography & layout values to avoid per-bind allocations while scrolling
+    // Cached typography & layout values to avoid per-bind pref reads and allocations while scrolling.
     private var cachedSpacingDp = Float.NaN
     private var cachedPaddingVerticalPx = 0
     private var cachedMarginLeftDp = Float.NaN
@@ -96,11 +96,121 @@ internal class ReaderItemAdapter(
     private var cachedTextColorHex: String? = null
     private var cachedTextColorInt: Int? = null
 
-    private fun dpToPx(dp: Float): Int = android.util.TypedValue.applyDimension(
-        android.util.TypedValue.COMPLEX_UNIT_DIP,
+    private var styleDirty = true
+    private lateinit var cachedStyle: ReaderStyleSnapshot
+
+    private class ReaderStyleSnapshot(
+        val textSelectable: Boolean,
+        val fontSizeSp: Float,
+        val originalFontSizeSp: Float,
+        val lineHeight: Float,
+        val letterSpacing: Float,
+        val paragraphIndent: Boolean,
+        val bodyIndentPx: Int,
+        val originalIndentPx: Int,
+        val paragraphFirstLetterBold: Boolean,
+        val bodyTypeface: Typeface,
+        val typefaceBold: Typeface,
+        val textJustify: Boolean,
+        val textHyphenation: Boolean,
+        val textUnderline: Boolean,
+        val textShadow: Boolean,
+        val textSmooth: Boolean,
+        val padLeftPx: Int,
+        val padRightPx: Int,
+        val padTopPx: Int,
+        val padBottomPx: Int,
+        val parallelEnabled: Boolean,
+        val parallelTranslationFirst: Boolean,
+        val textColorInt: Int?,
+    )
+
+    private class AppliedTextViewStyle {
+        var rawText: String? = null
+        var indentPx: Int = -1
+        var firstLetterBold: Boolean = false
+        var fontSizeSp: Float = Float.NaN
+        var lineHeight: Float = Float.NaN
+        var letterSpacing: Float = Float.NaN
+        var typeface: Typeface? = null
+        var underline: Boolean? = null
+        var shadow: Boolean? = null
+        var smooth: Boolean? = null
+        var justify: Boolean? = null
+        var hyphenation: Boolean? = null
+        var colorInitialized: Boolean = false
+        var textColorInt: Int? = null
+        var padLeft: Int = -1
+        var padTop: Int = -1
+        var padRight: Int = -1
+        var padBottom: Int = -1
+    }
+
+    override fun notifyDataSetChanged() {
+        styleDirty = true
+        super.notifyDataSetChanged()
+    }
+
+    private fun currentStyle(): ReaderStyleSnapshot {
+        if (!styleDirty && ::cachedStyle.isInitialized) return cachedStyle
+
+        val fontSize = currentFontSize()
+        val originalFontSize = fontSize * 0.85f
+        val baseTypeface = currentTypeface()
+        val bold = currentTextBold()
+        val italic = currentTextItalic()
+        val style = when {
+            bold && italic -> Typeface.BOLD_ITALIC
+            bold -> Typeface.BOLD
+            italic -> Typeface.ITALIC
+            else -> Typeface.NORMAL
+        }
+        val paragraphIndent = currentParagraphIndent()
+        val bodyIndentPx = if (paragraphIndent) (spToPx(fontSize) * 0.5f).toInt() else -1
+        val origIndentPx = if (paragraphIndent) (spToPx(originalFontSize) * 0.5f).toInt() else -1
+        val paddingVertical = resolvePaddingVerticalPx()
+
+        val snapshot = ReaderStyleSnapshot(
+            textSelectable = currentTextSelectability(),
+            fontSizeSp = fontSize,
+            originalFontSizeSp = originalFontSize,
+            lineHeight = currentLineHeight(),
+            letterSpacing = currentLetterSpacing(),
+            paragraphIndent = paragraphIndent,
+            bodyIndentPx = bodyIndentPx,
+            originalIndentPx = origIndentPx,
+            paragraphFirstLetterBold = currentParagraphFirstLetterBold(),
+            bodyTypeface = resolveStyledTypeface(baseTypeface, style),
+            typefaceBold = currentTypefaceBold(),
+            textJustify = currentTextJustify(),
+            textHyphenation = currentTextHyphenation(),
+            textUnderline = currentTextUnderline(),
+            textShadow = currentTextShadow(),
+            textSmooth = currentTextSmooth(),
+            padLeftPx = resolveMarginLeftPx(),
+            padRightPx = resolveMarginRightPx(),
+            padTopPx = resolveMarginTopPx() + paddingVertical,
+            padBottomPx = resolveMarginBottomPx() + paddingVertical,
+            parallelEnabled = currentParallelEnabled(),
+            parallelTranslationFirst = currentParallelOrder() == "TRANSLATION_FIRST",
+            textColorInt = parseTextColor(currentTextColor()),
+        )
+        cachedStyle = snapshot
+        styleDirty = false
+        return snapshot
+    }
+
+    private fun dpToPx(dp: Float): Int = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP,
         dp,
         displayMetrics
     ).toInt()
+
+    private fun spToPx(sp: Float): Float = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_SP,
+        sp,
+        displayMetrics
+    )
 
     private fun resolveStyledTypeface(base: Typeface, style: Int): Typeface {
         if (style == Typeface.NORMAL) return base
@@ -223,130 +333,222 @@ internal class ReaderItemAdapter(
         is ReaderItem.TranslateAttribution -> 11
     }
 
+    private inline fun <reified T> View?.reuseOrBind(bindFallback: (View) -> T, inflate: () -> T): T {
+        val existing = this?.tag as? T
+        if (existing != null) return existing
+        return if (this != null) bindFallback(this).also { tag = it } else inflate()
+    }
+
     private fun viewTranslateAttribution(convertView: View?, parent: ViewGroup): View {
-        val bind = when (convertView) {
-            null -> ActivityReaderListItemGoogleTranslateAttributionBinding.inflate(parent.inflater, parent, false).also { it.root.tag = it }
-            else -> ActivityReaderListItemGoogleTranslateAttributionBinding.bind(convertView)
-        }
+        val bind = convertView.reuseOrBind(
+            bindFallback = { ActivityReaderListItemGoogleTranslateAttributionBinding.bind(it) },
+            inflate = {
+                ActivityReaderListItemGoogleTranslateAttributionBinding.inflate(parent.inflater, parent, false)
+                    .also { it.root.tag = it }
+            }
+        )
         return bind.root
     }
 
     private fun viewTranslateAttributionNew(item: ReaderItem.TranslateAttribution, convertView: View?, parent: ViewGroup): View {
-        val bind = when (convertView) {
-            null -> ActivityReaderListItemTranslateAttributionBinding.inflate(parent.inflater, parent, false).also { it.root.tag = it }
-            else -> ActivityReaderListItemTranslateAttributionBinding.bind(convertView)
-        }
-        bind.attributionText.text = when (item.provider) {
+        val bind = convertView.reuseOrBind(
+            bindFallback = { ActivityReaderListItemTranslateAttributionBinding.bind(it) },
+            inflate = {
+                ActivityReaderListItemTranslateAttributionBinding.inflate(parent.inflater, parent, false)
+                    .also { it.root.tag = it }
+            }
+        )
+        val expected = when (item.provider) {
             "gemini" -> "Powered by Gemini"
             else -> "Powered by Google Translate"
+        }
+        if (bind.attributionText.text != expected) {
+            bind.attributionText.text = expected
         }
         return bind.root
     }
 
+    private fun bindBodyTextView(
+        tv: TextView,
+        rawText: String,
+        fontSizeSp: Float,
+        indentPx: Int,
+        style: ReaderStyleSnapshot,
+    ) {
+        val applied = (tv.getTag(R.id.reader_tv_style_state) as? AppliedTextViewStyle)
+            ?: AppliedTextViewStyle().also { tv.setTag(R.id.reader_tv_style_state, it) }
+
+        if (applied.fontSizeSp != fontSizeSp) {
+            applied.fontSizeSp = fontSizeSp
+            tv.textSize = fontSizeSp
+        }
+        if (applied.typeface !== style.bodyTypeface) {
+            applied.typeface = style.bodyTypeface
+            tv.typeface = style.bodyTypeface
+        }
+        if (applied.underline != style.textUnderline) {
+            applied.underline = style.textUnderline
+            tv.paintFlags = if (style.textUnderline) {
+                tv.paintFlags or Paint.UNDERLINE_TEXT_FLAG
+            } else {
+                tv.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
+            }
+        }
+        if (applied.shadow != style.textShadow) {
+            applied.shadow = style.textShadow
+            if (style.textShadow) tv.setShadowLayer(1f, 1f, 1f, 0x66000000.toInt())
+            else tv.setShadowLayer(0f, 0f, 0f, 0)
+        }
+        if (applied.smooth != style.textSmooth) {
+            applied.smooth = style.textSmooth
+            tv.paint.isAntiAlias = style.textSmooth
+        }
+        if (applied.justify != style.textJustify) {
+            applied.justify = style.textJustify
+            tv.justificationMode = if (style.textJustify) 1 else 0 // ponytail: literal is API26-safe on compileSdk37
+        }
+        if (applied.hyphenation != style.textHyphenation) {
+            applied.hyphenation = style.textHyphenation
+            tv.hyphenationFrequency = if (style.textHyphenation) {
+                Layout.HYPHENATION_FREQUENCY_FULL
+            } else {
+                Layout.HYPHENATION_FREQUENCY_NONE
+            }
+        }
+        if (applied.lineHeight != style.lineHeight) {
+            applied.lineHeight = style.lineHeight
+            tv.setLineSpacing(0f, style.lineHeight)
+        }
+        if (applied.letterSpacing != style.letterSpacing) {
+            applied.letterSpacing = style.letterSpacing
+            tv.letterSpacing = style.letterSpacing
+        }
+        if (!applied.colorInitialized || applied.textColorInt != style.textColorInt) {
+            applied.colorInitialized = true
+            applied.textColorInt = style.textColorInt
+            applyTextColor(tv, style.textColorInt)
+        }
+        if (applied.padLeft != style.padLeftPx ||
+            applied.padTop != style.padTopPx ||
+            applied.padRight != style.padRightPx ||
+            applied.padBottom != style.padBottomPx
+        ) {
+            applied.padLeft = style.padLeftPx
+            applied.padTop = style.padTopPx
+            applied.padRight = style.padRightPx
+            applied.padBottom = style.padBottomPx
+            tv.setPadding(style.padLeftPx, style.padTopPx, style.padRightPx, style.padBottomPx)
+        }
+
+        val selectabilityChanged = tv.updateTextSelectability(style.textSelectable)
+        val firstLetterBold = style.paragraphFirstLetterBold
+        if (selectabilityChanged ||
+            applied.rawText !== rawText ||
+            applied.indentPx != indentPx ||
+            applied.firstLetterBold != firstLetterBold
+        ) {
+            applied.rawText = rawText
+            applied.indentPx = indentPx
+            applied.firstLetterBold = firstLetterBold
+            val formatted = buildFormattedBodyText(
+                rawText = rawText,
+                indentPx = indentPx,
+                firstLetterBold = firstLetterBold,
+            )
+            if (style.textSelectable) {
+                tv.setText(formatted, TextView.BufferType.SPANNABLE)
+            } else {
+                tv.text = formatted
+            }
+        }
+    }
+
+    private fun buildFormattedBodyText(
+        rawText: String,
+        indentPx: Int,
+        firstLetterBold: Boolean,
+    ): CharSequence {
+        val applyIndent = indentPx > 0
+        val firstLetterIndex = if (firstLetterBold) rawText.indexOfFirst { it.isLetter() } else -1
+        val applyBoldFirst = firstLetterIndex >= 0
+        if (!applyIndent && !applyBoldFirst) return rawText
+
+        return SpannableString(rawText).apply {
+            if (applyIndent) {
+                setSpan(
+                    LeadingMarginSpan.Standard(indentPx, 0),
+                    0,
+                    length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            if (applyBoldFirst) {
+                setSpan(
+                    StyleSpan(Typeface.BOLD),
+                    firstLetterIndex,
+                    firstLetterIndex + 1,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                setSpan(
+                    RelativeSizeSpan(1.15f),
+                    firstLetterIndex,
+                    firstLetterIndex + 1,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+        }
+    }
+
     private fun viewBody(item: ReaderItem.Body, convertView: View?, parent: ViewGroup): View {
-        val bind = when (convertView) {
-            null -> ActivityReaderListItemBodyBinding.inflate(parent.inflater, parent, false).also { it.root.tag = it }
-            else -> ActivityReaderListItemBodyBinding.bind(convertView)
-        }
-
-        val parallelEnabled = currentParallelEnabled() && item.textTranslated != null
-
-        // ponytail: helper — apply 6 text-formatting features to a TextView
-        fun applyBodyFormatting(textView: TextView) {
-            val base = currentTypeface()
-            val bold = currentTextBold()
-            val italic = currentTextItalic()
-            val style = when {
-                bold && italic -> Typeface.BOLD_ITALIC
-                bold -> Typeface.BOLD
-                italic -> Typeface.ITALIC
-                else -> Typeface.NORMAL
+        val bind = convertView.reuseOrBind(
+            bindFallback = { ActivityReaderListItemBodyBinding.bind(it) },
+            inflate = {
+                ActivityReaderListItemBodyBinding.inflate(parent.inflater, parent, false)
+                    .also { it.root.tag = it }
             }
-            textView.typeface = resolveStyledTypeface(base, style)
-            textView.paintFlags = if (currentTextUnderline()) textView.paintFlags or Paint.UNDERLINE_TEXT_FLAG else textView.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
-            if (currentTextShadow()) textView.setShadowLayer(1f, 1f, 1f, 0x66000000.toInt()) else textView.setShadowLayer(0f, 0f, 0f, 0)
-            textView.paint.isAntiAlias = currentTextSmooth()
-            textView.justificationMode = if (currentTextJustify()) 1 else 0 // ponytail: TextView.TEXT_JUSTIFICATION_MODE_INTER_WORD/NONE unresolved on compileSdk37; literals are API26-safe
-            textView.hyphenationFrequency = if (currentTextHyphenation()) Layout.HYPHENATION_FREQUENCY_FULL else Layout.HYPHENATION_FREQUENCY_NONE
-            // ponytail: 0.5em first-line indent (Foliate default; setTextIndent doesn't exist in this SDK; LeadingMarginSpan.Standard = indent of first line only)
-            if (currentParagraphIndent()) {
-                val span = LeadingMarginSpan.Standard((textView.textSize * 0.5f).toInt(), 0)
-                val text = textView.text
-                if (text is Spannable) {
-                    text.setSpan(span, 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                } else {
-                    textView.text = SpannableStringBuilder(text).apply {
-                        setSpan(span, 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                }
-            }
-            if (currentParagraphFirstLetterBold()) {
-                val text = textView.text
-                // ponytail: isLetter() = Unicode letter (CJK/arabic/cyrillic OK); skips quotes/dashes/digits/emoji
-                val firstLetterIndex = text.indexOfFirst { it.isLetter() }
-                if (firstLetterIndex >= 0) {
-                    if (text is Spannable) {
-                        text.setSpan(StyleSpan(Typeface.BOLD), firstLetterIndex, firstLetterIndex + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        text.setSpan(RelativeSizeSpan(1.15f), firstLetterIndex, firstLetterIndex + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    } else {
-                        textView.text = SpannableStringBuilder(text).apply {
-                            setSpan(StyleSpan(Typeface.BOLD), firstLetterIndex, firstLetterIndex + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            setSpan(RelativeSizeSpan(1.15f), firstLetterIndex, firstLetterIndex + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        }
-                    }
-                }
-            }
-        }
+        )
 
-        val fontSize = currentFontSize()
-        val lineHeight = currentLineHeight()
-        val letterSpacing = currentLetterSpacing()
-        val textColorHex = currentTextColor()
-        val paddingVertical = resolvePaddingVerticalPx()
-        val marginLeft = resolveMarginLeftPx()
-        val marginRight = resolveMarginRightPx()
-        val marginTop = resolveMarginTopPx()
-        val marginBottom = resolveMarginBottomPx()
+        val style = currentStyle()
+        val parallelEnabled = style.parallelEnabled && item.textTranslated != null
 
         if (parallelEnabled) {
-            val orderTranslationFirst = currentParallelOrder() == "TRANSLATION_FIRST"
+            val primaryText = if (style.parallelTranslationFirst) item.textTranslated else item.text
+            val secondaryText = if (style.parallelTranslationFirst) item.text else item.textTranslated
 
-            val primaryText = if (orderTranslationFirst) item.textTranslated else item.text
-            val secondaryText = if (orderTranslationFirst) item.text else item.textTranslated
-
-            bind.bodyTranslated.text = primaryText
-            bind.bodyTranslated.textSize = fontSize
-            applyBodyFormatting(bind.bodyTranslated)
-            bind.bodyTranslated.updateTextSelectability()
-            bind.bodyTranslated.setLineSpacing(0f, lineHeight)
-            bind.bodyTranslated.letterSpacing = letterSpacing
-            applyTextColor(bind.bodyTranslated, textColorHex)
-
-            bind.bodyOriginal.text = secondaryText
-            bind.bodyOriginal.textSize = fontSize * 0.85f
-            applyBodyFormatting(bind.bodyOriginal)
-            bind.bodyOriginal.updateTextSelectability()
-            bind.bodyOriginal.setLineSpacing(0f, lineHeight)
-            bind.bodyOriginal.letterSpacing = letterSpacing
-            applyTextColor(bind.bodyOriginal, textColorHex)
-            bind.bodyOriginal.visibility = View.VISIBLE
-            bind.bodyOriginal.setPadding(marginLeft, marginTop + paddingVertical, marginRight, marginBottom + paddingVertical)
+            bindBodyTextView(
+                tv = bind.bodyTranslated,
+                rawText = primaryText,
+                fontSizeSp = style.fontSizeSp,
+                indentPx = style.bodyIndentPx,
+                style = style,
+            )
+            bindBodyTextView(
+                tv = bind.bodyOriginal,
+                rawText = secondaryText,
+                fontSizeSp = style.originalFontSizeSp,
+                indentPx = style.originalIndentPx,
+                style = style,
+            )
+            if (bind.bodyOriginal.visibility != View.VISIBLE) {
+                bind.bodyOriginal.visibility = View.VISIBLE
+            }
         } else {
-            bind.bodyTranslated.text = item.textToDisplay
-            bind.bodyTranslated.textSize = fontSize
-            applyBodyFormatting(bind.bodyTranslated)
-            bind.bodyTranslated.updateTextSelectability()
-            bind.bodyTranslated.setLineSpacing(0f, lineHeight)
-            bind.bodyTranslated.letterSpacing = letterSpacing
-            applyTextColor(bind.bodyTranslated, textColorHex)
-
+            bindBodyTextView(
+                tv = bind.bodyTranslated,
+                rawText = item.textToDisplay,
+                fontSizeSp = style.fontSizeSp,
+                indentPx = style.bodyIndentPx,
+                style = style,
+            )
             if (bind.bodyOriginal.visibility != View.GONE) {
                 bind.bodyOriginal.visibility = View.GONE
             }
         }
 
-        bind.root.background = getItemReadingStateBackground(item)
-        bind.bodyTranslated.setPadding(marginLeft, marginTop + paddingVertical, marginRight, marginBottom + paddingVertical)
+        val bg = getItemReadingStateBackground(item)
+        if (bind.root.background !== bg) {
+            bind.root.background = bg
+        }
 
         when (item.location) {
             ReaderItem.Location.FIRST -> onChapterStartVisible(item.chapterUrl)
@@ -357,40 +559,60 @@ internal class ReaderItemAdapter(
     }
 
     private fun viewImage(item: ReaderItem.Image, convertView: View?, parent: ViewGroup): View {
-        val bind = when (convertView) {
-            null -> ActivityReaderListItemImageBinding.inflate(parent.inflater, parent, false).also { it.root.tag = it }
-            else -> ActivityReaderListItemImageBinding.bind(convertView)
+        val bind = convertView.reuseOrBind(
+            bindFallback = { ActivityReaderListItemImageBinding.bind(it) },
+            inflate = {
+                ActivityReaderListItemImageBinding.inflate(parent.inflater, parent, false)
+                    .also { it.root.tag = it }
+            }
+        )
+
+        if (bind.image.heightToWidthRatio != item.image.yrel) {
+            bind.image.heightToWidthRatio = item.image.yrel
         }
 
-        bind.image.heightToWidthRatio = item.image.yrel
+        val imageModel = appFileResolver.resolvedBookImagePath(
+            bookUrl = bookUrl,
+            imagePath = item.image.path,
+            isCover = false
+        )
+        val previousModel = bind.image.getTag(R.id.reader_image_model)
+        val previousFailed = bind.image.getTag(R.id.reader_image_failed) as? Boolean ?: false
 
-        bind.image.tag = null
+        if (previousModel != imageModel || previousFailed) {
+            bind.image.setTag(R.id.reader_image_model, imageModel)
+            bind.image.setTag(R.id.reader_image_proxy_tried, false)
+            bind.image.setTag(R.id.reader_image_failed, false)
 
-        val imageModel = appFileResolver.resolvedBookImagePath(bookUrl = bookUrl, imagePath = item.image.path, isCover = false)
-        Timber.d("viewImage called imageModel=%s path=%s", imageModel, item.image.path)
+            // ponytail: Referer для прямых URL — чтобы серверы-источники не блокировали загрузку
+            val referer = (imageModel as? String)
+                ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                ?.let(::refererFor)
 
-        // ponytail: Referer для прямых URL — чтобы серверы-источники не блокировали загрузку
-        val referer = (imageModel as? String)
-            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-            ?.let(::refererFor)
-
-        bind.image.load(imageModel) {
-            scale(coil3.size.Scale.FIT)
-            size(1024)
-            if (!referer.isNullOrEmpty()) httpHeaders(NetworkHeaders.Builder().set("Referer", referer).build())
-            listener(onError = { _,_ ->
-                Timber.d("viewImage: load error for path=%s", item.image.path)
-                if (bind.image.tag == null && item.image.path.startsWith("http")) {
-                    bind.image.tag = true
-                    val proxyUrl = "https://images.weserv.nl/?url=${android.net.Uri.encode(item.image.path)}"
-                    Timber.d("viewImage: trying proxy url=%s", proxyUrl)
-                    bind.image.load(proxyUrl) {
-                        scale(coil3.size.Scale.FIT)
-                        size(1024)
-                        error(R.drawable.ic_baseline_error_outline_24)
+            bind.image.load(imageModel) {
+                scale(coil3.size.Scale.FIT)
+                size(1024)
+                if (!referer.isNullOrEmpty()) httpHeaders(NetworkHeaders.Builder().set("Referer", referer).build())
+                listener(onError = { _, _ ->
+                    Timber.d("viewImage: load error for path=%s", item.image.path)
+                    val proxyTried = bind.image.getTag(R.id.reader_image_proxy_tried) as? Boolean ?: false
+                    if (!proxyTried && item.image.path.startsWith("http")) {
+                        bind.image.setTag(R.id.reader_image_proxy_tried, true)
+                        val proxyUrl = "https://images.weserv.nl/?url=${android.net.Uri.encode(item.image.path)}"
+                        Timber.d("viewImage: trying proxy url=%s", proxyUrl)
+                        bind.image.load(proxyUrl) {
+                            scale(coil3.size.Scale.FIT)
+                            size(1024)
+                            error(R.drawable.ic_baseline_error_outline_24)
+                            listener(onError = { _, _ ->
+                                bind.image.setTag(R.id.reader_image_failed, true)
+                            })
+                        }
+                    } else {
+                        bind.image.setTag(R.id.reader_image_failed, true)
                     }
-                }
-            })
+                })
+            }
         }
 
         when (item.location) {
@@ -402,102 +624,182 @@ internal class ReaderItemAdapter(
     }
 
     private fun viewBookEnd(convertView: View?, parent: ViewGroup): View {
-        val bind = when (convertView) {
-            null -> ActivityReaderListItemSpecialTitleBinding.inflate(parent.inflater, parent, false).also { it.root.tag = it }
-            else -> ActivityReaderListItemSpecialTitleBinding.bind(convertView)
-        }
-        bind.specialTitle.updateTextSelectability()
-        bind.specialTitle.text = ctx.getString(R.string.reader_no_more_chapters)
-        bind.specialTitle.typeface = currentTypefaceBold()
-        applyTextColor(bind.specialTitle, currentTextColor())
+        val bind = convertView.reuseOrBind(
+            bindFallback = { ActivityReaderListItemSpecialTitleBinding.bind(it) },
+            inflate = {
+                ActivityReaderListItemSpecialTitleBinding.inflate(parent.inflater, parent, false)
+                    .also { it.root.tag = it }
+            }
+        )
+        val style = currentStyle()
+        bindSimpleStyledText(
+            tv = bind.specialTitle,
+            rawText = ctx.getString(R.string.reader_no_more_chapters),
+            typeface = style.typefaceBold,
+            textSelectable = style.textSelectable,
+            textColorInt = style.textColorInt,
+        )
         return bind.root
     }
 
     private fun viewBookStart(convertView: View?, parent: ViewGroup): View {
-        val bind = when (convertView) {
-            null -> ActivityReaderListItemSpecialTitleBinding.inflate(parent.inflater, parent, false).also { it.root.tag = it }
-            else -> ActivityReaderListItemSpecialTitleBinding.bind(convertView)
-        }
-        bind.specialTitle.updateTextSelectability()
-        bind.specialTitle.text = ctx.getString(R.string.reader_first_chapter)
-        bind.specialTitle.typeface = currentTypefaceBold()
-        applyTextColor(bind.specialTitle, currentTextColor())
+        val bind = convertView.reuseOrBind(
+            bindFallback = { ActivityReaderListItemSpecialTitleBinding.bind(it) },
+            inflate = {
+                ActivityReaderListItemSpecialTitleBinding.inflate(parent.inflater, parent, false)
+                    .also { it.root.tag = it }
+            }
+        )
+        val style = currentStyle()
+        bindSimpleStyledText(
+            tv = bind.specialTitle,
+            rawText = ctx.getString(R.string.reader_first_chapter),
+            typeface = style.typefaceBold,
+            textSelectable = style.textSelectable,
+            textColorInt = style.textColorInt,
+        )
         return bind.root
     }
 
     private fun viewProgressbar(convertView: View?, parent: ViewGroup): View {
-        val bind = when (convertView) {
-            null -> ActivityReaderListItemProgressBarBinding.inflate(parent.inflater, parent, false).also { it.root.tag = it }
-            else -> ActivityReaderListItemProgressBarBinding.bind(convertView)
-        }
+        val bind = convertView.reuseOrBind(
+            bindFallback = { ActivityReaderListItemProgressBarBinding.bind(it) },
+            inflate = {
+                ActivityReaderListItemProgressBarBinding.inflate(parent.inflater, parent, false)
+                    .also { it.root.tag = it }
+            }
+        )
         return bind.root
     }
 
     private fun viewTranslating(item: ReaderItem.Translating, convertView: View?, parent: ViewGroup): View {
-        val bind = when (convertView) {
-            null -> ActivityReaderListItemTranslatingBinding.inflate(parent.inflater, parent, false).also { it.root.tag = it }
-            else -> ActivityReaderListItemTranslatingBinding.bind(convertView)
-        }
+        val bind = convertView.reuseOrBind(
+            bindFallback = { ActivityReaderListItemTranslatingBinding.bind(it) },
+            inflate = {
+                ActivityReaderListItemTranslatingBinding.inflate(parent.inflater, parent, false)
+                    .also { it.root.tag = it }
+            }
+        )
         bind.text.text = context.getString(R.string.translating_from_lang_a_to_lang_b, item.sourceLang, item.targetLang)
         return bind.root
     }
 
     private fun viewDivider(convertView: View?, parent: ViewGroup): View {
-        val bind = when (convertView) {
-            null -> ActivityReaderListItemDividerBinding.inflate(parent.inflater, parent, false).also { it.root.tag = it }
-            else -> ActivityReaderListItemDividerBinding.bind(convertView)
-        }
+        val bind = convertView.reuseOrBind(
+            bindFallback = { ActivityReaderListItemDividerBinding.bind(it) },
+            inflate = {
+                ActivityReaderListItemDividerBinding.inflate(parent.inflater, parent, false)
+                    .also { it.root.tag = it }
+            }
+        )
         return bind.root
     }
 
     private fun viewError(item: ReaderItem.Error, convertView: View?, parent: ViewGroup): View {
-        val bind = when (convertView) {
-            null -> ActivityReaderListItemErrorBinding.inflate(parent.inflater, parent, false).also { it.root.tag = it }
-            else -> ActivityReaderListItemErrorBinding.bind(convertView)
-        }
-        bind.error.updateTextSelectability()
-        bind.error.text = item.text
-        applyTextColor(bind.error, currentTextColor())
+        val bind = convertView.reuseOrBind(
+            bindFallback = { ActivityReaderListItemErrorBinding.bind(it) },
+            inflate = {
+                ActivityReaderListItemErrorBinding.inflate(parent.inflater, parent, false)
+                    .also { it.root.tag = it }
+            }
+        )
+        val style = currentStyle()
+        bindSimpleStyledText(
+            tv = bind.error,
+            rawText = item.text,
+            typeface = null,
+            textSelectable = style.textSelectable,
+            textColorInt = style.textColorInt,
+        )
         bind.reloadButton.setOnClickListener { onRetryChapter(item.chapterIndex) }
         if (item.chapterUrl.isNotBlank() || item.authUrl != null) {
-            bind.openInBrowserButton.visibility = View.VISIBLE
+            if (bind.openInBrowserButton.visibility != View.VISIBLE) {
+                bind.openInBrowserButton.visibility = View.VISIBLE
+            }
             bind.openInBrowserButton.setOnClickListener { onOpenChapterInBrowser(item.authUrl ?: item.chapterUrl) }
         } else {
-            bind.openInBrowserButton.visibility = View.GONE
+            if (bind.openInBrowserButton.visibility != View.GONE) {
+                bind.openInBrowserButton.visibility = View.GONE
+            }
         }
         return bind.root
     }
 
     private fun viewPadding(convertView: View?, parent: ViewGroup): View {
-        val bind = when (convertView) {
-            null -> ActivityReaderListItemPaddingBinding.inflate(parent.inflater, parent, false).also { it.root.tag = it }
-            else -> ActivityReaderListItemPaddingBinding.bind(convertView)
-        }
+        val bind = convertView.reuseOrBind(
+            bindFallback = { ActivityReaderListItemPaddingBinding.bind(it) },
+            inflate = {
+                ActivityReaderListItemPaddingBinding.inflate(parent.inflater, parent, false)
+                    .also { it.root.tag = it }
+            }
+        )
         return bind.root
     }
 
     private fun viewTitle(item: ReaderItem.Title, convertView: View?, parent: ViewGroup): View {
-        val bind = when (convertView) {
-            null -> ActivityReaderListItemTitleBinding.inflate(parent.inflater, parent, false).also { it.root.tag = it }
-            else -> ActivityReaderListItemTitleBinding.bind(convertView)
+        val bind = convertView.reuseOrBind(
+            bindFallback = { ActivityReaderListItemTitleBinding.bind(it) },
+            inflate = {
+                ActivityReaderListItemTitleBinding.inflate(parent.inflater, parent, false)
+                    .also { it.root.tag = it }
+            }
+        )
+        val style = currentStyle()
+        bindSimpleStyledText(
+            tv = bind.titleTranslated,
+            rawText = item.textToDisplay,
+            typeface = style.typefaceBold,
+            textSelectable = style.textSelectable,
+            textColorInt = style.textColorInt,
+        )
+        val bg = getItemReadingStateBackground(item)
+        if (bind.root.background !== bg) {
+            bind.root.background = bg
         }
-        bind.titleTranslated.updateTextSelectability()
-        bind.root.background = getItemReadingStateBackground(item)
-        bind.titleTranslated.text = item.textToDisplay
-        bind.titleTranslated.typeface = currentTypefaceBold()
-        applyTextColor(bind.titleTranslated, currentTextColor())
-        bind.titleOriginal.visibility = View.GONE
+        if (bind.titleOriginal.visibility != View.GONE) {
+            bind.titleOriginal.visibility = View.GONE
+        }
         return bind.root
+    }
+
+    private fun bindSimpleStyledText(
+        tv: TextView,
+        rawText: String,
+        typeface: Typeface?,
+        textSelectable: Boolean,
+        textColorInt: Int?,
+    ) {
+        val applied = (tv.getTag(R.id.reader_tv_style_state) as? AppliedTextViewStyle)
+            ?: AppliedTextViewStyle().also { tv.setTag(R.id.reader_tv_style_state, it) }
+
+        if (typeface != null && applied.typeface !== typeface) {
+            applied.typeface = typeface
+            tv.typeface = typeface
+        }
+        if (!applied.colorInitialized || applied.textColorInt != textColorInt) {
+            applied.colorInitialized = true
+            applied.textColorInt = textColorInt
+            applyTextColor(tv, textColorInt)
+        }
+        val selectabilityChanged = tv.updateTextSelectability(textSelectable)
+        if (selectabilityChanged || applied.rawText !== rawText) {
+            applied.rawText = rawText
+            if (textSelectable) {
+                tv.setText(rawText, TextView.BufferType.SPANNABLE)
+            } else {
+                tv.text = rawText
+            }
+        }
     }
 
     private val currentReadingAloudDrawable by lazy {
         AppCompatResources.getDrawable(context, R.drawable.translucent_current_reading_text_background)
     }
 
-    private fun TextView.updateTextSelectability() {
-        val selectableText = currentTextSelectability()
+    /** Returns true if selectability changed on this TextView instance. */
+    private fun TextView.updateTextSelectability(selectableText: Boolean): Boolean {
         val previous = getTag(R.id.reader_orig_selectability) as? Boolean
-        if (previous == selectableText) return
+        if (previous == selectableText) return false
 
         setTag(R.id.reader_orig_selectability, selectableText)
         if (isTextSelectable != selectableText) {
@@ -538,6 +840,7 @@ internal class ReaderItemAdapter(
             setOnClickListener { onClick() }
             setOnTouchListener(null)
         }
+        return true
     }
 
     private fun parseTextColor(hex: String): Int? {
@@ -548,13 +851,12 @@ internal class ReaderItemAdapter(
         return parsed
     }
 
-    private fun applyTextColor(tv: TextView, colorHex: String) {
+    private fun applyTextColor(tv: TextView, customColorInt: Int?) {
         if (tv.getTag(R.id.reader_orig_color) == null) {
             tv.setTag(R.id.reader_orig_color, tv.textColors)
         }
-        val custom = if (colorHex.isNotEmpty()) parseTextColor(colorHex) else null
-        if (custom != null) {
-            tv.setTextColor(custom)
+        if (customColorInt != null) {
+            tv.setTextColor(customColorInt)
         } else {
             (tv.getTag(R.id.reader_orig_color) as? ColorStateList)?.let { tv.setTextColor(it) }
         }

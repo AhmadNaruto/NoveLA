@@ -23,17 +23,4 @@
 		tools:listitem="@layout/activity_reader_list_item_body"
 		/>
 
-	<androidx.compose.ui.platform.ComposeView
-		android:id="@+id/settings"
-		android:layout_width="match_parent"
-		android:layout_height="match_parent"
-		/>
-
-	<androidx.compose.ui.platform.ComposeView
-		android:id="@+id/loadingOverlay"
-		android:layout_width="match_parent"
-		android:layout_height="match_parent"
-		android:visibility="gone"
-		/>
-
 </FrameLayout>

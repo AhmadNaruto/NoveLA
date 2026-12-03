@@ -8,13 +8,11 @@ import my.noveldokusha.features.reader.domain.ImgEntry
 import my.noveldokusha.features.reader.domain.ReaderItem
 import org.jsoup.nodes.Entities
 import timber.log.Timber
-import java.util.concurrent.ConcurrentHashMap
 
 private val IMG_TAG_REGEX = Regex("<img\\b", RegexOption.IGNORE_CASE)
 private val IMG_ATTR_REGEX = Regex("""([a-zA-Z_:][-a-zA-Z0-9_.:]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
-private val COLLAPSE_SPACES = Regex("[ ]+")
 private val PARAGRAPH_BREAK = Regex("\\n\\s*\\n")
-private val compiledRegexCache = ConcurrentHashMap<String, Regex>()
+private val compiledRegexCache = boundedLruMap<String, Regex>(64)
 
 internal suspend fun textToItemsConverter(
     chapterUrl: String,
@@ -29,17 +27,18 @@ internal suspend fun textToItemsConverter(
 
     val items = mutableListOf<ReaderItem>()
     var itemPosition = chapterItemPositionDisplacement
-    var remaining = text
+    var cursor = 0
     var imgMatchCount = 0
 
-    while (true) {
-        val match = IMG_TAG_REGEX.find(remaining) ?: break
+    while (cursor < text.length) {
+        val match = IMG_TAG_REGEX.find(text, cursor) ?: break
         imgMatchCount++
 
-        val before = remaining.substring(0, match.range.first)
-        if (before.isNotBlank()) {
+        val tagStart = match.range.first
+        if (tagStart > cursor && hasNonWhitespace(text, cursor, tagStart)) {
+            val chunk = text.substring(cursor, tagStart)
             val bodyItems = buildBodyItems(
-                text = before,
+                text = chunk,
                 chapterUrl = chapterUrl,
                 chapterIndex = chapterIndex,
                 startPosition = itemPosition,
@@ -50,30 +49,33 @@ internal suspend fun textToItemsConverter(
             itemPosition += bodyItems.size
         }
 
-        val afterMatch = remaining.substring(match.range.first)
-        val imgTag = extractImgTag(afterMatch)
-        if (imgTag != null) {
-            val (src, yrel) = imgTag
-            items.add(ReaderItem.Image(
-                chapterUrl = chapterUrl,
-                chapterIndex = chapterIndex,
-                chapterItemPosition = itemPosition++,
-                location = ReaderItem.Location.MIDDLE,
-                text = "<img src=\"$src\" yrel=\"${"%.2f".format(yrel)}\">",
-                image = ImgEntry(path = src, yrel = yrel)
-            ))
+        val endIdx = text.indexOf('>', tagStart)
+        if (endIdx >= 0) {
+            val imgTag = extractImgTag(text, tagStart, endIdx)
+            if (imgTag != null) {
+                val (src, yrel) = imgTag
+                items.add(ReaderItem.Image(
+                    chapterUrl = chapterUrl,
+                    chapterIndex = chapterIndex,
+                    chapterItemPosition = itemPosition++,
+                    location = ReaderItem.Location.MIDDLE,
+                    text = "<img src=\"$src\" yrel=\"${"%.2f".format(yrel)}\">",
+                    image = ImgEntry(path = src, yrel = yrel)
+                ))
+            }
+            cursor = endIdx + 1
+        } else {
+            cursor = text.length
         }
-
-        val endIdx = afterMatch.indexOf('>')
-        remaining = if (endIdx >= 0) afterMatch.substring(endIdx + 1) else ""
     }
 
-    Timber.d("convert[%d] after loop: remaining.length=%d, items.size=%d, imgMatchCount=%d",
-        chapterIndex, remaining.length, items.size, imgMatchCount)
+    Timber.d("convert[%d] after loop: remainingLen=%d, items.size=%d, imgMatchCount=%d",
+        chapterIndex, (text.length - cursor).coerceAtLeast(0), items.size, imgMatchCount)
 
-    if (remaining.isNotBlank()) {
+    if (cursor < text.length && hasNonWhitespace(text, cursor, text.length)) {
+        val tail = if (cursor == 0) text else text.substring(cursor)
         val bodyItems = buildBodyItems(
-            text = remaining,
+            text = tail,
             chapterUrl = chapterUrl,
             chapterIndex = chapterIndex,
             startPosition = itemPosition,
@@ -85,7 +87,6 @@ internal suspend fun textToItemsConverter(
 
     // Assign locations
     if (items.isNotEmpty()) {
-        val firstType = items[0]::class.simpleName
         items[0] = items[0].let {
             when (it) {
                 is ReaderItem.Body -> it.copy(location = ReaderItem.Location.FIRST)
@@ -94,8 +95,6 @@ internal suspend fun textToItemsConverter(
             }
         }
         val lastIdx = items.lastIndex
-        val lastType = items[lastIdx]::class.simpleName
-        val lastBodyIdx = items.indexOfLast { it is ReaderItem.Body }
         items[lastIdx] = items[lastIdx].let {
             when (it) {
                 is ReaderItem.Body -> it.copy(location = ReaderItem.Location.LAST)
@@ -103,8 +102,7 @@ internal suspend fun textToItemsConverter(
                 else -> it
             }
         }
-        Timber.d("convert[%d] locations: items.size=%d, first=%s, lastIdx=%d lastType=%s, lastBodyIdx=%d",
-            chapterIndex, items.size, firstType, lastIdx, lastType, lastBodyIdx)
+        Timber.d("convert[%d] locations: items.size=%d", chapterIndex, items.size)
     } else {
         Timber.d("convert[%d] locations: items IS EMPTY", chapterIndex)
     }
@@ -112,13 +110,18 @@ internal suspend fun textToItemsConverter(
     items
 }
 
-private fun extractImgTag(text: String): Pair<String, Float>? {
-    val endIdx = text.indexOf('>')
-    if (endIdx < 0) return null
-    val tag = text.substring(0, endIdx + 1)
+private fun hasNonWhitespace(s: CharSequence, start: Int, end: Int): Boolean {
+    for (i in start until end) {
+        if (!s[i].isWhitespace()) return true
+    }
+    return false
+}
+
+private fun extractImgTag(text: String, tagStart: Int, tagEnd: Int): Pair<String, Float>? {
     var src: String? = null
     var dataSrc: String? = null
     var yrelRaw: String? = null
+    val tag = text.substring(tagStart, tagEnd + 1)
     for (match in IMG_ATTR_REGEX.findAll(tag)) {
         val name = match.groupValues[1]
         val value = match.groupValues[2].ifEmpty { match.groupValues[3].ifEmpty { match.groupValues[4] } }
@@ -134,6 +137,56 @@ private fun extractImgTag(text: String): Pair<String, Float>? {
     return Pair(resolvedSrc, yrel)
 }
 
+private fun normalizeBodyText(raw: String): String {
+    val stripped = if (raw.indexOf('<') >= 0) raw.replace(STRIP_HTML_TAGS, "") else raw
+    // Быстрая проверка: если нет <, >, \r\n, NBSP или двойных пробелов — возвращаем без аллокаций.
+    var needsNormalization = false
+    var prevWasSpace = false
+    var i = 0
+    while (i < stripped.length) {
+        val c = stripped[i]
+        if (c == '<' || c == '>' || c == '\u00A0' || (c == '\r' && i + 1 < stripped.length && stripped[i + 1] == '\n')) {
+            needsNormalization = true
+            break
+        }
+        if (c == ' ') {
+            if (prevWasSpace) {
+                needsNormalization = true
+                break
+            }
+            prevWasSpace = true
+        } else {
+            prevWasSpace = false
+        }
+        i++
+    }
+    if (!needsNormalization) return stripped
+
+    val sb = StringBuilder(stripped.length)
+    var idx = 0
+    val len = stripped.length
+    while (idx < len) {
+        val c = stripped[idx]
+        when {
+            c == '<' -> sb.append('⟨')
+            c == '>' -> sb.append('⟩')
+            c == '\r' && idx + 1 < len && stripped[idx + 1] == '\n' -> {
+                sb.append('\n')
+                idx++
+            }
+            c == ' ' || c == '\u00A0' -> {
+                sb.append(' ')
+                while (idx + 1 < len && (stripped[idx + 1] == ' ' || stripped[idx + 1] == '\u00A0')) {
+                    idx++
+                }
+            }
+            else -> sb.append(c)
+        }
+        idx++
+    }
+    return sb.toString()
+}
+
 private fun buildBodyItems(
     text: String,
     chapterUrl: String,
@@ -142,29 +195,27 @@ private fun buildBodyItems(
     userRegexRules: List<RegexRule>,
     sentenceSplittingEnabled: Boolean = false
 ): List<ReaderItem.Body> {
-    val cleanText = text
-        .replace(STRIP_HTML_TAGS, "")
-        .replace("<", "⟨")
-        .replace(">", "⟩")
-        .replace("\r\n", "\n")
-        .replace("\u00A0", " ")
-        .replace(COLLAPSE_SPACES, " ")
-
-    val processedText = applyUserRegexRules(cleanText, userRegexRules)
+    val cleanText = normalizeBodyText(text)
+    val processedText = if (userRegexRules.isEmpty()) cleanText else applyUserRegexRules(cleanText, userRegexRules)
     val blocks = processTextIntoLogicalBlocks(processedText, splitLongParagraphs = !sentenceSplittingEnabled)
     val paragraphs = if (sentenceSplittingEnabled) blocks.flatMap { SentenceSplitter.splitParagraph(it) } else blocks
 
-    return paragraphs.mapIndexedNotNull { i, para ->
+    val bodies = ArrayList<ReaderItem.Body>(paragraphs.size)
+    var pos = startPosition
+    for (para in paragraphs) {
         val trimmed = para.trim()
-        if (trimmed.isBlank()) return@mapIndexedNotNull null
-        ReaderItem.Body(
-            chapterUrl = chapterUrl,
-            chapterIndex = chapterIndex,
-            chapterItemPosition = startPosition + i,
-            text = trimmed,
-            location = ReaderItem.Location.MIDDLE
+        if (trimmed.isEmpty()) continue
+        bodies.add(
+            ReaderItem.Body(
+                chapterUrl = chapterUrl,
+                chapterIndex = chapterIndex,
+                chapterItemPosition = pos++,
+                text = trimmed,
+                location = ReaderItem.Location.MIDDLE
+            )
         )
     }
+    return bodies
 }
 
 internal fun processTextIntoLogicalBlocks(text: String, splitLongParagraphs: Boolean = true): List<String> {
@@ -288,9 +339,8 @@ internal fun applyUserRegexRules(text: String, rules: List<RegexRule>): String {
         if (!rule.isEnabled) continue
         try {
             val pattern = rule.effectivePattern
-            val regex = compiledRegexCache.getOrPut(pattern) {
-                if (compiledRegexCache.size > 64) compiledRegexCache.clear()
-                Regex(pattern)
+            val regex = synchronized(compiledRegexCache) {
+                compiledRegexCache.getOrPut(pattern) { Regex(pattern) }
             }
             result = result.replace(regex, rule.replacement)
         } catch (e: Exception) {

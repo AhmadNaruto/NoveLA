@@ -172,7 +172,11 @@ internal fun ReaderScreen(
             .onSizeChanged { readerAreaSize = it }
     ) {
         // Слой фона читалки: градиентный пресет или импортированная картинка под прозрачным Scaffold.
-        val bgLayer = backgroundLayer(state.settings.style.readerBackground.value)
+        val bgPref = state.settings.style.readerBackground.value
+        val availableBgs = BackgroundImageLoader.availableBackgrounds.value
+        val bgLayer = remember(bgPref, availableBgs) {
+            backgroundLayer(bgPref)
+        }
         when (val layer = bgLayer) {
             BackgroundLayer.None -> Spacer(
                 Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)

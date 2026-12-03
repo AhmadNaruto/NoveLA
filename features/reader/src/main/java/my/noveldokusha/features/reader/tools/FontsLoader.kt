@@ -3,12 +3,17 @@ package my.noveldokusha.features.reader.tools
 import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.res.ResourcesCompat
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import my.noveldokusha.reader.R
 import java.io.File
@@ -47,15 +52,23 @@ internal class FontsLoader(
         // Кэши статические: FontsLoader создаётся в двух местах (ReaderActivity и
         // StyleSettingDialog), импорт/удаление шрифта происходит на одном экземпляре,
         // а рендер — на другом. Статика — корневой фикс рассинхронизации.
-        private val typeFaceNORMALCache = mutableMapOf<String, Typeface>()
-        private val typeFaceBOLDCache = mutableMapOf<String, Typeface>()
-        private val fontFamilyCache = mutableMapOf<String, FontFamily>()
+        private const val MAX_CACHED_FONTS = 12
+        private val typeFaceNORMALCache = boundedLruMap<String, Typeface>(MAX_CACHED_FONTS)
+        private val typeFaceBOLDCache = boundedLruMap<String, Typeface>(MAX_CACHED_FONTS)
+        private val fontFamilyCache = boundedLruMap<String, FontFamily>(MAX_CACHED_FONTS)
+
+        private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val importMutex = Mutex()
+        @Volatile
+        private var initialScanCompleted = false
+        @Volatile
+        private var importedFontFilesByName: Map<String, File> = emptyMap()
 
         /** Инвалидирует кэши для ВСЕХ экземпляров FontsLoader. */
         fun resetCaches() {
-            typeFaceNORMALCache.clear()
-            typeFaceBOLDCache.clear()
-            fontFamilyCache.clear()
+            synchronized(typeFaceNORMALCache) { typeFaceNORMALCache.clear() }
+            synchronized(typeFaceBOLDCache) { typeFaceBOLDCache.clear() }
+            synchronized(fontFamilyCache) { fontFamilyCache.clear() }
         }
 
         // --- Чистые хелперы (без Android-зависимостей, тестируются на JVM) ---
@@ -92,34 +105,46 @@ internal class FontsLoader(
         /** Единый резолвер файла импортированного шрифта (используется NORMAL и BOLD). */
         private fun resolveFile(name: String): File? {
             val fileName = parsePrefValue(name) ?: return null
-            // Резолвим в ту же директорию, куда importFont пишет файлы (fontsDir) —
-            // иначе импортированные шрифты никогда не находятся и молча падают в serif.
+            importedFontFilesByName[fileName]?.let { return it }
+            if (initialScanCompleted || !::appContext.isInitialized) return null
             return File(fontsDir(), fileName).takeIf { it.exists() }
         }
 
         /** Директория импортированных шрифтов (зеркалит паттерн AppFileResolver `File(filesDir,"books")`). */
         private fun fontsDir(): File = File(appContext.filesDir, "fonts")
 
-        /** Список импортированных шрифтов в виде `font_file:`-значений, отсортированный по имени. */
-        fun scanImported(): List<String> =
+        /** Список импортированных файлов шрифтов, отсортированный по имени. */
+        private fun scanImportedFiles(): List<File> =
             fontsDir().listFiles()?.toList().orEmpty()
                 .filter { it.isFile }
-                .map { "font_file:" + it.name }
-                .sorted()
+                .sortedBy { it.name }
 
-        /** Обновляет реактивный список после импорта/удаления/старта (вызывается на Main). */
-        private fun refreshAvailableFonts() {
-            resetCaches()
-            availableFonts.value = systemFonts + scanImported()
+        /** Список импортированных шрифтов в виде `font_file:`-значений, отсортированный по имени. */
+        fun scanImported(): List<String> =
+            scanImportedFiles().map { "font_file:" + it.name }
+
+        /** Сканирует директорию на IO и публикует актуальный список шрифтов. */
+        private suspend fun refreshAvailableFontsAsync(clearTypefaceCaches: Boolean) {
+            val files = withContext(Dispatchers.IO) { scanImportedFiles() }
+            val byName = files.associateBy { it.name }
+            val importedNames = files.map { "font_file:" + it.name }
+            withContext(Dispatchers.Main.immediate) {
+                importedFontFilesByName = byName
+                initialScanCompleted = true
+                if (clearTypefaceCaches) {
+                    resetCaches()
+                }
+                availableFonts.value = systemFonts + importedNames
+            }
         }
 
-        /** Инициализирует статический appContext и сканирует fontsDir при первой конструкции. */
+        /** Инициализирует статический appContext и запускает фоновое сканирование fontsDir. */
         private fun initAppContext(context: Context) {
             if (!::appContext.isInitialized) {
                 appContext = context.applicationContext
-                // Первая конструкция (ReaderActivity) сканирует fontsDir: после рестарта
-                // процесса импортированные шрифты снова видны в дропдауне.
-                refreshAvailableFonts()
+                ioScope.launch {
+                    refreshAvailableFontsAsync(clearTypefaceCaches = false)
+                }
             }
         }
 
@@ -139,18 +164,28 @@ internal class FontsLoader(
         else -> null
     }
 
-    fun getTypeFaceNORMAL(name: String) = typeFaceNORMALCache.getOrPut(name) {
-        if (isImported(name)) {
+    fun getTypeFaceNORMAL(name: String): Typeface {
+        synchronized(typeFaceNORMALCache) {
+            typeFaceNORMALCache[name]?.let { return it }
+        }
+        val created = if (isImported(name)) {
             resolveFile(name)?.let { file ->
                 runCatching { Typeface.createFromFile(file) }.getOrNull()
             } ?: Typeface.create("serif", Typeface.NORMAL)
         } else {
             customTypeface(name) ?: Typeface.create(name, Typeface.NORMAL)
         }
+        synchronized(typeFaceNORMALCache) {
+            typeFaceNORMALCache[name] = created
+        }
+        return created
     }
 
-    fun getTypeFaceBOLD(name: String) = typeFaceBOLDCache.getOrPut(name) {
-        if (isImported(name)) {
+    fun getTypeFaceBOLD(name: String): Typeface {
+        synchronized(typeFaceBOLDCache) {
+            typeFaceBOLDCache[name]?.let { return it }
+        }
+        val created = if (isImported(name)) {
             resolveFile(name)?.let { file ->
                 runCatching { Typeface.createFromFile(file) }.getOrNull()
                     ?.let { Typeface.create(it, Typeface.BOLD) }
@@ -159,65 +194,73 @@ internal class FontsLoader(
             customTypeface(name)?.let { Typeface.create(it, Typeface.BOLD) }
                 ?: Typeface.create(name, Typeface.BOLD)
         }
+        synchronized(typeFaceBOLDCache) {
+            typeFaceBOLDCache[name] = created
+        }
+        return created
     }
 
-    fun getFontFamily(name: String) = fontFamilyCache.getOrPut(name) {
-        FontFamily(getTypeFaceNORMAL(name))
+    fun getFontFamily(name: String): FontFamily {
+        synchronized(fontFamilyCache) {
+            fontFamilyCache[name]?.let { return it }
+        }
+        val created = FontFamily(getTypeFaceNORMAL(name))
+        synchronized(fontFamilyCache) {
+            fontFamilyCache[name] = created
+        }
+        return created
     }
 
-    /** Импортирует шрифт из content-URI: копирует файл, валидирует, обновляет список. */
+    /** Импортирует шрифт из content-URI: потоково копирует файл, валидирует, обновляет список. */
     suspend fun importFont(uri: Uri): Result<Unit> {
         // Копирование и валидация — на IO; обновление кэшей/списка — на Main после завершения.
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                val rawName = context.contentResolver.query(uri, null, null, null, null)
-                    ?.use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            if (idx >= 0) cursor.getString(idx) else null
-                        } else null
-                    }
-                    ?: uri.lastPathSegment
-                    ?: "font"
+                val rawName = queryUriDisplayName(context, uri, fallback = "font")
 
                 var fileName = sanitizeFileName(rawName)
                 // Расширение — рекомендательное: реальный гейт — createFromFile ниже.
                 if (!isValidFontExtension(fileName)) fileName += ".ttf"
 
-                val dir = fontsDir().apply { mkdirs() }
-                val file = File(dir, fileName)
+                importMutex.withLock {
+                    val dir = fontsDir().apply { mkdirs() }
+                    val file = File(dir, fileName)
 
-                val input = context.contentResolver.openInputStream(uri)
-                    ?: return@runCatching error("Не удалось открыть поток для $uri")
-                input.use { stream ->
-                    val bytes = stream.readBytes()
-                    if (bytes.size > MAX_IMPORT_BYTES) {
-                        file.delete()
-                        return@runCatching error("Файл шрифта превышает лимит ${MAX_IMPORT_BYTES} байт")
+                    when (copyUriStreamWithLimit(context, uri, file, MAX_IMPORT_BYTES)) {
+                        CopyStreamResult.Success -> Unit
+                        CopyStreamResult.OpenFailed ->
+                            return@runCatching error("Не удалось открыть поток для $uri")
+                        CopyStreamResult.SizeExceeded ->
+                            return@runCatching error("Файл шрифта превышает лимит $MAX_IMPORT_BYTES байт")
                     }
-                    file.outputStream().use { it.write(bytes) }
-                }
 
-                // Валидация: повреждённый/не-шрифт файл удаляем и сообщаем об ошибке.
-                runCatching { Typeface.createFromFile(file) }.getOrElse {
-                    file.delete()
-                    return@runCatching error("Файл не является валидным шрифтом: $fileName")
+                    // Валидация: повреждённый/не-шрифт файл удаляем и сообщаем об ошибке.
+                    runCatching { Typeface.createFromFile(file) }.getOrElse {
+                        file.delete()
+                        return@runCatching error("Файл не является валидным шрифтом: $fileName")
+                    }
                 }
 
                 Unit
             }
         }
-        if (result.isSuccess) refreshAvailableFonts()
+        if (result.isSuccess) refreshAvailableFontsAsync(clearTypefaceCaches = true)
         return result
     }
 
-    /** Удаляет импортированный шрифт; системные/встроенные значения не трогает. */
-    fun deleteFont(value: String): Boolean {
+    /** Удаляет импортированный шрифт на IO; системные/встроенные значения не трогает. */
+    suspend fun deleteFont(value: String): Boolean {
         if (!isImported(value)) return false
         val fileName = parsePrefValue(value) ?: return false
-        val file = File(fontsDir(), fileName)
-        val deleted = file.delete() || !file.exists()
-        if (deleted) refreshAvailableFonts()
+        val deleted = withContext(Dispatchers.IO + NonCancellable) {
+            val file = File(fontsDir(), fileName)
+            file.delete() || !file.exists()
+        }
+        if (deleted) {
+            withContext(NonCancellable) {
+                refreshAvailableFontsAsync(clearTypefaceCaches = true)
+            }
+        }
         return deleted
     }
 }
