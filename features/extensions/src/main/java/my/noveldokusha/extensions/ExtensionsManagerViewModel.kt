@@ -728,8 +728,12 @@ class ExtensionsManagerViewModel @Inject constructor(
     private fun toggleExtension(extensionId: String, enabled: Boolean) {
         viewModelScope.launch {
             try {
-                if (enabled) extensionManager.enableExtension(extensionId)
-                else         extensionManager.disableExtension(extensionId)
+                if (enabled) {
+                    extensionManager.enableExtension(extensionId)
+                } else {
+                    extensionManager.disableExtension(extensionId)
+                    luaSourceLoader.unloadSource(extensionId)
+                }
                 // Scraper обновится реактивно
             } catch (e: CancellationException) {
                 throw e

@@ -55,20 +55,22 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         internal fun fromPointer(ptr: Long): Globals? = activeGlobals[ptr]?.get()
 
         init {
+            val customLibPath = System.getProperty("novela.lua.native.path")?.takeIf { it.isNotBlank() }
             try {
-                android.util.Log.i("NOVELA_LUA", "Loading liblua.so...")
-                System.loadLibrary("lua")
-                android.util.Log.i("NOVELA_LUA", "liblua.so loaded successfully")
+                runCatching { android.util.Log.i("NOVELA_LUA", "Loading liblua.so...") }
+                if (customLibPath != null) {
+                    System.load(customLibPath)
+                } else {
+                    System.loadLibrary("lua")
+                }
+                runCatching { android.util.Log.i("NOVELA_LUA", "liblua.so loaded successfully") }
             } catch (e: Throwable) {
                 val stack = e.stackTraceToString()
-                val text = "=== FATAL: System.loadLibrary(\"lua\") FAILED ===\n$stack\n"
-                android.util.Log.e("NOVELA_LUA", text)
-                try { java.io.File("/sdcard/Download/novela_crash.txt").writeText(text) } catch (_: Throwable) {}
-                try {
-                    val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-                    java.io.File(dir, "novela_crash.txt").writeText(text)
-                } catch (_: Throwable) {}
-                try { java.io.File("/sdcard/Download/novela_startup_log.txt").appendText("FATAL: System.loadLibrary(lua) failed: ${e.message}\n") } catch (_: Throwable) {}
+                val text = "=== FATAL: Failed to load native lua library ===\n$stack\n"
+                val logged = runCatching { android.util.Log.e("NOVELA_LUA", text) }.isSuccess
+                if (!logged) {
+                    System.err.println(text)
+                }
                 throw e
             }
         }
@@ -320,6 +322,9 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
 
     val isNativeEngine: Boolean
         get() = statePtr != 0L
+
+    val isClosed: Boolean
+        get() = statePtr == 0L
 
     override operator fun set(key: LuaValue, value: LuaValue) = synchronized(this) {
         checkState()

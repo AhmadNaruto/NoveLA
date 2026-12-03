@@ -5,11 +5,17 @@ import java.util.concurrent.ConcurrentHashMap
 object PluginUARegistry {
     private val sourcePresets = ConcurrentHashMap<String, String>()
     private val hostPresets = ConcurrentHashMap<String, String>()
+    private val sourceHosts = ConcurrentHashMap<String, Pair<String, String>>()
 
     fun register(sourceId: String, presetName: String) { sourcePresets[sourceId] = presetName }
     fun getPreset(sourceId: String): String? = sourcePresets[sourceId]
 
-    fun registerHost(host: String, presetName: String) { hostPresets[host] = presetName }
+    fun registerHost(host: String, presetName: String, sourceId: String? = null) {
+        hostPresets[host] = presetName
+        if (sourceId != null) {
+            sourceHosts[sourceId] = host to presetName
+        }
+    }
 
     fun getPresetForHost(requestHost: String): String? {
         hostPresets[requestHost]?.let { return it }
@@ -21,9 +27,30 @@ object PluginUARegistry {
         return null
     }
 
+    fun unregister(sourceId: String) {
+        sourcePresets.remove(sourceId)
+        val removed = sourceHosts.remove(sourceId) ?: return
+        val host = removed.first
+        val fallback = sourceHosts.values.firstOrNull { it.first == host }?.second
+        if (fallback != null) {
+            hostPresets[host] = fallback
+        } else {
+            hostPresets.remove(host)
+        }
+    }
+
+    fun retainOnlySources(activeSourceIds: Set<String>) {
+        val stale = (sourcePresets.keys + sourceHosts.keys).toSet() - activeSourceIds
+        stale.forEach(::unregister)
+    }
+
     fun resolveUAString(presetName: String): String? = UAPresets.resolve(presetName)
 
-    fun clear() { sourcePresets.clear(); hostPresets.clear() }
+    fun clear() {
+        sourcePresets.clear()
+        hostPresets.clear()
+        sourceHosts.clear()
+    }
 }
 
 object UAPresets {

@@ -115,7 +115,7 @@ target_compile_options(${PROJECT_NAME} PRIVATE
 
 target_link_options(${PROJECT_NAME} PRIVATE
     -Wl,--gc-sections
-    -Wl,-z,max-page-size=16384
+    $<$<PLATFORM_ID:Android>:-Wl,-z,max-page-size=16384>
     $<$<CONFIG:Release>:-flto=thin>
     $<$<CONFIG:Release>:-Wl,--strip-all>
 )

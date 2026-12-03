@@ -450,7 +450,7 @@ class AppPreferences @Inject constructor(
         override var value by SharedPreference_String(
             name,
             preferences,
-            "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/main/index.yaml"
+            DEFAULT_EXTENSIONS_REPOSITORY_URL
         )
     }
     val EXTENSIONS_AVAILABLE_CACHE = object : Preference<List<ExtensionInfoCached>>("EXTENSIONS_AVAILABLE_CACHE") {
@@ -586,6 +586,8 @@ class AppPreferences @Inject constructor(
     // Значения scope: "STANDARD" (текст глав + заголовок главы) или "FULL"
     // (дополнительно заголовок и описание новеллы).
     companion object {
+        const val DEFAULT_EXTENSIONS_REPOSITORY_URL =
+            "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/main/index.yaml"
         const val TRANSLATION_SCOPE_STANDARD = "STANDARD"
         const val TRANSLATION_SCOPE_FULL = "FULL"
     }

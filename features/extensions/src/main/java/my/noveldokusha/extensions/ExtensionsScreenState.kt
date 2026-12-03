@@ -3,6 +3,7 @@ package my.noveldokusha.extensions
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import my.noveldokusha.core.Extension
+import my.noveldokusha.core.appPreferences.AppPreferences
 @Immutable
 data class ExtensionsScreenState(
     val extensions: List<Extension> = emptyList(),
@@ -12,7 +13,7 @@ data class ExtensionsScreenState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val showRepositoryDialog: Boolean = false,
-    val repositoryUrl: String = "https://raw.githubusercontent.com/HnDK0/external-sources/refs/heads/main/index.yaml",
+    val repositoryUrl: String = AppPreferences.DEFAULT_EXTENSIONS_REPOSITORY_URL,
     val showLuaEditor: Boolean = false,
     val luaEditorExtensionId: String? = null,
     val luaEditorTitle: String = "",

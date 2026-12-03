@@ -18,23 +18,17 @@ import my.noveldokusha.core.ExtensionManager
 import my.noveldokusha.core.isNovelContentType
 import my.noveldokusha.network.NetworkClient
 import my.noveldokusha.network.postRequest
-import my.noveldokusha.scraper.configs.SourceMetadata
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.Jsoup
-import org.jsoup.nodes.Element
 import okhttp3.Headers.Companion.toHeaders
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import com.github.anaruto.lua.*
 import androidx.core.os.ConfigurationCompat
 import timber.log.Timber
 import my.noveldokusha.core.atomicWrite
-import my.noveldokusha.core.utils.AppJson
 import my.noveldokusha.core.utils.parseJsonObjectMap
 import my.noveldokusha.core.utils.parseYamlMap
-import my.noveldokusha.core.utils.toAny
-import my.noveldokusha.core.utils.toJsonElement
 import my.noveldokusha.core.utils.toJsonString
 import java.io.File
 import java.net.URI
@@ -45,9 +39,13 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import android.util.LruCache
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import my.noveldokusha.network.LuaSsrfTag
 import my.noveldokusha.network.SsrfGuard
 import my.noveldokusha.network.getRequest
+import my.noveldokusha.network.interceptors.LuaCfOptionsRegistry
+import my.noveldokusha.network.interceptors.PluginUARegistry
 
 
 // =============================================================================
@@ -137,6 +135,11 @@ class LuaEngine @Inject constructor(
     // ограниченного пула (Dispatchers.IO.limitedParallelism(4)).
     private val usedBytecodeCache = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
+    internal data class LoadedLuaScript(
+        val globals: Globals,
+        val script: LuaValue,
+    )
+
     private fun createSandboxGlobals(): Globals = createLuaSandboxGlobals()
 
     private fun wrapScriptResult(globals: Globals, result: LuaValue): LuaValue {
@@ -148,11 +151,28 @@ class LuaEngine @Inject constructor(
         return t
     }
 
-    suspend fun loadScript(luaCode: String): LuaValue = withContext(Dispatchers.IO) {
+    internal suspend fun loadScriptWithGlobals(
+        luaCode: String,
+        chunkName: String = SCRIPT_CHUNK_NAME,
+    ): LoadedLuaScript = withContext(Dispatchers.IO) {
         val globals = createSandboxGlobals()
-        registerApi(globals)
-        val result = withTimeout(10_000) { loadScriptChunk(globals, luaCode).call() }
-        wrapScriptResult(globals, result)
+        try {
+            registerApi(globals)
+            val result = withTimeout(10_000) { loadScriptChunk(globals, luaCode, chunkName).call() }
+            LoadedLuaScript(globals, wrapScriptResult(globals, result))
+        } catch (t: Throwable) {
+            runCatching { globals.close() }
+            throw t
+        }
+    }
+
+    suspend fun loadScript(luaCode: String): LuaValue =
+        loadScriptWithGlobals(luaCode, SCRIPT_CHUNK_NAME).script
+
+    /** Compiles and runs [luaCode] to verify syntax/init, closing its temporary VM immediately. */
+    internal suspend fun validateChunk(luaCode: String, fileName: String) {
+        val loaded = loadScriptWithGlobals(luaCode, fileName)
+        runCatching { loaded.globals.close() }
     }
 
     /**
@@ -161,19 +181,23 @@ class LuaEngine @Inject constructor(
      * или апгрейд движка автоматически инвалидируют кэш. При повреждённом/несовместимом
      * байткоде удаляем файл и перекомпилируем из текста.
      */
-    private fun loadScriptChunk(globals: Globals, luaCode: String): LuaValue {
+    private fun loadScriptChunk(
+        globals: Globals,
+        luaCode: String,
+        chunkName: String = SCRIPT_CHUNK_NAME,
+    ): LuaValue {
         val cacheFile = bytecodeCacheFile(luaCode)
         if (cacheFile.exists()) {
             try {
                 val bytes = cacheFile.readBytes()
                 usedBytecodeCache.add(cacheFile.name)
-                return loadLuaBytecodeChunk(globals, bytes, SCRIPT_CHUNK_NAME)
+                return loadLuaBytecodeChunk(globals, bytes, chunkName)
             } catch (e: Exception) {
                 Timber.w(e, "Corrupt Lua bytecode cache, recompiling: ${cacheFile.name}")
                 cacheFile.delete()
             }
         }
-        val bytes = compileLuaBytecode(globals, luaCode, SCRIPT_CHUNK_NAME)
+        val bytes = compileLuaBytecode(globals, luaCode, chunkName)
         try {
             cacheFile.parentFile?.mkdirs()
             atomicWrite(cacheFile, bytes)
@@ -181,7 +205,7 @@ class LuaEngine @Inject constructor(
         } catch (e: Exception) {
             Timber.w(e, "Failed to save Lua bytecode cache: ${cacheFile.name}")
         }
-        return loadLuaBytecodeChunk(globals, bytes, SCRIPT_CHUNK_NAME)
+        return loadLuaBytecodeChunk(globals, bytes, chunkName)
     }
 
     private fun bytecodeCacheFile(luaCode: String): File {
@@ -222,19 +246,23 @@ class LuaEngine @Inject constructor(
     }
 
     suspend fun loadFromScript(scriptContent: String, iconUrl: String? = null): SourceInterface.Catalog {
-        val globals = createSandboxGlobals()
-        registerApi(globals)
-        val result = withTimeout(10_000) { globals.load(scriptContent, SCRIPT_CHUNK_NAME).call() }
-        val luaScript = wrapScriptResult(globals, result)
-        return createLuaSourceAdapter(context, luaScript, this, iconUrl, null)
+        val loaded = loadScriptWithGlobals(scriptContent, SCRIPT_CHUNK_NAME)
+        return try {
+            createLuaSourceAdapter(context, loaded.script, this, iconUrl, null)
+        } catch (t: Throwable) {
+            runCatching { loaded.globals.close() }
+            throw t
+        }
     }
 
     suspend fun loadFromScriptWithFileName(scriptContent: String, fileName: String, iconUrl: String? = null): SourceInterface.Catalog {
-        val globals = createSandboxGlobals()
-        registerApi(globals)
-        val result = withTimeout(10_000) { globals.load(scriptContent, fileName).call() }
-        val luaScript = wrapScriptResult(globals, result)
-        return createLuaSourceAdapter(context, luaScript, this, iconUrl, fileName)
+        val loaded = loadScriptWithGlobals(scriptContent, fileName)
+        return try {
+            createLuaSourceAdapter(context, loaded.script, this, iconUrl, fileName)
+        } catch (t: Throwable) {
+            runCatching { loaded.globals.close() }
+            throw t
+        }
     }
 
     private fun registerApi(g: Globals) {
@@ -248,36 +276,12 @@ class LuaEngine @Inject constructor(
         g.set("get_preference",         GetPreferenceFunction()        as LuaValue)
         g.set("set_preference",         SetPreferenceFunction()        as LuaValue)
         g.set("get_localStorage",       GetLocalStorageFunction()      as LuaValue)
-        // URL & Unicode helpers that require JVM Charset / Normalizer tables even on native engine
+        // URL & Unicode helpers that require JVM Charset / Normalizer tables on native engine
         g.set("url_resolve",            UrlResolveFunction()           as LuaValue)
         g.set("url_encode_charset",     UrlEncodeCharsetFunction()     as LuaValue)
         g.set("string_normalize",       StringNormalizeFunction()      as LuaValue)
         g.set("string_clean",           StringCleanFunction()          as LuaValue)
-
-        // Native C extensions are preloaded by linit.c.
-        // Fallback to pure Kotlin implementations only if running without native state (e.g. JVM unit tests).
-        if (!g.isNativeEngine) {
-            g.set("aes_decrypt",            AesDecryptFunction()           as LuaValue)
-            g.set("base64_decode",          Base64DecodeFunction()         as LuaValue)
-            g.set("base64_encode",          Base64EncodeFunction()         as LuaValue)
-            g.set("html_parse",             HtmlParseFunction()            as LuaValue)
-            g.set("html_select",            HtmlSelectFunction()           as LuaValue)
-            g.set("html_select_first",      HtmlSelectFirstFunction()      as LuaValue)
-            g.set("html_attr",              HtmlAttrFunction()             as LuaValue)
-            g.set("html_text",              HtmlTextFunction()             as LuaValue)
-            g.set("html_remove",            HtmlRemoveFunction()           as LuaValue)
-            g.set("url_encode",             UrlEncodeFunction()            as LuaValue)
-            g.set("regex_match",            RegexMatchFunction()           as LuaValue)
-            g.set("regex_replace",          RegexReplaceFunction()         as LuaValue)
-            g.set("string_split",           StringSplitFunction()          as LuaValue)
-            g.set("string_trim",            StringTrimFunction()           as LuaValue)
-            g.set("string_starts_with",     StringStartsWithFunction()     as LuaValue)
-            g.set("string_ends_with",       StringEndsWithFunction()       as LuaValue)
-            g.set("unescape_unicode",       UnescapeUnicodeFunction()      as LuaValue)
-            g.set("json_parse",             JsonParseFunction()            as LuaValue)
-            g.set("json_stringify",         JsonStringifyFunction()        as LuaValue)
-        }
-        // Misc
+        // Misc (native C extensions json, regex, html, util are preloaded by linit.c)
         g.set("detect_pagination",      DetectPaginationFunction()     as LuaValue)
         g.set("sleep",                  SleepFunction()                as LuaValue)
         g.set("log_info",               LogInfoFunction()              as LuaValue)
@@ -546,34 +550,6 @@ class LuaEngine @Inject constructor(
         }
     }
 
-    private fun getOrCreateResponseMetatable(globals: Globals): LuaTable {
-        val existing = globals.get(RESPONSE_MT_KEY)
-        if (existing.istable()) return existing.checktable()
-        val toHtml = object : TwoArgFunction() {
-            override fun call(self: LuaValue, baseUrlArg: LuaValue): LuaValue {
-                val bodyVal = self.get("body")
-                if (bodyVal.type() != LuaValue.TSTRING) return LuaValue.NIL
-                val parseFunc = globals.get("html_parse")
-                if (!parseFunc.isfunction()) return LuaValue.NIL
-                val baseUri = baseUrlArg.optjstring(null)?.takeIf { it.isNotEmpty() }
-                    ?: self.get("_request_url").optjstring(null)?.takeIf { it.isNotEmpty() }
-                return if (baseUri != null) {
-                    parseFunc.call(bodyVal, LuaValue.valueOf(baseUri))
-                } else {
-                    parseFunc.call(bodyVal)
-                }
-            }
-        }
-        val indexTable = LuaTable().apply {
-            set("toHtml", toHtml)
-            set("to_html", toHtml)
-        }
-        return LuaTable().apply {
-            set(LuaValue.INDEX, indexTable)
-            globals.set(RESPONSE_MT_KEY, this)
-        }
-    }
-
     /** Materializes [raw] as a Lua response table with headers and `:toHtml()`/`:to_html()`. */
     private fun buildResponseTable(globals: Globals, raw: RawHttpResponse): LuaTable {
         val bodyValue: LuaValue = if (raw.binaryBody != null) {
@@ -586,7 +562,7 @@ class LuaEngine @Inject constructor(
             LuaValue.valueOf(raw.body ?: "")
         }
         val headersTable = buildHeadersTable(raw.headers)
-        val table = if (globals.isNativeEngine) globals.newTable() else LuaTable()
+        val table = globals.newTable()
         table.set("success", LuaValue.valueOf(raw.success))
         table.set("body", bodyValue)
         table.set("code", LuaValue.valueOf(raw.code))
@@ -594,11 +570,7 @@ class LuaEngine @Inject constructor(
             table.set("_request_url", LuaValue.valueOf(raw.requestUrl))
         }
         table.set("headers", headersTable)
-        if (globals.isNativeEngine) {
-            globals.attachResponseMetatable(table)
-        } else {
-            table.setmetatable(getOrCreateResponseMetatable(globals))
-        }
+        globals.attachResponseMetatable(table)
         return table
     }
 
@@ -859,180 +831,10 @@ class LuaEngine @Inject constructor(
         }
     }
 
-    // ── Crypto ────────────────────────────────────────────────────────────────
-
-    private inner class AesDecryptFunction : ThreeArgFunction() {
-        override fun call(a1: LuaValue, a2: LuaValue, a3: LuaValue): LuaValue = try {
-            val cipher  = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
-            cipher.init(
-                javax.crypto.Cipher.DECRYPT_MODE,
-                javax.crypto.spec.SecretKeySpec(a2.checkjstring().toByteArray(), "AES"),
-                javax.crypto.spec.IvParameterSpec(a3.checkjstring().toByteArray())
-            )
-            LuaValue.valueOf(String(cipher.doFinal(
-                android.util.Base64.decode(a1.checkjstring(), android.util.Base64.DEFAULT)
-            ), Charsets.UTF_8))
-        } catch (e: Exception) { Timber.e(e, "aes_decrypt failed"); LuaValue.NIL }
-    }
-
-    private inner class Base64DecodeFunction : OneArgFunction() {
-        override fun call(arg: LuaValue): LuaValue = try {
-            LuaValue.valueOf(String(
-                android.util.Base64.decode(arg.checkjstring(), android.util.Base64.DEFAULT),
-                Charsets.UTF_8
-            ))
-        } catch (_: Exception) { LuaValue.NIL }
-    }
-
-    private inner class Base64EncodeFunction : OneArgFunction() {
-        override fun call(arg: LuaValue): LuaValue = try {
-            LuaValue.valueOf(android.util.Base64.encodeToString(
-                arg.checkjstring().toByteArray(Charsets.UTF_8),
-                android.util.Base64.NO_WRAP
-            ))
-        } catch (_: Exception) { LuaValue.NIL }
-    }
-
-    // ── HTML ──────────────────────────────────────────────────────────────────
-
-    /**
-     * html_parse(html [, base_uri]) → { text, html, title, body, select, selectFirst, select_first, ... }
-     */
-    private inner class HtmlParseFunction : TwoArgFunction() {
-        override fun call(a1: LuaValue, a2: LuaValue): LuaValue = try {
-            val html = a1.checkjstring()
-            val baseUri = a2.optjstring("")
-            val doc = if (baseUri.isNotEmpty()) Jsoup.parse(html, baseUri) else Jsoup.parse(html)
-            LuaTable().also { t ->
-                t.set("text", LuaValue.valueOf(doc.text()))
-                t.set("html", LuaValue.valueOf(doc.html()))
-                t.set("title", LuaValue.valueOf(doc.title()))
-                t.set("body", elementToTable(doc.body()))
-                t.set("select", selectorListMethod(doc))
-                val selectFirstFn = selectorFirstMethod(doc)
-                t.set("selectFirst", selectFirstFn)
-                t.set("select_first", selectFirstFn)
-                val rootFn = object : ZeroArgFunction() {
-                    override fun call(): LuaValue = elementToTable(doc)
-                }
-                t.set("root", rootFn)
-                val baseUriFn = object : ZeroArgFunction() {
-                    override fun call(): LuaValue = LuaValue.valueOf(doc.baseUri())
-                }
-                t.set("baseUri", baseUriFn)
-                t.set("base_uri", baseUriFn)
-                val setBaseUriFn = object : VarArgFunction() {
-                    override fun invoke(args: Varargs): Varargs {
-                        val uri = (if (args.narg() >= 2) args.arg(2) else args.arg(1)).optjstring("")
-                        doc.setBaseUri(uri)
-                        return LuaValue.NIL
-                    }
-                }
-                t.set("setBaseUri", setBaseUriFn)
-                t.set("set_base_uri", setBaseUriFn)
-            }
-        } catch (e: Exception) { Timber.e(e, "html_parse"); LuaValue.NIL }
-    }
-
-    /**
-     * html_select(html_or_element, css_selector) → array of element tables
-     * Each element: { text, html, href, src, title, class, id, attr(name), remove() }
-     */
-    private inner class HtmlSelectFunction : TwoArgFunction() {
-        override fun call(a1: LuaValue, a2: LuaValue): LuaValue = try {
-            val el = elementFromValue(a1)
-            val elems = if (el != null) {
-                el.select(a2.checkjstring())
-            } else {
-                Jsoup.parse(a1.checkjstring()).select(a2.checkjstring())
-            }
-            LuaTable().also { t -> elems.forEachIndexed { i, e -> t.set(i + 1, elementToTable(e)) } }
-        } catch (e: Exception) { Timber.e(e, "html_select"); LuaTable() }
-    }
-
-    /**
-     * html_select_first(html_or_element, css_selector) → element table or nil
-     */
-    private inner class HtmlSelectFirstFunction : TwoArgFunction() {
-        override fun call(a1: LuaValue, a2: LuaValue): LuaValue = try {
-            val el = elementFromValue(a1)
-            val first = if (el != null) {
-                el.selectFirst(a2.checkjstring())
-            } else {
-                Jsoup.parse(a1.checkjstring()).selectFirst(a2.checkjstring())
-            }
-            if (first != null) elementToTable(first) else LuaValue.NIL
-        } catch (e: Exception) { Timber.e(e, "html_select_first"); LuaValue.NIL }
-    }
-
-    /**
-     * html_attr(html_or_element, css_selector, attr_name) → string
-     * Shorthand for: html_select(html, sel)[1].attr(name)
-     */
-    private inner class HtmlAttrFunction : ThreeArgFunction() {
-        override fun call(a1: LuaValue, a2: LuaValue, a3: LuaValue): LuaValue = try {
-            val el = elementFromValue(a1)
-            val target = if (el != null) {
-                el.selectFirst(a2.checkjstring())
-            } else {
-                Jsoup.parse(a1.checkjstring()).selectFirst(a2.checkjstring())
-            }
-            if (target != null) LuaValue.valueOf(target.attr(a3.checkjstring())) else LuaValue.valueOf("")
-        } catch (_: Exception) { LuaValue.valueOf("") }
-    }
-
-    /**
-     * html_text(html_or_element) → extracted text (respects <p>, <br>)
-     */
-    private inner class HtmlTextFunction : OneArgFunction() {
-        override fun call(arg: LuaValue): LuaValue = try {
-            val el = elementFromValue(arg)
-            val text = if (el != null) {
-                TextExtractor.get(el)
-            } else {
-                val doc = Jsoup.parseBodyFragment(arg.tojstring())
-                TextExtractor.get(doc.body())
-            }
-            LuaValue.valueOf(text)
-        } catch (e: Exception) {
-            Timber.e(e, "html_text failed")
-            LuaValue.NIL
-        }
-    }
-
-    /**
-     * html_remove(html, selector1, selector2, ...) → cleaned html string
-     * Аналог removeElementsDOM — удаляет элементы перед извлечением текста.
-     */
-    private inner class HtmlRemoveFunction : VarArgFunction() {
-        override fun invoke(args: Varargs): Varargs {
-            return try {
-                val arg1 = args.arg(1)
-                val el = elementFromValue(arg1)
-                if (el != null) {
-                    for (i in 2..args.narg()) {
-                        val selector = args.arg(i).optjstring(null) ?: continue
-                        if (selector.isNotBlank()) el.select(selector).remove()
-                    }
-                    LuaValue.valueOf(el.html())
-                } else {
-                    val html = arg1.checkjstring()
-                    val doc  = Jsoup.parse(html)
-                    for (i in 2..args.narg()) {
-                        val selector = args.arg(i).optjstring(null) ?: continue
-                        if (selector.isNotBlank()) doc.select(selector).remove()
-                    }
-                    LuaValue.valueOf(doc.body().html())
-                }
-            } catch (e: Exception) {
-                Timber.e(e, "html_remove")
-                args.arg(1)
-            }
-        }
-    }
+    // ── URL & Unicode helpers ─────────────────────────────────────────────────
 
     // string_clean(str) — normalize Unicode + collapse whitespace + trim
-// Эквивалент Kotlin: Clean() = normalizeUnicode().regexReplace("""\s+""", " ").trim()
+    // Эквивалент Kotlin: Clean() = normalizeUnicode().regexReplace("""\s+""", " ").trim()
     private inner class StringCleanFunction : OneArgFunction() {
         override fun call(arg: LuaValue): LuaValue {
             val s = arg.optjstring("")
@@ -1044,98 +846,6 @@ class LuaEngine @Inject constructor(
 
     private fun htmlFromValue(v: LuaValue): String =
         if (v.istable()) v.checktable().get("html").optjstring("") else v.checkjstring()
-
-    // Extracts the wrapped Jsoup Element directly from the LuaTable userdata.
-    // This allows functions like html_select/html_text to execute queries directly on the DOM tree
-    // instead of serializing the element to HTML and re-parsing it, saving CPU and memory.
-    private fun elementFromValue(v: LuaValue): Element? {
-        if (v.istable()) {
-            val user = v.checktable().get("__element")
-            if (user.isuserdata(Element::class.java)) {
-                return user.touserdata(Element::class.java) as Element
-            }
-        }
-        return null
-    }
-
-    private fun selectorListMethod(target: Element): LuaFunction = object : VarArgFunction() {
-        override fun invoke(args: Varargs): Varargs {
-            val selector = (if (args.narg() >= 2) args.arg(2) else args.arg(1)).checkjstring()
-            return try {
-                val elems = target.select(selector)
-                LuaTable().also { list -> elems.forEachIndexed { i, e -> list.set(i + 1, elementToTable(e)) } }
-            } catch (_: Exception) {
-                LuaTable()
-            }
-        }
-    }
-
-    private fun selectorFirstMethod(target: Element): LuaFunction = object : VarArgFunction() {
-        override fun invoke(args: Varargs): Varargs {
-            val selector = (if (args.narg() >= 2) args.arg(2) else args.arg(1)).checkjstring()
-            return try {
-                target.selectFirst(selector)?.let { elementToTable(it) } ?: LuaValue.NIL
-            } catch (_: Exception) {
-                LuaValue.NIL
-            }
-        }
-    }
-
-    // Converts a Jsoup Element to a LuaTable lazily using Lua metatables.
-    // Eagerly extracting text/html for all elements on every select call created severe GC pressure
-    // and slow JVM execution. Now properties are evaluated on-demand and cached in the table.
-    private fun elementToTable(el: Element): LuaTable {
-        val t = LuaTable()
-        t.set("__element", LuaUserdata(el))
-
-        val mt = LuaTable()
-        mt.set(LuaValue.INDEX, object : TwoArgFunction() {
-            override fun call(table: LuaValue, key: LuaValue): LuaValue {
-                val keyStr = key.optjstring(null) ?: return LuaValue.NIL
-                val value = when (keyStr) {
-                    "text" -> LuaValue.valueOf(el.text())
-                    "html" -> LuaValue.valueOf(el.html())
-                    "href" -> LuaValue.valueOf(el.attr("abs:href").ifEmpty { el.attr("href") })
-                    "src" -> LuaValue.valueOf(el.attr("abs:src").ifEmpty  { el.attr("src")  })
-                    "title" -> LuaValue.valueOf(el.attr("title"))
-                    "class" -> LuaValue.valueOf(el.attr("class"))
-                    "id" -> LuaValue.valueOf(el.attr("id"))
-                    "get_text" -> object : ZeroArgFunction() { override fun call() = LuaValue.valueOf(el.text()) }
-                    "get_html" -> object : ZeroArgFunction() { override fun call() = LuaValue.valueOf(el.html()) }
-                    // Lua `el:attr("x")` == `el.attr(el, "x")` — колонический вызов добавляет self
-                    // первым аргументом. Берём последний аргумент, чтобы поддерживать оба стиля.
-                    "attr" -> object : VarArgFunction() {
-                        override fun invoke(args: Varargs): Varargs {
-                            val name = if (args.narg() >= 2) args.arg(2) else args.arg(1)
-                            return try {
-                                LuaValue.valueOf(el.attr(name.checkjstring()))
-                            } catch (_: Exception) { LuaValue.valueOf("") }
-                        }
-                    }
-                    "remove" -> object : ZeroArgFunction() {
-                        override fun call(): LuaValue { el.remove(); return LuaValue.NIL }
-                    }
-                    "select" -> selectorListMethod(el)
-                    "selectFirst", "select_first" -> selectorFirstMethod(el)
-                    else -> LuaValue.NIL
-                }
-                if (value != LuaValue.NIL) {
-                    table.set(key, value)
-                }
-                return value
-            }
-        })
-        t.setmetatable(mt)
-        return t
-    }
-
-    // ── URL ───────────────────────────────────────────────────────────────────
-
-    private inner class UrlEncodeFunction : OneArgFunction() {
-        override fun call(arg: LuaValue): LuaValue = try {
-            LuaValue.valueOf(java.net.URLEncoder.encode(arg.checkjstring(), "UTF-8"))
-        } catch (_: Exception) { LuaValue.NIL }
-    }
 
     /**
      * url_encode_charset(str, charset) → encoded string
@@ -1154,88 +864,10 @@ class LuaEngine @Inject constructor(
         } catch (_: Exception) { a2 }
     }
 
-    // ── String utils ──────────────────────────────────────────────────────────
-
-    private inner class RegexReplaceFunction : ThreeArgFunction() {
-        override fun call(a1: LuaValue, a2: LuaValue, a3: LuaValue): LuaValue = try {
-            LuaValue.valueOf(a1.checkjstring().replace(Regex(a2.checkjstring()), a3.checkjstring()))
-        } catch (_: Exception) { a1 }
-    }
-
     private inner class StringNormalizeFunction : OneArgFunction() {
         override fun call(arg: LuaValue): LuaValue = try {
             LuaValue.valueOf(java.text.Normalizer.normalize(arg.checkjstring(), java.text.Normalizer.Form.NFKC))
         } catch (_: Exception) { arg }
-    }
-
-    /**
-     * string_split(str, separator) → array of strings
-     */
-    private inner class StringSplitFunction : TwoArgFunction() {
-        override fun call(a1: LuaValue, a2: LuaValue): LuaValue = try {
-            val parts = a1.checkjstring().split(a2.checkjstring())
-            LuaTable().also { t -> parts.forEachIndexed { i, s -> t.set(i + 1, LuaValue.valueOf(s)) } }
-        } catch (_: Exception) { LuaTable() }
-    }
-
-    /**
-     * string_trim(str) → trimmed string
-     */
-    private inner class StringTrimFunction : OneArgFunction() {
-        override fun call(arg: LuaValue): LuaValue = try {
-            LuaValue.valueOf(arg.checkjstring().trim())
-        } catch (_: Exception) { arg }
-    }
-
-    /**
-     * string_starts_with(str, prefix) → boolean
-     */
-    private inner class StringStartsWithFunction : TwoArgFunction() {
-        override fun call(a1: LuaValue, a2: LuaValue): LuaValue = try {
-            LuaValue.valueOf(a1.checkjstring().startsWith(a2.checkjstring()))
-        } catch (_: Exception) { LuaValue.FALSE }
-    }
-
-    /**
-     * string_ends_with(str, suffix) → boolean
-     */
-    private inner class StringEndsWithFunction : TwoArgFunction() {
-        override fun call(a1: LuaValue, a2: LuaValue): LuaValue = try {
-            LuaValue.valueOf(a1.checkjstring().endsWith(a2.checkjstring()))
-        } catch (_: Exception) { LuaValue.FALSE }
-    }
-
-    private inner class RegexMatchFunction : TwoArgFunction() {
-        override fun call(a1: LuaValue, a2: LuaValue): LuaValue = try {
-            LuaTable().also { t ->
-                Regex(a2.checkjstring()).findAll(a1.checkjstring())
-                    .forEachIndexed { i, m -> t.set(i + 1, LuaValue.valueOf(m.value)) }
-            }
-        } catch (_: Exception) { LuaTable() }
-    }
-
-    private inner class UnescapeUnicodeFunction : OneArgFunction() {
-        override fun call(arg: LuaValue): LuaValue = try {
-            LuaValue.valueOf(
-                Regex("\\\\u([0-9a-fA-F]{4})").replace(arg.checkjstring()) { m ->
-                    m.groupValues[1].toInt(16).toChar().toString()
-                }
-            )
-        } catch (_: Exception) { arg }
-    }
-
-    // ── JSON ──────────────────────────────────────────────────────────────────
-
-    private inner class JsonParseFunction : OneArgFunction() {
-        override fun call(arg: LuaValue): LuaValue = try {
-            convertToLua(AppJson.parseToJsonElement(arg.checkjstring()).toAny())
-        } catch (e: Exception) { Timber.e(e, "json_parse"); LuaValue.NIL }
-    }
-
-    private inner class JsonStringifyFunction : OneArgFunction() {
-        override fun call(arg: LuaValue): LuaValue = try {
-            LuaValue.valueOf(convertFromLua(arg).toJsonElement().toString())
-        } catch (e: Exception) { Timber.e(e, "json_stringify"); LuaValue.NIL }
     }
 
     // ── Misc ──────────────────────────────────────────────────────────────────
@@ -1291,28 +923,11 @@ class LuaEngine @Inject constructor(
         else        -> LuaValue.valueOf(obj.toString())
     }
 
-    fun convertFromLua(v: LuaValue): Any? = when {
-        v.isnil()     -> null
-        v.isboolean() -> v.toboolean()
-        v.isnumber()  -> v.todouble()
-        v.isstring()  -> v.tojstring()
-        v.istable()   -> {
-            val t = v.checktable(); val keys = t.keys()
-            if (keys.all { it.isnumber() && it.toint() > 0 })
-                (1..t.length()).map { convertFromLua(t.get(it)) }
-            else
-                keys.associate { it.tojstring() to convertFromLua(t.get(it)) }
-        }
-        else -> v.tojstring()
-    }
-
     companion object {
         private const val LUA_BYTECODE_DIR = "lua_bytecode"
         private const val SCRIPT_CHUNK_NAME = "script"
-        private const val RESPONSE_MT_KEY = "__novela_response_mt"
 
-        // Тег версии LuaJ в имени .lbc-файла: апгрейд движка меняет формат байткода,
-        // поэтому все закэшированные файлы инвалидируются автоматически.
+        // Тег версии Lua in .lbc filename: engine upgrade invalidates old bytecode automatically.
         private const val LUAC_TAG = "5.5.1-native"
     }
 }
@@ -1357,21 +972,79 @@ class LuaSourceLoader @Inject constructor(
     private val luaEngine: LuaEngine,
     private val extensionRepository: ExtensionManager
 ) {
-    // ponytail: LRU cache with fixed max size. Evicts least recently used VMs to keep native heap bounded.
-    // Cost: ~100ms reload from disk .lua file on cache miss.
-    // LruCache is already thread-safe (synchronized internally).
-    private val cache = object : LruCache<String, SourceInterface>(MAX_CACHED_SOURCES) {
-        override fun entryRemoved(evicted: Boolean, key: String, oldValue: SourceInterface, newValue: SourceInterface?) {
-            if (evicted) Timber.d("Evicted Lua source from LRU cache: $key")
+    // Reference-counted handle around a cached native Lua VM so LRU eviction closes
+    // Globals deterministically once all in-flight calls on that VM complete.
+    private class LuaVmHandle(
+        val id: String,
+        val globals: Globals,
+        val script: LuaValue,
+    ) {
+        private var refCount = 0
+        private var retired = false
+
+        @Synchronized
+        fun acquire(): LuaValue? {
+            if (retired || globals.isClosed) return null
+            refCount++
+            return script
+        }
+
+        @Synchronized
+        fun release() {
+            refCount--
+            if (retired && refCount <= 0) {
+                globals.close()
+            }
+        }
+
+        @Synchronized
+        fun retire() {
+            retired = true
+            if (refCount <= 0) {
+                globals.close()
+            }
         }
     }
+
+    // LRU cache with fixed max size: evicts least recently used VMs and closes their
+    // native Lua states deterministically to keep native heap bounded.
+    private val vmCache = object : LruCache<String, LuaVmHandle>(MAX_CACHED_SOURCES) {
+        override fun entryRemoved(
+            evicted: Boolean,
+            key: String,
+            oldValue: LuaVmHandle,
+            newValue: LuaVmHandle?
+        ) {
+            if (evicted) Timber.d("Evicted Lua VM from LRU cache: $key")
+            oldValue.retire()
+        }
+    }
+    private val vmLoadMutexes = ConcurrentHashMap<String, Mutex>()
+    private val diskIdToSourceId = ConcurrentHashMap<String, String>()
+
+    private fun vmMutexFor(id: String): Mutex = vmLoadMutexes.computeIfAbsent(id) { Mutex() }
 
     private val luaDir: File
         get() = File(context.filesDir, "lua_extensions").also { it.mkdirs() }
 
+    /** Retires any cached native VM for [id] and removes its global CF/UA overrides. */
+    fun unloadSource(id: String) {
+        vmCache.remove(id)
+        val sourceId = diskIdToSourceId.remove(id)
+        LuaCfOptionsRegistry.unregisterSource(id)
+        PluginUARegistry.unregister(id)
+        if (sourceId != null && sourceId != id) {
+            LuaCfOptionsRegistry.unregisterSource(sourceId)
+            PluginUARegistry.unregister(sourceId)
+        }
+    }
+
     fun clearCache() {
-        cache.evictAll()
+        vmCache.evictAll()
+        diskIdToSourceId.clear()
         luaEngine.clearBytecodeCache()
+        LuaCfOptionsRegistry.clearAll()
+        PluginUARegistry.clear()
         Timber.d("Lua source cache cleared")
     }
 
@@ -1387,7 +1060,7 @@ class LuaSourceLoader @Inject constructor(
         try {
             check(isValidExtensionId(id)) { "Invalid extension id: $id" }
             atomicWrite(scriptFile(id), code.toByteArray(Charsets.UTF_8))
-            cache.remove(id)
+            vmCache.remove(id)
             Timber.d("Saved $id.lua")
             true
         } catch (e: CancellationException) {
@@ -1401,7 +1074,7 @@ class LuaSourceLoader @Inject constructor(
     suspend fun validateScript(code: String, fileName: String = "local.lua"): Result<Unit> =
         withContext(Dispatchers.IO) {
             try {
-                luaEngine.loadFromScriptWithFileName(code, fileName)
+                luaEngine.validateChunk(code, fileName)
                 Result.success(Unit)
             } catch (e: CancellationException) {
                 throw e
@@ -1413,13 +1086,26 @@ class LuaSourceLoader @Inject constructor(
     suspend fun loadAllSources(): Result<List<SourceInterface>> = withContext(Dispatchers.IO) {
         try {
             luaEngine.beginBytecodeCacheCycle()
-            val sources = loadInstalledSources()
-            sources.forEach { cache.put(it.id, it) }
+            val (sources, enabledDiskIds) = loadInstalledSourcesResult()
+            if (enabledDiskIds != null) {
+                vmCache.snapshot().keys.forEach { cachedId ->
+                    if (cachedId !in enabledDiskIds) vmCache.remove(cachedId)
+                }
+                diskIdToSourceId.keys.toList().forEach { diskId ->
+                    if (diskId !in enabledDiskIds) diskIdToSourceId.remove(diskId)
+                }
+                val activeSourceIds = buildSet {
+                    addAll(enabledDiskIds)
+                    sources.forEach { add(it.id) }
+                }
+                LuaCfOptionsRegistry.retainOnlySources(activeSourceIds)
+                PluginUARegistry.retainOnlySources(activeSourceIds)
+            }
             // Только после успешной непустой загрузки удаляем .lbc-сироты —
             // старые версии скриптов, чьи хэши больше не актуальны. Пустая загрузка
             // (транзиентный сбой getEnabledExtensions) не должна вычищать кэш.
             if (sources.isNotEmpty()) luaEngine.pruneBytecodeCache()
-            Timber.d("Loaded ${sources.size} Lua sources")
+            Timber.d("Loaded ${sources.size} Lua sources (active cached VMs: ${vmCache.size()})")
             Result.success(sources)
         } catch (e: CancellationException) {
             throw e
@@ -1441,7 +1127,7 @@ class LuaSourceLoader @Inject constructor(
                 return@withContext false
             }
             atomicWrite(luaFile(id), code.toByteArray(Charsets.UTF_8))
-            cache.remove(id)
+            vmCache.remove(id)
             Timber.d("Saved $id.lua")
             true
         } catch (e: Exception) {
@@ -1455,20 +1141,61 @@ class LuaSourceLoader @Inject constructor(
             Timber.w("removeScript: invalid id $id")
             return
         }
-        luaFile(id).delete(); cache.remove(id)
+        luaFile(id).delete()
+        unloadSource(id)
     }
 
     // ── Private ───────────────────────────────────────────────────────────────
 
-    private suspend fun loadInstalledSources(): List<SourceInterface> {
+    private suspend fun <T> withCachedVm(id: String, block: suspend (LuaValue) -> T): T {
+        vmCache.get(id)?.let { existing ->
+            existing.acquire()?.let { script ->
+                return try {
+                    block(script)
+                } finally {
+                    existing.release()
+                }
+            }
+        }
+        val (handle, script) = vmMutexFor(id).withLock {
+            vmCache.get(id)?.let { existing ->
+                existing.acquire()?.let { return@withLock existing to it }
+            }
+            val file = luaFile(id)
+            check(file.exists()) { "Lua script file missing for source: $id" }
+            val code = file.readText(Charsets.UTF_8)
+            val loaded = luaEngine.loadScriptWithGlobals(code, "$id.lua")
+            val newHandle = LuaVmHandle(id, loaded.globals, loaded.script)
+            val acquired = newHandle.acquire() ?: run {
+                runCatching { loaded.globals.close() }
+                error("Failed to acquire newly loaded Lua VM: $id")
+            }
+            try {
+                vmCache.put(id, newHandle)
+            } catch (t: Throwable) {
+                newHandle.retire()
+                newHandle.release()
+                throw t
+            }
+            newHandle to acquired
+        }
+        return try {
+            block(script)
+        } finally {
+            handle.release()
+        }
+    }
+
+    private suspend fun loadInstalledSourcesResult(): Pair<List<SourceInterface>, Set<String>?> {
         val enabled = try {
             extensionRepository.getEnabledExtensions()
                 .filter { isNovelContentType(it.contentType) }
         } catch (e: Exception) {
             Timber.e(e, "getEnabledExtensions failed")
-            return emptyList()
+            return emptyList<SourceInterface>() to null
         }
-        return coroutineScope {
+        val enabledIds = enabled.mapTo(mutableSetOf()) { it.id }
+        val sources = coroutineScope {
             enabled.map { ext ->
                 async(Dispatchers.IO.limitedParallelism(4)) {
                     try {
@@ -1489,21 +1216,41 @@ class LuaSourceLoader @Inject constructor(
                 }
             }.awaitAll().filterNotNull()
         }
+        return sources to enabledIds
     }
 
     private suspend fun loadFromDisk(id: String, iconUrl: String? = null): SourceInterface? {
         val file = luaFile(id)
         if (!file.exists()) return null
-        return try {
-            val script = luaEngine.loadScript(file.readText(Charsets.UTF_8))
-            val adapter = createLuaSourceAdapter(context, script, luaEngine, iconUrl, id)
-            if (!isNovelContentType(adapter.contentType)) {
-                Timber.d("Skipped non-novel Lua source [$id] (${adapter.contentType})")
-                return null
-            }
-            adapter.also { cache.put(id, it); Timber.d("Loaded from disk: $id") }
+        val loaded = try {
+            luaEngine.loadScriptWithGlobals(file.readText(Charsets.UTF_8), "$id.lua")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.e(e, "Compile error for $id")
+            return null
+        }
+        return try {
+            val lease = LuaScriptLease { block -> withCachedVm(id, block) }
+            val adapter = createLuaSourceAdapter(context, loaded.script, luaEngine, iconUrl, id, scriptLease = lease)
+            if (!isNovelContentType(adapter.contentType)) {
+                Timber.d("Skipped non-novel Lua source [$id] (${adapter.contentType})")
+                runCatching { loaded.globals.close() }
+                unloadSource(id)
+                LuaCfOptionsRegistry.unregisterSource(adapter.id)
+                PluginUARegistry.unregister(adapter.id)
+                return null
+            }
+            diskIdToSourceId[id] = adapter.id
+            vmCache.put(id, LuaVmHandle(id, loaded.globals, loaded.script))
+            Timber.d("Loaded from disk: $id")
+            adapter
+        } catch (e: CancellationException) {
+            runCatching { loaded.globals.close() }
+            throw e
+        } catch (e: Exception) {
+            runCatching { loaded.globals.close() }
+            Timber.e(e, "Init error for $id")
             null
         }
     }
@@ -1545,22 +1292,8 @@ class LuaSourceLoader @Inject constructor(
     private fun luaFile(id: String) = File(luaDir, "$id.lua")
 
     companion object {
-        // Increased from 15 to 30 to avoid thrashing and unnecessary re-compilation
-        // when more than 15 extensions are active.
         private const val MAX_CACHED_SOURCES = AppCacheConfig.LUA_MAX_CACHED_SOURCES
     }
-}
-
-// ── Дополнения для полной поддержки всех источников ──────────────────────────
-
-// base64_encode — нужен для Quanben5 (кодирует поисковый запрос)
-private class Base64EncodeFunction : OneArgFunction() {
-    override fun call(arg: LuaValue): LuaValue = try {
-        LuaValue.valueOf(android.util.Base64.encodeToString(
-            arg.checkjstring().toByteArray(Charsets.UTF_8),
-            android.util.Base64.NO_WRAP
-        ))
-    } catch (_: Exception) { LuaValue.NIL }
 }
 
 // os_time — Unix timestamp в миллисекундах (для cache-busting в URL)

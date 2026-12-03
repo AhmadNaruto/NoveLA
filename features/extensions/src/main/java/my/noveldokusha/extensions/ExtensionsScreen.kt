@@ -364,7 +364,7 @@ private fun RepositoryUrlDialog(
     state: ExtensionsScreenState,
     viewModel: ExtensionsManagerViewModel
 ) {
-    var tempUrl by remember { mutableStateOf(state.repositoryUrl) }
+    var tempUrl by remember(state.repositoryUrl) { mutableStateOf(state.repositoryUrl) }
 
     AlertDialog(
         onDismissRequest = {

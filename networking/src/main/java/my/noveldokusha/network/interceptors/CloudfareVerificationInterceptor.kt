@@ -72,12 +72,19 @@ data class CfDomainOptions(
 
 object LuaCfOptionsRegistry {
     private val options = ConcurrentHashMap<String, CfDomainOptions>()
+    private val sourceOptions = ConcurrentHashMap<String, Pair<String, CfDomainOptions>>()
 
-    fun register(domain: String, cfOptions: CfDomainOptions) {
-        val key = domain.removePrefix("https://").removePrefix("http://")
+    private fun normalizeDomain(domain: String): String =
+        domain.removePrefix("https://").removePrefix("http://")
             .removePrefix("www.").trimEnd('/')
+
+    fun register(domain: String, cfOptions: CfDomainOptions, sourceId: String? = null) {
+        val key = normalizeDomain(domain)
         options[key] = cfOptions
-        Timber.d( "CF options registered for $key: $cfOptions")
+        if (sourceId != null) {
+            sourceOptions[sourceId] = key to cfOptions
+        }
+        Timber.d("CF options registered for $key: $cfOptions")
     }
 
     fun getForHost(host: String): CfDomainOptions? {
@@ -85,10 +92,32 @@ object LuaCfOptionsRegistry {
         return options[key]
     }
 
+    fun unregisterSource(sourceId: String) {
+        val removed = sourceOptions.remove(sourceId) ?: return
+        val domain = removed.first
+        val fallback = sourceOptions.values.firstOrNull { it.first == domain }?.second
+        if (fallback != null) {
+            options[domain] = fallback
+        } else {
+            options.remove(domain)
+        }
+    }
+
+    fun retainOnlySources(activeSourceIds: Set<String>) {
+        sourceOptions.keys.toList().forEach { id ->
+            if (id !in activeSourceIds) unregisterSource(id)
+        }
+    }
+
     fun clear(domain: String) {
-        val key = domain.removePrefix("https://").removePrefix("http://")
-            .removePrefix("www.").trimEnd('/')
+        val key = normalizeDomain(domain)
         options.remove(key)
+        sourceOptions.entries.removeAll { it.value.first == key }
+    }
+
+    fun clearAll() {
+        options.clear()
+        sourceOptions.clear()
     }
 }
 

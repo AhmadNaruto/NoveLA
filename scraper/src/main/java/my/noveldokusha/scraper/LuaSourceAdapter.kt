@@ -36,6 +36,10 @@ import timber.log.Timber
  * Lua-функцию каждый раз, без кэширования List<LuaFilter> в адаптере.
  */
 
+fun interface LuaScriptLease {
+    suspend fun <T> withScript(block: suspend (LuaValue) -> T): T
+}
+
 /**
  * Фабричный метод — определяет нужный подкласс по наличию функций в Lua-скрипте.
  * Только проверяет isnil() — НЕ вызывает getFilterList() / getSettingsSchema().
@@ -45,7 +49,8 @@ fun createLuaSourceAdapter(
     luaScript: LuaValue,
     luaEngine: LuaEngine,
     iconUrlFromYaml: String? = null,
-    fileName: String?
+    fileName: String?,
+    scriptLease: LuaScriptLease? = null
 ): LuaSourceAdapter {
     val hasSettings = !luaScript.get("getSettingsSchema").isnil()
     val hasFilters  = !luaScript.get("getFilterList").isnil()
@@ -55,22 +60,23 @@ fun createLuaSourceAdapter(
 
     return when {
         schema != null && hasFilters ->
-            LuaSourceAdapterFull(context, luaScript, luaEngine, iconUrlFromYaml, fileName, schema)
+            LuaSourceAdapterFull(context, luaScript, luaEngine, iconUrlFromYaml, fileName, schema, scriptLease)
         schema != null ->
-            LuaSourceAdapterConfigurable(context, luaScript, luaEngine, iconUrlFromYaml, fileName, schema)
+            LuaSourceAdapterConfigurable(context, luaScript, luaEngine, iconUrlFromYaml, fileName, schema, scriptLease)
         hasFilters ->
-            LuaSourceAdapterFilterable(context, luaScript, luaEngine, iconUrlFromYaml, fileName)
+            LuaSourceAdapterFilterable(context, luaScript, luaEngine, iconUrlFromYaml, fileName, scriptLease)
         else ->
-            LuaSourceAdapter(context, luaScript, luaEngine, iconUrlFromYaml, fileName)
+            LuaSourceAdapter(context, luaScript, luaEngine, iconUrlFromYaml, fileName, scriptLease)
     }
 }
 
 open class LuaSourceAdapter(
     protected val context: Context,
-    protected val luaScript: LuaValue,
+    luaScript: LuaValue,
     protected val luaEngine: LuaEngine,
     protected val iconUrlFromYaml: String? = null,
-    protected val fileName: String?
+    protected val fileName: String?,
+    private val scriptLease: LuaScriptLease? = null
 ) : SourceInterface.Catalog {
 
     // LuaJ Globals and runtime execution states (stacks) are not thread-safe.
@@ -79,8 +85,12 @@ open class LuaSourceAdapter(
     // This mutex serializes all calls to the shared Lua state per source.
     protected val mutex = Mutex()
 
+    // Retains luaScript directly only for ad-hoc/unit-test instances without an LRU VM lease.
+    private val directScript: LuaValue? = if (scriptLease == null) luaScript else null
+    private val hasParsePage: Boolean = try { !luaScript.get("parsePage").isnil() } catch (_: Exception) { false }
+
     // Метаданные читаем из Lua один раз при создании
-    private val metadata: SourceMetadata = extractMetadata()
+    private val metadata: SourceMetadata = extractMetadataFrom(luaScript)
 
     override val id: String      = metadata.id
     override val nameStrId: Int  = 0
@@ -94,7 +104,7 @@ open class LuaSourceAdapter(
 
     // Готовый Referer для картинок (коверов) — глобал referer из скрипта.
     // "" = не указано → авто-рефер от URL картинки.
-    override val referer: String = readReferer()
+    override val referer: String = readRefererFrom(luaScript)
 
     override val language: LanguageCode? = when (metadata.language.lowercase().trim()) {
         "mtl", "multi" -> LanguageCode.MTL
@@ -112,14 +122,14 @@ open class LuaSourceAdapter(
         }
 
     init {
-        validateLuaScript()
-        registerCfOptions()
-        registerUAPreset()
+        validateLuaScript(luaScript)
+        registerCfOptions(luaScript)
+        registerUAPreset(luaScript)
     }
 
-    private fun registerCfOptions() {
+    private fun registerCfOptions(script: LuaValue) {
         if (baseUrl.isEmpty()) return
-        val cfTable = try { luaScript.get("cf_options") } catch (_: Exception) { return }
+        val cfTable = try { script.get("cf_options") } catch (_: Exception) { return }
         if (cfTable.isnil() || !cfTable.istable()) return
         val t = cfTable.checktable()
 
@@ -153,12 +163,13 @@ open class LuaSourceAdapter(
                 whitelist = whitelist,
                 ignoreMarkers = ignoreMarkers,
                 triggerMarkers = triggerMarkers
-            )
+            ),
+            sourceId = id
         )
     }
 
-    private fun registerUAPreset() {
-        val fn = try { luaScript.get("getUserAgentPreset") } catch (_: Exception) { Timber.w("registerUAPreset: get failed id=$id"); return }
+    private fun registerUAPreset(script: LuaValue) {
+        val fn = try { script.get("getUserAgentPreset") } catch (_: Exception) { Timber.w("registerUAPreset: get failed id=$id"); return }
         if (fn.isnil()) { Timber.w("registerUAPreset: isnil id=$id"); return }
         val presetName = fn.call().optjstring(null) ?: run { Timber.w("registerUAPreset: call returned null id=$id"); return }
         if (presetName.isBlank()) { Timber.w("registerUAPreset: blank preset id=$id"); return }
@@ -166,7 +177,7 @@ open class LuaSourceAdapter(
         if (baseUrl.isNotEmpty()) {
             try {
                 val host = java.net.URI(baseUrl).host
-                if (host != null) PluginUARegistry.registerHost(host, presetName)
+                if (host != null) PluginUARegistry.registerHost(host, presetName, sourceId = id)
             } catch (_: Exception) {}
         }
         Timber.i("registerUAPreset: registered id=$id host=$baseUrl presetName=$presetName")
@@ -177,25 +188,39 @@ open class LuaSourceAdapter(
         try { return block() } finally { luaEngine.currentSourceId.set(null) }
     }
 
+    protected suspend fun <T> withLuaScript(block: suspend (LuaValue) -> T): T =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                withSourceContext {
+                    val lease = scriptLease
+                    if (lease != null) {
+                        lease.withScript(block)
+                    } else {
+                        block(requireNotNull(directScript))
+                    }
+                }
+            }
+        }
+
     // ── Метаданные ────────────────────────────────────────────────────────────
 
     // Чтение глобальной метки типа книги из Lua-скрипта плагина.
     // "" = не указано/новелла; валидация на границе чтения.
-    private fun readContentType(): String {
-        val raw = try { luaScript.get("content_type").optjstring("") } catch (_: Exception) { "" }
+    private fun readContentTypeFrom(script: LuaValue): String {
+        val raw = try { script.get("content_type").optjstring("") } catch (_: Exception) { "" }
         return raw.lowercase().takeIf { it == "manga" || it == "novel" || it == "video" } ?: ""
     }
 
     // Чтение глобального Referer для картинок (коверов) из Lua-скрипта плагина.
     // "" = не указано; валидация на границе чтения.
-    private fun readReferer(): String {
-        val raw = try { luaScript.get("referer").optjstring("") } catch (_: Exception) { "" }
+    private fun readRefererFrom(script: LuaValue): String {
+        val raw = try { script.get("referer").optjstring("") } catch (_: Exception) { "" }
         return raw.trim()
     }
 
-    internal fun extractMetadata(): SourceMetadata {
+    private fun extractMetadataFrom(script: LuaValue): SourceMetadata {
         fun s(key: String, def: String = "") = try {
-            luaScript.get(key).optjstring(def)
+            script.get(key).optjstring(def)
         } catch (_: Exception) { def }
 
         return SourceMetadata(
@@ -207,22 +232,24 @@ open class LuaSourceAdapter(
             icon        = s("icon"),
             language    = s("language", "en"),
             charset     = s("charset").takeIf { it.isNotBlank() },
-            contentType = readContentType()
+            contentType = readContentTypeFrom(script)
         )
     }
+
+    internal fun extractMetadata(): SourceMetadata = metadata
 
     internal fun requiredLuaFunctions(): List<String> {
         val required = mutableListOf(
             "getCatalogList", "getCatalogSearch", "getBookTitle",
             "getBookCoverImageUrl", "getBookDescription", "getChapterText"
         )
-        if (luaScript.get("parsePage").isnil()) required.add("getChapterList")
+        if (!hasParsePage) required.add("getChapterList")
         return required
     }
 
-    private fun validateLuaScript() {
+    private fun validateLuaScript(script: LuaValue) {
         requiredLuaFunctions().forEach { fn ->
-            if (luaScript.get(fn).isnil())
+            if (script.get(fn).isnil())
                 Timber.w("LuaSourceAdapter [${metadata.id}]: missing '$fn'")
         }
     }
@@ -242,211 +269,144 @@ open class LuaSourceAdapter(
     // ── SourceInterface.Catalog ───────────────────────────────────────────────
 
     override suspend fun getCatalogList(index: Int): Response<PagedList<BookResult>> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    luaEngine.resetShowError()
-                    try {
-                        // Fresh-network scope: lua http_* go with no-cache, past both the
-                        // memory TTL cache and the OkHttp disk cache. Set/restore happens
-                        // on this very thread — the lua call below is synchronous.
-                        val result = luaEngine.withForceNetwork {
-                            luaScript.get("getCatalogList").call(LuaValue.valueOf(index))
-                        }
-                        checkShowError() ?: convertLuaResultToPagedList(result)
-                    } catch (e: Exception) {
-                        checkShowError() ?: run {
-                            Timber.e(e, "Lua getCatalogList [${metadata.id}]")
-                            Response.Error(e.message ?: "Unknown Lua error", e)
-                        }
-                    }
+        withLuaScript { script ->
+            luaEngine.resetShowError()
+            try {
+                // Fresh-network scope: lua http_* go with no-cache, past both the
+                // memory TTL cache and the OkHttp disk cache. Set/restore happens
+                // on this very thread — the lua call below is synchronous.
+                val result = luaEngine.withForceNetwork {
+                    script.get("getCatalogList").call(LuaValue.valueOf(index))
+                }
+                checkShowError() ?: convertLuaResultToPagedList(result)
+            } catch (e: Exception) {
+                checkShowError() ?: run {
+                    Timber.e(e, "Lua getCatalogList [${metadata.id}]")
+                    Response.Error(e.message ?: "Unknown Lua error", e)
                 }
             }
         }
 
     override suspend fun getCatalogSearch(index: Int, input: String): Response<PagedList<BookResult>> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    luaEngine.resetShowError()
-                    try {
-                        val result = luaScript.get("getCatalogSearch").call(
-                            LuaValue.valueOf(index),
-                            LuaValue.valueOf(input)
-                        )
-                        checkShowError() ?: convertLuaResultToPagedList(result)
-                    } catch (e: Exception) {
-                        checkShowError() ?: run {
-                            Timber.e(e, "Lua getCatalogSearch [${metadata.id}]")
-                            Response.Error(e.message ?: "Unknown Lua error", e)
-                        }
-                    }
+        withLuaScript { script ->
+            luaEngine.resetShowError()
+            try {
+                val result = script.get("getCatalogSearch").call(
+                    LuaValue.valueOf(index),
+                    LuaValue.valueOf(input)
+                )
+                checkShowError() ?: convertLuaResultToPagedList(result)
+            } catch (e: Exception) {
+                checkShowError() ?: run {
+                    Timber.e(e, "Lua getCatalogSearch [${metadata.id}]")
+                    Response.Error(e.message ?: "Unknown Lua error", e)
                 }
             }
         }
 
     override suspend fun getBookTitle(bookUrl: String): Response<String?> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    try {
-                        Response.Success(
-                            luaScript.get("getBookTitle").call(LuaValue.valueOf(bookUrl)).optjstring(null)
-                        )
-                    } catch (e: Exception) {
-                        Timber.e(e, "Lua getBookTitle [${metadata.id}]")
-                        Response.Error(e.message ?: "Unknown error", e)
-                    }
-                }
+        withLuaScript { script ->
+            try {
+                Response.Success(
+                    script.get("getBookTitle").call(LuaValue.valueOf(bookUrl)).optjstring(null)
+                )
+            } catch (e: Exception) {
+                Timber.e(e, "Lua getBookTitle [${metadata.id}]")
+                Response.Error(e.message ?: "Unknown error", e)
             }
         }
 
     override suspend fun getBookCoverImageUrl(bookUrl: String): Response<String?> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    try {
-                        Response.Success(
-                            luaScript.get("getBookCoverImageUrl").call(LuaValue.valueOf(bookUrl)).optjstring(null)
-                        )
-                    } catch (e: Exception) {
-                        Timber.e(e, "Lua getBookCoverImageUrl [${metadata.id}]")
-                        Response.Error(e.message ?: "Unknown error", e)
-                    }
-                }
+        withLuaScript { script ->
+            try {
+                Response.Success(
+                    script.get("getBookCoverImageUrl").call(LuaValue.valueOf(bookUrl)).optjstring(null)
+                )
+            } catch (e: Exception) {
+                Timber.e(e, "Lua getBookCoverImageUrl [${metadata.id}]")
+                Response.Error(e.message ?: "Unknown error", e)
             }
         }
 
     override suspend fun getBookDescription(bookUrl: String): Response<String?> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    try {
-                        Response.Success(
-                            luaScript.get("getBookDescription").call(LuaValue.valueOf(bookUrl)).optjstring(null)
-                        )
-                    } catch (e: Exception) {
-                        Timber.e(e, "Lua getBookDescription [${metadata.id}]")
-                        Response.Error(e.message ?: "Unknown error", e)
-                    }
-                }
+        withLuaScript { script ->
+            try {
+                Response.Success(
+                    script.get("getBookDescription").call(LuaValue.valueOf(bookUrl)).optjstring(null)
+                )
+            } catch (e: Exception) {
+                Timber.e(e, "Lua getBookDescription [${metadata.id}]")
+                Response.Error(e.message ?: "Unknown error", e)
             }
         }
 
     override suspend fun getBookGenres(bookUrl: String): Response<List<String>> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    try {
-                        val fn = luaScript.get("getBookGenres")
-                        if (fn.isnil()) return@withSourceContext Response.Success(emptyList())
-                        val result = fn.call(LuaValue.valueOf(bookUrl))
-                        if (!result.istable()) return@withSourceContext Response.Success(emptyList())
-                        val table = result.checktable()
-                        val genres = mutableListOf<String>()
-                        for (i in 1..table.length()) {
-                            val v = table.get(LuaValue.valueOf(i)).optjstring(null)
-                            if (!v.isNullOrBlank()) genres.add(v)
-                        }
-                        Response.Success(genres)
-                    } catch (e: Exception) {
-                        Timber.e(e, "Lua getBookGenres [${metadata.id}]")
-                        Response.Error(e.message ?: "Unknown error", e)
-                    }
+        withLuaScript { script ->
+            try {
+                val fn = script.get("getBookGenres")
+                if (fn.isnil()) return@withLuaScript Response.Success(emptyList())
+                val result = fn.call(LuaValue.valueOf(bookUrl))
+                if (!result.istable()) return@withLuaScript Response.Success(emptyList())
+                val table = result.checktable()
+                val genres = mutableListOf<String>()
+                for (i in 1..table.length()) {
+                    val v = table.get(LuaValue.valueOf(i)).optjstring(null)
+                    if (!v.isNullOrBlank()) genres.add(v)
                 }
+                Response.Success(genres)
+            } catch (e: Exception) {
+                Timber.e(e, "Lua getBookGenres [${metadata.id}]")
+                Response.Error(e.message ?: "Unknown error", e)
+            }
+        }
+
+    private suspend fun fetchOptionalStringField(fnName: String, bookUrl: String): Response<String?> =
+        withLuaScript { script ->
+            try {
+                val fn = script.get(fnName)
+                if (fn.isnil()) return@withLuaScript Response.Success(null)
+                val result = fn.call(LuaValue.valueOf(bookUrl))
+                val value = when {
+                    result.isnil() -> null
+                    result.isstring() || result.isnumber() -> result.tojstring().takeIf { it.isNotBlank() }
+                    else -> null
+                }
+                Response.Success(value)
+            } catch (e: Exception) {
+                Timber.e(e, "Lua $fnName [${metadata.id}]")
+                Response.Error(e.message ?: "Unknown error", e)
             }
         }
 
     override suspend fun getBookRating(bookUrl: String): Response<String?> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    try {
-                        val fn = luaScript.get("getBookRating")
-                        if (fn.isnil()) return@withSourceContext Response.Success(null)
-                        val result = fn.call(LuaValue.valueOf(bookUrl))
-                        val rating = when {
-                            result.isnil() -> null
-                            result.isstring() || result.isnumber() -> result.tojstring().takeIf { it.isNotBlank() }
-                            else -> null
-                        }
-                        Response.Success(rating)
-                    } catch (e: Exception) {
-                        Timber.e(e, "Lua getBookRating [${metadata.id}]")
-                        Response.Error(e.message ?: "Unknown error", e)
-                    }
-                }
-            }
-        }
+        fetchOptionalStringField("getBookRating", bookUrl)
 
     override suspend fun getBookStatus(bookUrl: String): Response<String?> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    try {
-                        val fn = luaScript.get("getBookStatus")
-                        if (fn.isnil()) return@withSourceContext Response.Success(null)
-                        val result = fn.call(LuaValue.valueOf(bookUrl))
-                        val status = when {
-                            result.isnil() -> null
-                            result.isstring() || result.isnumber() -> result.tojstring().takeIf { it.isNotBlank() }
-                            else -> null
-                        }
-                        Response.Success(status)
-                    } catch (e: Exception) {
-                        Timber.e(e, "Lua getBookStatus [${metadata.id}]")
-                        Response.Error(e.message ?: "Unknown error", e)
-                    }
-                }
-            }
-        }
+        fetchOptionalStringField("getBookStatus", bookUrl)
 
     override suspend fun getBookLastUpdate(bookUrl: String): Response<String?> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    try {
-                        val fn = luaScript.get("getBookLastUpdate")
-                        if (fn.isnil()) return@withSourceContext Response.Success(null)
-                        val result = fn.call(LuaValue.valueOf(bookUrl))
-                        val lastUpdate = when {
-                            result.isnil() -> null
-                            result.isstring() || result.isnumber() -> result.tojstring().takeIf { it.isNotBlank() }
-                            else -> null
-                        }
-                        Response.Success(lastUpdate)
-                    } catch (e: Exception) {
-                        Timber.e(e, "Lua getBookLastUpdate [${metadata.id}]")
-                        Response.Error(e.message ?: "Unknown error", e)
-                    }
-                }
-            }
-        }
+        fetchOptionalStringField("getBookLastUpdate", bookUrl)
 
     override suspend fun getChapterList(bookUrl: String): Response<List<ChapterResult>> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    luaEngine.resetShowError()
-                    try {
-                        val result = luaScript.get("getChapterList").call(LuaValue.valueOf(bookUrl))
-                        checkShowError() ?: run {
-                            val chapters = mutableListOf<ChapterResult>()
-                            if (result.istable()) {
-                                val table = result.checktable()
-                                for (i in 1..table.length()) {
-                                    val ch = table.get(LuaValue.valueOf(i))
-                                    if (ch.istable()) chapters.add(convertLuaTableToChapterResult(ch.checktable()))
-                                }
-                            }
-                            Response.Success(chapters)
-                        }
-                    } catch (e: Exception) {
-                        checkShowError() ?: run {
-                            Timber.e(e, "Lua getChapterList [${metadata.id}]")
-                            Response.Error(e.message ?: "Unknown Lua error", e)
+        withLuaScript { script ->
+            luaEngine.resetShowError()
+            try {
+                val result = script.get("getChapterList").call(LuaValue.valueOf(bookUrl))
+                checkShowError() ?: run {
+                    val chapters = mutableListOf<ChapterResult>()
+                    if (result.istable()) {
+                        val table = result.checktable()
+                        for (i in 1..table.length()) {
+                            val ch = table.get(LuaValue.valueOf(i))
+                            if (ch.istable()) chapters.add(convertLuaTableToChapterResult(ch.checktable()))
                         }
                     }
+                    Response.Success(chapters)
+                }
+            } catch (e: Exception) {
+                checkShowError() ?: run {
+                    Timber.e(e, "Lua getChapterList [${metadata.id}]")
+                    Response.Error(e.message ?: "Unknown Lua error", e)
                 }
             }
         }
@@ -460,77 +420,107 @@ open class LuaSourceAdapter(
         bookUrl: String,
         page: Int,
     ): Response<SourceInterface.Catalog.PagedChapterResult>? =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                val fn = luaScript.get("parsePage")
-                if (fn.isnil()) return@withLock null
-                withSourceContext {
-                    luaEngine.resetShowError()
-                    try {
-                        val result = fn.call(LuaValue.valueOf(bookUrl), LuaValue.valueOf(page))
-                        checkShowError() ?: run {
-                            if (!result.istable()) return@withSourceContext Response.Error(
-                                "parsePage returned non-table", Exception()
-                            )
-                            val table = result.checktable()
-                            val chaptersTable = table.get("chapters").opttable(null)
-                            val chapters = mutableListOf<ChapterResult>()
-                            if (chaptersTable != null) {
-                                for (i in 1..chaptersTable.length()) {
-                                    val ch = chaptersTable.get(LuaValue.valueOf(i))
-                                    if (ch.istable()) chapters.add(convertLuaTableToChapterResult(ch.checktable()))
-                                }
-                            }
-                            val totalPages = table.get("totalPages").optint(1)
-                            Response.Success(
-                                SourceInterface.Catalog.PagedChapterResult(
-                                    chapters = chapters,
-                                    totalPages = totalPages,
-                                )
-                            )
-                        }
-                    } catch (e: Exception) {
-                        checkShowError() ?: run {
-                            Timber.e(e, "Lua parsePage [${metadata.id}] page=$page")
-                            Response.Error(e.message ?: "Unknown Lua error", e)
+        withLuaScript { script ->
+            val fn = script.get("parsePage")
+            if (fn.isnil()) return@withLuaScript null
+            luaEngine.resetShowError()
+            try {
+                val result = fn.call(LuaValue.valueOf(bookUrl), LuaValue.valueOf(page))
+                checkShowError() ?: run {
+                    if (!result.istable()) return@withLuaScript Response.Error(
+                        "parsePage returned non-table", Exception()
+                    )
+                    val table = result.checktable()
+                    val chaptersTable = table.get("chapters").opttable(null)
+                    val chapters = mutableListOf<ChapterResult>()
+                    if (chaptersTable != null) {
+                        for (i in 1..chaptersTable.length()) {
+                            val ch = chaptersTable.get(LuaValue.valueOf(i))
+                            if (ch.istable()) chapters.add(convertLuaTableToChapterResult(ch.checktable()))
                         }
                     }
+                    val totalPages = table.get("totalPages").optint(1)
+                    Response.Success(
+                        SourceInterface.Catalog.PagedChapterResult(
+                            chapters = chapters,
+                            totalPages = totalPages,
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                checkShowError() ?: run {
+                    Timber.e(e, "Lua parsePage [${metadata.id}] page=$page")
+                    Response.Error(e.message ?: "Unknown Lua error", e)
                 }
             }
         }
 
     override suspend fun getChapterText(doc: Document): String? =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                luaEngine.resetShowError()
-                withSourceContext {
-                    val html = doc.outerHtml()
-                    val url  = doc.location()
-                    Timber.d("LuaSourceAdapter: url='$url'")
-                    val result = luaScript.get("getChapterText").call(
-                        LuaValue.valueOf(html),
-                        LuaValue.valueOf(url)
-                    )
-                    luaEngine.getPendingShowError()?.let { (title, message, authUrl) ->
-                        throw my.noveldokusha.scraper.domain.PluginShowErrorException(title, message, authUrl)
-                    }
-                    result.optjstring(null)
+        withLuaScript { script ->
+            luaEngine.resetShowError()
+            val html = doc.outerHtml()
+            val url  = doc.location()
+            Timber.d("LuaSourceAdapter: url='$url'")
+            val result = script.get("getChapterText").call(
+                LuaValue.valueOf(html),
+                LuaValue.valueOf(url)
+            )
+            luaEngine.getPendingShowError()?.let { (title, message, authUrl) ->
+                throw PluginShowErrorException(title, message, authUrl)
+            }
+            result.optjstring(null)
+        }
+
+    override suspend fun getChapterListHash(bookUrl: String): Response<String?> =
+        withLuaScript { script ->
+            try {
+                val fn = script.get("getChapterListHash")
+                if (fn.isnil()) Response.Success(null)
+                else Response.Success(fn.call(LuaValue.valueOf(bookUrl)).optjstring(null))
+            } catch (e: Exception) {
+                Timber.e(e, "Lua getChapterListHash [${metadata.id}]")
+                Response.Error(e.message ?: "Unknown error", e)
+            }
+        }
+
+    // Shared FilterableCatalog logic reused by LuaSourceAdapterFilterable and LuaSourceAdapterFull.
+    protected suspend fun fetchFilterList(): Response<List<LuaFilter>> =
+        withLuaScript { script ->
+            luaEngine.resetShowError()
+            try {
+                val fn = script.get("getFilterList")
+                if (fn.isnil()) return@withLuaScript Response.Success(emptyList())
+                val result = fn.call()
+                checkShowError() ?: Response.Success(parseLuaFilterList(result))
+            } catch (e: Exception) {
+                checkShowError() ?: run {
+                    Timber.e(e, "Lua getFilterList [$id]")
+                    Response.Error(e.message ?: "Unknown Lua error", e)
                 }
             }
         }
 
-    override suspend fun getChapterListHash(bookUrl: String): Response<String?> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    try {
-                        val fn = luaScript.get("getChapterListHash")
-                        if (fn.isnil()) Response.Success(null)
-                        else Response.Success(fn.call(LuaValue.valueOf(bookUrl)).optjstring(null))
-                    } catch (e: Exception) {
-                        Timber.e(e, "Lua getChapterListHash [${metadata.id}]")
-                        Response.Error(e.message ?: "Unknown error", e)
-                    }
+    protected suspend fun fetchCatalogFiltered(
+        index: Int,
+        filters: ActiveFilters
+    ): Response<PagedList<BookResult>> =
+        withLuaScript { script ->
+            luaEngine.resetShowError()
+            try {
+                val luaFilters = filters.toLuaTable(luaEngine)
+                // Fresh-network scope: see getCatalogList — lua http_* run on this
+                // thread, so the ThreadLocal set here is visible to them.
+                val result = luaEngine.withForceNetwork {
+                    script.get("getCatalogFiltered").call(
+                        LuaValue.valueOf(index),
+                        luaFilters
+                    )
+                }
+                checkShowError() ?: convertLuaResultToPagedList(result)
+            } catch (e: Exception) {
+                checkShowError() ?: run {
+                    Timber.e(e, "Lua getCatalogFiltered [$id]")
+                    Response.Error(e.message ?: "Unknown Lua error", e)
                 }
             }
         }
@@ -571,8 +561,8 @@ open class LuaSourceAdapter(
             }
         },
         // МОСТ: contentType — свойство источника (глобальная метка скрипта),
-        // а не поле таблицы книги. Читаем её тем же способом, что и в extractMetadata.
-        contentType   = readContentType()
+        // а не поле таблицы книги. Используется кэшированное значение из SourceMetadata.
+        contentType   = contentType
     )
 
     private fun convertLuaTableToChapterResult(table: LuaTable) = ChapterResult(
@@ -595,13 +585,14 @@ open class LuaSourceAdapterConfigurable(
     luaEngine: LuaEngine,
     iconUrlFromYaml: String? = null,
     fileName: String?,
-    private val schema: List<LuaSetting>
-) : LuaSourceAdapter(context, luaScript, luaEngine, iconUrlFromYaml, fileName),
+    private val schema: List<LuaSetting>,
+    scriptLease: LuaScriptLease? = null
+) : LuaSourceAdapter(context, luaScript, luaEngine, iconUrlFromYaml, fileName, scriptLease),
     SourceInterface.Configurable {
 
     @Composable
     override fun ScreenConfig() {
-        LuaSettingsScreen(context, schema, luaScript)
+        LuaSettingsScreen(context, schema, LuaValue.NIL)
     }
 }
 
@@ -617,57 +608,17 @@ class LuaSourceAdapterFilterable(
     luaScript: LuaValue,
     luaEngine: LuaEngine,
     iconUrlFromYaml: String? = null,
-    fileName: String?
-) : LuaSourceAdapter(context, luaScript, luaEngine, iconUrlFromYaml, fileName),
+    fileName: String?,
+    scriptLease: LuaScriptLease? = null
+) : LuaSourceAdapter(context, luaScript, luaEngine, iconUrlFromYaml, fileName, scriptLease),
     SourceInterface.FilterableCatalog {
 
-    override suspend fun getFilterList(): Response<List<LuaFilter>> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    luaEngine.resetShowError()
-                    try {
-                        val fn = luaScript.get("getFilterList")
-                        if (fn.isnil()) return@withSourceContext Response.Success(emptyList())
-                        val result = fn.call()
-                        checkShowError() ?: Response.Success(parseLuaFilterList(result))
-                    } catch (e: Exception) {
-                        checkShowError() ?: run {
-                            Timber.e(e, "Lua getFilterList [$id]")
-                            Response.Error(e.message ?: "Unknown Lua error", e)
-                        }
-                    }
-                }
-            }
-        }
+    override suspend fun getFilterList(): Response<List<LuaFilter>> = fetchFilterList()
 
     override suspend fun getCatalogFiltered(
         index: Int,
         filters: ActiveFilters
-    ): Response<PagedList<BookResult>> = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            withSourceContext {
-                luaEngine.resetShowError()
-                try {
-                    val luaFilters = filters.toLuaTable(luaEngine)
-                    // Fresh-network scope: see getCatalogList — lua http_* run on this
-                    // thread, so the ThreadLocal set here is visible to them.
-                    val result = luaEngine.withForceNetwork {
-                        luaScript.get("getCatalogFiltered").call(
-                            LuaValue.valueOf(index),
-                            luaFilters
-                        )
-                    }
-                    checkShowError() ?: convertLuaResultToPagedList(result)
-                } catch (e: Exception) {
-                    checkShowError() ?: run {
-                        Timber.e(e, "Lua getCatalogFiltered [$id]")
-                        Response.Error(e.message ?: "Unknown Lua error", e)
-                    }
-                }
-            }
-        }
-    }
+    ): Response<PagedList<BookResult>> = fetchCatalogFiltered(index, filters)
 }
 
 /**
@@ -681,55 +632,15 @@ class LuaSourceAdapterFull(
     luaEngine: LuaEngine,
     iconUrlFromYaml: String? = null,
     fileName: String?,
-    schema: List<LuaSetting>
-) : LuaSourceAdapterConfigurable(context, luaScript, luaEngine, iconUrlFromYaml, fileName, schema),
+    schema: List<LuaSetting>,
+    scriptLease: LuaScriptLease? = null
+) : LuaSourceAdapterConfigurable(context, luaScript, luaEngine, iconUrlFromYaml, fileName, schema, scriptLease),
     SourceInterface.FilterableCatalog {
 
-    override suspend fun getFilterList(): Response<List<LuaFilter>> =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    luaEngine.resetShowError()
-                    try {
-                        val fn = luaScript.get("getFilterList")
-                        if (fn.isnil()) return@withSourceContext Response.Success(emptyList())
-                        val result = fn.call()
-                        checkShowError() ?: Response.Success(parseLuaFilterList(result))
-                    } catch (e: Exception) {
-                        checkShowError() ?: run {
-                            Timber.e(e, "Lua getFilterList [$id]")
-                            Response.Error(e.message ?: "Unknown Lua error", e)
-                        }
-                    }
-                }
-            }
-        }
+    override suspend fun getFilterList(): Response<List<LuaFilter>> = fetchFilterList()
 
     override suspend fun getCatalogFiltered(
         index: Int,
         filters: ActiveFilters
-    ): Response<PagedList<BookResult>> = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            withSourceContext {
-                luaEngine.resetShowError()
-                try {
-                    val luaFilters = filters.toLuaTable(luaEngine)
-                    // Fresh-network scope: see getCatalogList — lua http_* run on this
-                    // thread, so the ThreadLocal set here is visible to them.
-                    val result = luaEngine.withForceNetwork {
-                        luaScript.get("getCatalogFiltered").call(
-                            LuaValue.valueOf(index),
-                            luaFilters
-                        )
-                    }
-                    checkShowError() ?: convertLuaResultToPagedList(result)
-                } catch (e: Exception) {
-                    checkShowError() ?: run {
-                        Timber.e(e, "Lua getCatalogFiltered [$id]")
-                        Response.Error(e.message ?: "Unknown Lua error", e)
-                    }
-                }
-            }
-        }
-    }
+    ): Response<PagedList<BookResult>> = fetchCatalogFiltered(index, filters)
 }
