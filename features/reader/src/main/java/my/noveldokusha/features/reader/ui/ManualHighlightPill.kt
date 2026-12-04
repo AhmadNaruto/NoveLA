@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import my.noveldokusha.features.reader.domain.HighlightPosition
-import my.noveldokusha.reader.R
+import my.noveldokusha.strings.R
 
 /**
  * Плавающая кнопка ручной подсветки абзацев. Стартовая позиция — по центру

@@ -30,6 +30,8 @@ import my.noveldokusha.core.AppFileResolver
 import my.noveldokusha.core.utils.inflater
 import my.noveldokusha.core.utils.refererFor
 import my.noveldokusha.reader.R
+import my.noveldokusha.coreui.R as CoreUiR
+import my.noveldokusha.strings.R as StringsR
 import my.noveldokusha.reader.databinding.ActivityReaderListItemBodyBinding
 import my.noveldokusha.reader.databinding.ActivityReaderListItemDividerBinding
 import my.noveldokusha.reader.databinding.ActivityReaderListItemErrorBinding
@@ -81,10 +83,10 @@ internal class ReaderItemAdapter(
 
     private val appFileResolver = AppFileResolver(ctx)
     private val displayMetrics = ctx.resources.displayMetrics
-    private val bookStartText by lazy { ctx.getString(R.string.reader_first_chapter) }
-    private val bookEndText by lazy { ctx.getString(R.string.reader_no_more_chapters) }
+    private val bookStartText by lazy { ctx.getString(StringsR.string.reader_first_chapter) }
+    private val bookEndText by lazy { ctx.getString(StringsR.string.reader_no_more_chapters) }
     private val currentReadingAloudDrawable by lazy {
-        AppCompatResources.getDrawable(ctx, R.drawable.translucent_current_reading_text_background)
+        AppCompatResources.getDrawable(ctx, CoreUiR.drawable.translucent_current_reading_text_background)
     }
 
     // Immutable committed snapshot backing RecyclerView reads (pos 0 and itemCount - 1 wrap top/bottom Padding).
@@ -487,7 +489,7 @@ internal class ReaderItemAdapter(
                             binding.image.load(proxyUrl) {
                                 scale(coil3.size.Scale.FIT)
                                 size(1024)
-                                error(R.drawable.ic_baseline_error_outline_24)
+                                error(CoreUiR.drawable.ic_baseline_error_outline_24)
                                 listener(onError = { _, _ ->
                                     binding.image.setTag(R.id.reader_image_failed, true)
                                 })
@@ -600,7 +602,7 @@ internal class ReaderItemAdapter(
             if (lastLangPair != langPair) {
                 lastLangPair = langPair
                 binding.text.text = ctx.getString(
-                    R.string.translating_from_lang_a_to_lang_b,
+                    StringsR.string.translating_from_lang_a_to_lang_b,
                     item.sourceLang,
                     item.targetLang
                 )
@@ -946,7 +948,7 @@ internal class ReaderItemAdapter(
             if (customSelectionActionModeCallback == null) {
                 customSelectionActionModeCallback = object : android.view.ActionMode.Callback {
                     override fun onCreateActionMode(mode: android.view.ActionMode, menu: android.view.Menu): Boolean {
-                        menu.add(0, MENU_ID_SEARCH_WEB, 0, ctx.getString(R.string.search_web))
+                        menu.add(0, MENU_ID_SEARCH_WEB, 0, ctx.getString(StringsR.string.search_web))
                             .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER)
                         return true
                     }

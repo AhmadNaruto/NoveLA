@@ -25,6 +25,7 @@ androidx-lifecycle = "2.8.7"
 androidx-workmanager = "2.11.2"
 androidx-startup = "1.2.0"
 androidx-appcompat = "1.8.0"
+androidx-profileinstaller = "1.4.1"
 androidx-recyclerview = "1.4.0"
 
 androidx-testing-core = "1.6.1"
@@ -123,6 +124,7 @@ androidx-lifecycle-viewmodel-ktx = { module = "androidx.lifecycle:lifecycle-view
 androidx-startup = { module = "androidx.startup:startup-runtime", version.ref = "androidx-startup" }
 
 androidx-workmanager = { module = "androidx.work:work-runtime-ktx", version.ref = "androidx-workmanager" }
+androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "androidx-profileinstaller" }
 
 # Sora Editor
 sora-editor-bom = { module = "io.github.rosemoe:editor-bom", version.ref = "sora-editor" }

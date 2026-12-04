@@ -42,7 +42,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.DropdownMenu
-import my.noveldokusha.coreui.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.coreui.theme.clickableNoIndicator
 
 enum class ToolbarMode { MAIN, SEARCH }

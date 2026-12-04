@@ -31,7 +31,7 @@ import my.noveldokusha.data.DownloadManager
 import my.noveldokusha.data.DownloadTaskState
 import my.noveldokusha.data.EnqueueResult
 import my.noveldokusha.data.DownloaderRepository
-import my.noveldokusha.chapterslist.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.core.AppCoroutineScope
 import my.noveldokusha.core.AppFileResolver
 import my.noveldokusha.core.Toasty

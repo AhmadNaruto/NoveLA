@@ -59,6 +59,8 @@ import my.noveldokusha.coreui.theme.AppTheme
 import my.noveldokusha.coreui.theme.DarkMode
 import my.noveldokusha.coreui.theme.Theme
 import my.noveldokusha.R
+import my.noveldokusha.coreui.R as CoreUiR
+import my.noveldokusha.strings.R as StringsR
 import my.noveldokusha.catalogexplorer.CatalogExplorerScreen
 import my.noveldokusha.libraryexplorer.LibraryScreen
 import my.noveldokusha.settings.SettingsScreen
@@ -74,10 +76,10 @@ private data class Page(
 )
 
 private val pages = listOf(
-    Page(iconRes = R.drawable.ic_baseline_home_24, stringRes = R.string.title_library),
-    Page(iconRes = R.drawable.ic_baseline_menu_book_24, stringRes = R.string.title_finder),
-    Page(iconRes = R.drawable.ic_baseline_history_24, stringRes = R.string.title_history),
-    Page(iconRes = R.drawable.ic_twotone_settings_24, stringRes = R.string.title_settings),
+    Page(iconRes = CoreUiR.drawable.ic_baseline_home_24, stringRes = StringsR.string.title_library),
+    Page(iconRes = CoreUiR.drawable.ic_baseline_menu_book_24, stringRes = StringsR.string.title_finder),
+    Page(iconRes = R.drawable.ic_baseline_history_24, stringRes = StringsR.string.title_history),
+    Page(iconRes = CoreUiR.drawable.ic_twotone_settings_24, stringRes = StringsR.string.title_settings),
 )
 
 

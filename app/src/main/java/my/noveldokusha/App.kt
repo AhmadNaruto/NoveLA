@@ -32,7 +32,6 @@ import my.noveldokusha.core.appPreferences.AppLanguage
 import my.noveldokusha.core.appPreferences.AppLanguageProvider
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.di.HiltAppEntryPoint
-import my.noveldokusha.data.DownloadManager
 import my.noveldokusha.network.NetworkClient
 import my.noveldokusha.network.ScraperNetworkClient
 import my.noveldokusha.debug.MemoryDiagnostics
@@ -133,11 +132,6 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
     @Inject
     lateinit var networkClient: NetworkClient
 
-    // Eager singleton: форсирует создание DownloadManager при старте приложения,
-    // чтобы restoreTasksFromDatabase() запустился сразу, а не при первом открытии книги.
-    @Inject
-    lateinit var downloadManager: DownloadManager
-
     override fun attachBaseContext(newBase: Context?) {
         appContext = newBase
         appendStartupLog("App.attachBaseContext: newBase=$newBase")
@@ -184,6 +178,13 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
             runCatching {
                 logFile.parentFile?.mkdirs()
                 logFile.appendText(sessionHeader)
+            }
+            // Инициализируем DownloadManager лениво в фоне, чтобы не тормозить холодный старт на Main thread,
+            // но при этом восстановить незавершённые загрузки из БД сразу после запуска.
+            runCatching {
+                EntryPoints.get(this@App, HiltAppEntryPoint::class.java).downloadManager()
+            }.onFailure {
+                Timber.e(it, "Background DownloadManager init failed")
             }
         }
         appendStartupLog("App.onCreate finished successfully")

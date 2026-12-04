@@ -11,7 +11,7 @@ import my.noveldokusha.network.toDocument
 import my.noveldokusha.network.toUrlBuilderSafe
 import my.noveldokusha.network.tryFlatConnect
 import my.noveldokusha.scraper.DatabaseInterface
-import my.noveldokusha.scraper.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.scraper.SearchGenre
 import my.noveldokusha.scraper.TextExtractor
 import my.noveldokusha.scraper.domain.BookResult

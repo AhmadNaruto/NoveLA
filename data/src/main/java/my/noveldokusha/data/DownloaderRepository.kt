@@ -5,11 +5,11 @@ import android.content.Context
 import androidx.core.os.ConfigurationCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import my.noveldokusha.core.Response
 import my.noveldokusha.core.chapterContentIssue
 import my.noveldokusha.core.map
+import my.noveldokusha.network.HttpStatusException
 import my.noveldokusha.network.NetworkClient
 import my.noveldokusha.network.getRequest
 import my.noveldokusha.network.toDocument
@@ -21,7 +21,6 @@ import my.noveldokusha.feature.local_database.tables.Chapter
 import net.dankito.readability4j.extended.Readability4JExtended
 import org.jsoup.nodes.Document
 import okhttp3.CacheControl
-import java.net.SocketTimeoutException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -186,24 +185,16 @@ class DownloaderRepository @Inject constructor(
     suspend fun bookChapter(
         chapterUrl: String,
     ): Response<my.noveldokusha.scraper.ChapterDownload> = withContext(Dispatchers.IO) {
-        val maxRetries = 3
-        var lastError: Response<my.noveldokusha.scraper.ChapterDownload>? = null
+        // Одиночный проход без вложенного retry-цикла: транзиентные GET-таймауты
+        // и обрывы уже ретраит ScraperNetworkClient.call().
+        my.noveldokusha.network.tryFlatConnect {
+            val request = my.noveldokusha.network.getRequest(chapterUrl)
+            val realUrl = networkClient
+                .call(request, followRedirects = true)
+                .use { it.request.url.toString() }
 
-        for (attempt in 0 until maxRetries) {
-            if (attempt > 0) {
-                val backoffMs = (1000L * (1L shl (attempt - 1))).coerceAtMost(5000L)
-                Timber.d("bookChapter: retry attempt $attempt/$maxRetries for $chapterUrl, waiting ${backoffMs}ms")
-                delay(backoffMs)
-            }
-
-            val result = my.noveldokusha.network.tryFlatConnect {
-                    val request = my.noveldokusha.network.getRequest(chapterUrl)
-                    val realUrl = networkClient
-                        .call(request, followRedirects = true)
-                        .use { it.request.url.toString() }
-
-                    val error by lazy {
-                        """
+            val error by lazy {
+                """
 					Unable to load chapter from url:
 					$chapterUrl
 
@@ -212,126 +203,113 @@ class DownloaderRepository @Inject constructor(
 
 					Source not supported
 				""".trimIndent()
+            }
+
+            val matchingSource = scraper.getCompatibleSource(realUrl)
+            matchingSource?.also { source ->
+                val chapterPageUrl = source.transformChapterUrl(realUrl)
+
+                val headers = buildChapterHeaders(chapterPageUrl)
+
+                Timber.d("bookChapter: setting tag=source:${source.id} for url=$chapterPageUrl")
+                val rawHtml = networkClient.call(
+                    getRequest(chapterPageUrl).apply {
+                        headers.forEach { (k, v) -> header(k, v) }
+                        cacheControl(CacheControl.FORCE_NETWORK)
+                        tag(String::class.java, "source:${source.id}")
                     }
-
-                    val matchingSource = scraper.getCompatibleSource(realUrl)
-                    matchingSource?.also { source ->
-                        val chapterPageUrl = source.transformChapterUrl(realUrl)
-
-                        val headers = buildChapterHeaders(chapterPageUrl)
-
-                        Timber.d("bookChapter: setting tag=source:${source.id} for url=$chapterPageUrl")
-                        val rawHtml = networkClient.call(
-                            getRequest(chapterPageUrl).apply {
-                                headers.forEach { (k, v) -> header(k, v) }
-                                cacheControl(CacheControl.FORCE_NETWORK)
-                                tag(String::class.java, "source:${source.id}")
-                            }
-                        ).use { it.toHtmlString(source.charset) }
-
-                        val body = source.getChapterText(rawHtml, chapterPageUrl)?.takeIf { it.isNotBlank() }
-                            ?: run {
-                                Timber.w(
-                                    "bookChapter: source ${source.id} returned no body for $chapterUrl"
-                                )
-                                return@also
-                            }
-
-                        val data = my.noveldokusha.scraper.ChapterDownload(
-                            body = body,
-                            title = null
-                        )
-                        return@tryFlatConnect Response.Success(data)
-                    }
-
-                    val mainResponse = networkClient.call(
-                        getRequest(realUrl).apply {
-                            cacheControl(CacheControl.FORCE_NETWORK)
-                            matchingSource?.let { src ->
-                                tag(String::class.java, "source:${src.id}")
-                                buildChapterHeaders(realUrl).forEach { (k, v) -> header(k, v) }
-                            }
-                        }
-                    )
-                    // OkHttp не прошёл редирект (битый Location) — парсить нечего
-                    if (mainResponse.code in 300..399) {
-                        val location = mainResponse.header("Location")
-                        mainResponse.close()
+                ).use { resp ->
+                    if (!resp.isSuccessful) {
                         return@tryFlatConnect Response.Error(
-                            "Redirect not followed: HTTP ${mainResponse.code} -> $location\n\nFor: $chapterUrl",
-                            Exception("OkHttp returned unfollowed 3xx response")
+                            "HTTP ${resp.code} ${resp.message.ifBlank { "Error" }}\n\nURL: $chapterPageUrl",
+                            HttpStatusException(resp.code, resp.message, chapterPageUrl)
                         )
                     }
-                    val doc = mainResponse.use { it.toDocument() }
-
-                    val redirectUrl = my.noveldokusha.network.JsRedirectResolver.resolveRedirectUrl(doc)
-                    if (redirectUrl != null) {
-                        Timber.d("JS redirect resolved: $redirectUrl")
-                        val redirectedDoc = networkClient.call(
-                            getRequest(redirectUrl)
-                                // Ручной JS-хоп: Referer на него OkHttp не ставит,
-                                // антиботы его проверяют.
-                                .header("Referer", realUrl)
-                                .cacheControl(CacheControl.FORCE_NETWORK)
-                        ).use { it.toDocument() }
-                        val chapter = heuristicChapterExtraction(redirectUrl, redirectedDoc)
-                        // Редирект может указывать на login-страницу (requireSignIn внутри
-                        // функции, а не автонавигация) — тогда исходная страница главы
-                        // содержит реальный контент, и бросать её в пользу login нельзя.
-                        if (chapter != null) {
-                            val issue = chapterContentIssue(chapter.body)
-                            if (issue == null) return@tryFlatConnect Response.Success(chapter)
-                            Timber.w("bookChapter: JS redirect target rejected issue=$issue url=$redirectUrl")
-                        }
-                    }
-
-                    val chapter = heuristicChapterExtraction(realUrl, doc)
-                    when (chapter) {
-                        null -> Response.Error(
-                            error,
-                            Exception("Unable to extract chapter data with heuristics")
-                        )
-                        else -> Response.Success(chapter)
-                    }
+                    resp.toHtmlString(source.charset)
                 }
 
-            // tryAsResponse ловит все исключения внутри tryFlatConnect,
-            // поэтому PluginShowErrorException приходит как Response.Error с исключением.
-            val finalResult = if (result is Response.Error && result.exception is my.noveldokusha.scraper.domain.PluginShowErrorException) {
-                val e = result.exception as my.noveldokusha.scraper.domain.PluginShowErrorException
-                Response.Error(
-                    message = e.message,
-                    exception = e,
-                    pluginErrorTitle = e.errorTitle,
-                    pluginErrorMessage = e.message,
-                    pluginAuthUrl = e.authUrl
+                val body = source.getChapterText(rawHtml, chapterPageUrl)?.takeIf { it.isNotBlank() }
+                    ?: run {
+                        Timber.w(
+                            "bookChapter: source ${source.id} returned no body for $chapterUrl"
+                        )
+                        return@also
+                    }
+
+                val data = my.noveldokusha.scraper.ChapterDownload(
+                    body = body,
+                    title = null
                 )
-            } else {
-                result
+                return@tryFlatConnect Response.Success(data)
             }
 
-            when (finalResult) {
-                is Response.Success -> return@withContext finalResult
-                is Response.Error -> {
-                    // Плагин-ошибки не ретраим — это не сетевая проблема
-                    if (finalResult.pluginErrorTitle != null) {
-                        return@withContext finalResult
+            val mainResponse = networkClient.call(
+                getRequest(realUrl).apply {
+                    cacheControl(CacheControl.FORCE_NETWORK)
+                    matchingSource?.let { src ->
+                        tag(String::class.java, "source:${src.id}")
+                        buildChapterHeaders(realUrl).forEach { (k, v) -> header(k, v) }
                     }
-                    val isTransient = finalResult.exception is SocketTimeoutException ||
-                            finalResult.message.contains("Timeout", ignoreCase = true) ||
-                            finalResult.message.contains("timeout", ignoreCase = true) ||
-                            finalResult.message.contains("connect", ignoreCase = true) ||
-                            finalResult.message.contains("connection", ignoreCase = true)
+                }
+            )
+            // OkHttp не прошёл редирект (битый Location) — парсить нечего
+            if (mainResponse.code in 300..399) {
+                val location = mainResponse.header("Location")
+                mainResponse.close()
+                return@tryFlatConnect Response.Error(
+                    "Redirect not followed: HTTP ${mainResponse.code} -> $location\n\nFor: $chapterUrl",
+                    Exception("OkHttp returned unfollowed 3xx response")
+                )
+            }
+            if (!mainResponse.isSuccessful) {
+                val code = mainResponse.code
+                val msg = mainResponse.message
+                mainResponse.close()
+                return@tryFlatConnect Response.Error(
+                    "HTTP $code ${msg.ifBlank { "Error" }}\n\nURL: $realUrl",
+                    HttpStatusException(code, msg, realUrl)
+                )
+            }
+            val doc = mainResponse.use { it.toDocument() }
 
-                    if (!isTransient || attempt == maxRetries - 1) {
-                        return@withContext finalResult
+            val redirectUrl = my.noveldokusha.network.JsRedirectResolver.resolveRedirectUrl(doc)
+            if (redirectUrl != null) {
+                Timber.d("JS redirect resolved: $redirectUrl")
+                val redirectedDoc = networkClient.call(
+                    getRequest(redirectUrl)
+                        // Ручной JS-хоп: Referer на него OkHttp не ставит,
+                        // антиботы его проверяют.
+                        .header("Referer", realUrl)
+                        .cacheControl(CacheControl.FORCE_NETWORK)
+                ).use { resp ->
+                    if (!resp.isSuccessful) {
+                        return@tryFlatConnect Response.Error(
+                            "HTTP ${resp.code} ${resp.message.ifBlank { "Error" }}\n\nURL: $redirectUrl",
+                            HttpStatusException(resp.code, resp.message, redirectUrl)
+                        )
                     }
-                    lastError = finalResult
+                    resp.toDocument()
+                }
+                val chapter = heuristicChapterExtraction(redirectUrl, redirectedDoc)
+                // Редирект может указывать на login-страницу (requireSignIn внутри
+                // функции, а не автонавигация) — тогда исходная страница главы
+                // содержит реальный контент, и бросать её в пользу login нельзя.
+                if (chapter != null) {
+                    val issue = chapterContentIssue(chapter.body)
+                    if (issue == null) return@tryFlatConnect Response.Success(chapter)
+                    Timber.w("bookChapter: JS redirect target rejected issue=$issue url=$redirectUrl")
                 }
             }
-        }
 
-        lastError ?: Response.Error("Unknown error", Exception("Unexpected retry loop exit"))
+            val chapter = heuristicChapterExtraction(realUrl, doc)
+            when (chapter) {
+                null -> Response.Error(
+                    error,
+                    Exception("Unable to extract chapter data with heuristics")
+                )
+                else -> Response.Success(chapter)
+            }
+        }.propagatePluginError()
     }
 
     private val chaptersListCache = ConcurrentHashMap<String, ChaptersListCacheEntry>()
@@ -391,10 +369,13 @@ class DownloaderRepository @Inject constructor(
 
             for (page in 2..firstPage.totalPages) {
                 Timber.d("bookChaptersList: loading page $page/${firstPage.totalPages}")
-                val pageData = (bookChaptersPage(bookUrl, page) as? Response.Success)?.data
-                if (pageData == null) {
-                    Timber.d("bookChaptersList: FAILED page $page, stopping early")
-                    break
+                val pageRes = bookChaptersPage(bookUrl, page) ?: break
+                val pageData = when (pageRes) {
+                    is Response.Success -> pageRes.data
+                    is Response.Error -> {
+                        Timber.w("bookChaptersList: page $page/${firstPage.totalPages} failed: ${pageRes.message}")
+                        return@withContext pageRes.propagatePluginError()
+                    }
                 }
                 val offset = allChapters.size
                 pageData.chapters.forEachIndexed { idx, ch ->

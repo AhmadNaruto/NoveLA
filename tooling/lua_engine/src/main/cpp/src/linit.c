@@ -148,6 +148,8 @@ LUALIB_API void luaL_openselectedlibs (lua_State *L, int load, int preload) {
     lua_setglobal(L, "html_remove");
     lua_getfield(L, -1, "url_resolve");
     lua_setglobal(L, "url_resolve");
+    lua_getfield(L, -1, "detect_pagination");
+    lua_setglobal(L, "detect_pagination");
     lua_pop(L, 1);
 
     /* Lua 5.1/5.2 compatibility: expose table.unpack as global unpack */

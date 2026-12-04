@@ -22,6 +22,8 @@ import my.noveldokusha.data.AppRemoteRepository
 import my.noveldokusha.core.Response
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
+import my.noveldokusha.strings.R
+import my.noveldokusha.coreui.R as CoreUiR
 
 @HiltWorker
 internal class UpdatesCheckerWorker @AssistedInject constructor(
@@ -100,7 +102,7 @@ internal class UpdatesCheckerWorker @AssistedInject constructor(
             title = context.getString(R.string.new_app_version_available)
             text = newVersion
             setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            setSmallIcon(R.drawable.baseline_app_update_notification_24)
+            setSmallIcon(CoreUiR.drawable.baseline_app_update_notification_24)
             setContentIntent(intentStack)
             setAutoCancel(true)
         }

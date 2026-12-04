@@ -51,3 +51,9 @@ fun Response.toJson(): JsonElement {
     val jsonString = body.string()
     return AppJson.parseToJsonElement(jsonString)
 }
+
+class HttpStatusException(
+    val code: Int,
+    val statusMessage: String,
+    val url: String
+) : IOException("HTTP $code ${statusMessage.ifBlank { "Error" }} ($url)")

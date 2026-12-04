@@ -28,7 +28,7 @@ import my.noveldokusha.coreui.theme.InternalTheme
 import my.noveldokusha.coreui.theme.textPadding
 import my.noveldokusha.core.domain.AppVersion
 import my.noveldokusha.core.domain.RemoteAppVersion
-import my.noveldokusha.settings.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.settings.SettingsScreenState
 import my.noveldokusha.settings.views.NewAppUpdateDialog
 

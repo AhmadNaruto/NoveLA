@@ -27,7 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import my.noveldokusha.coreui.R
+import my.noveldokusha.strings.R
 
 @Composable
 internal fun MoveToCategoryDialog(

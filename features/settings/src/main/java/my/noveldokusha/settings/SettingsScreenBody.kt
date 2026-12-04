@@ -60,6 +60,7 @@ import my.noveldokusha.settings.sections.SettingsTheme
 import my.noveldokusha.settings.sections.SettingsRegexCleanup
 import my.noveldokusha.settings.sections.SettingsSupport
 import my.noveldokusha.settings.sections.SettingsAbout
+import my.noveldokusha.strings.R
 
 @Composable
 internal fun SettingsScreenBody(

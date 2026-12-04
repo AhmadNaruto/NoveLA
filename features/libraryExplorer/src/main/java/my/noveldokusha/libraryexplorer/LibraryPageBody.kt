@@ -42,7 +42,7 @@ import coil3.request.ImageRequest
 import my.noveldokusha.core.AppFileResolver
 import my.noveldokusha.core.appPreferences.SourceStripPosition
 import my.noveldokusha.core.utils.refererFor
-import my.noveldokusha.coreui.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.coreui.components.BookImageButtonView
 import my.noveldokusha.coreui.components.BookRatingBadge
 import my.noveldokusha.core.rememberResolvedBookImagePath

@@ -1,7 +1,7 @@
 package my.noveldokusha.coreui.theme
 
 import androidx.annotation.StringRes
-import my.noveldokusha.coreui.R
+import my.noveldokusha.strings.R
 
 enum class AppTheme(
     @StringRes val titleRes: Int,

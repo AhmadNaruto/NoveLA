@@ -22,7 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import my.noveldokusha.coreui.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.coreui.composableActions.ListGridLoadWatcher
 import my.noveldokusha.coreui.states.IteratorState
 import my.noveldokusha.core.Response

@@ -42,6 +42,7 @@ import my.noveldokusha.scraper.Scraper
 import my.noveldokusha.scraper.SourceInterface
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
+import my.noveldokusha.strings.R
 
 // ponytail: single data class for all filter params — replaces separate MutableStateFlows
 // in the combine chain. Easier to reason about, fewer intermediate list allocations.

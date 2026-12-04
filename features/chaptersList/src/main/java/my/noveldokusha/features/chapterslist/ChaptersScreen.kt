@@ -73,7 +73,7 @@ import androidx.compose.ui.unit.dp
 import my.noveldokusha.coreui.components.LazyColumnScrollbar
 import my.noveldokusha.coreui.theme.isAtTop
 import my.noveldokusha.coreui.theme.textPadding
-import my.noveldokusha.chapterslist.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.core.isLocalUri
 import my.noveldokusha.feature.local_database.ChapterWithContext
 import my.noveldokusha.scraper.Scraper

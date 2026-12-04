@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.BorderStroke
 import my.noveldokusha.core.models.RegexRule
+import my.noveldokusha.strings.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

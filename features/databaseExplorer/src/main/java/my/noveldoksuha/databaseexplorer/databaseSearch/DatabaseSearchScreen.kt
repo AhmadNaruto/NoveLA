@@ -29,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -40,10 +41,11 @@ import my.noveldokusha.coreui.components.TopAppBarSearch
 import my.noveldokusha.coreui.states.PagedListIteratorState
 import my.noveldokusha.coreui.theme.InternalTheme
 import my.noveldokusha.coreui.theme.PreviewThemes
-import my.noveldokusha.databaseexplorer.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.core.PagedList
 import my.noveldokusha.core.Response
 import my.noveldokusha.core.appPreferences.ListLayoutMode
+import my.noveldokusha.core.utils.actionCopyToClipboard
 import my.noveldokusha.feature.local_database.BookMetadata
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,6 +61,7 @@ internal fun DatabaseSearchScreen(
     onBookLongClicked: (BookMetadata) -> Unit,
     onPressBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     val showFiltersBottomSheet = rememberSaveable { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(
@@ -161,6 +164,8 @@ internal fun DatabaseSearchScreen(
                     onLoadNext = state.fetchIterator::fetchNext,
                     onBookClicked = onBookClicked,
                     onBookLongClicked = onBookLongClicked,
+                    onReload = state.fetchIterator::reloadFailedLastLoad,
+                    onCopyError = context::actionCopyToClipboard,
                 )
             }
         }

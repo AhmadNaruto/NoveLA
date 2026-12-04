@@ -64,7 +64,7 @@ import my.noveldokusha.coreui.components.LanguageButton
 import my.noveldokusha.coreui.components.LanguageSearchDialog
 import my.noveldokusha.coreui.theme.colorAccent
 import my.noveldokusha.features.reader.features.LiveTranslationSettingData
-import my.noveldokusha.reader.R
+import my.noveldokusha.strings.R
 
 @Composable
 internal fun TranslatorSettingDialog(

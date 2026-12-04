@@ -17,24 +17,13 @@
 -dontwarn org.jspecify.**
 
 # =============================================================================
-# LUA И СИСТЕМА ПЛАГИНОВ (Lua Native) — грузится динамически, держим целиком
+# LUA NATIVE BRIDGE (JNI) — классы, к которым Lua обращается по имени через JNI
 # =============================================================================
 
 -keep class com.github.anaruto.lua.** { *; }
 -keepclasseswithmembernames class * {
     native <methods>;
 }
-
--keep class my.noveldokusha.scraper.LuaEngine$* { *; }
--keep class my.noveldokusha.scraper.LuaSourceAdapter { *; }
--keep class my.noveldokusha.scraper.LuaSourceAdapterConfigurable { *; }
--keep interface my.noveldokusha.scraper.SourceInterface** { *; }
-
-# =============================================================================
-# МОДЕЛИ ДАННЫХ ПЛАГИНОВ
-# =============================================================================
-
--keep class my.noveldokusha.scraper.domain.** { *; }
 
 # core сериализуется через kotlinx.serialization (покрыто правилами ниже),
 # тотальный keep всего пакета убран — иначе R8 не сожмёт/не обфусцирует core.
@@ -90,13 +79,5 @@
     public static *** v(...);
     public static *** i(...);
 }
-
--keep class my.noveldokusha.logging.FileTree { *; }
-
-# =============================================================================
-# TRANSLATION MANAGERS — регистрируются по имени/рефлексией
-# =============================================================================
-
--keep class my.noveldokusha.text_translator.TranslationManagerComposite { *; }
 -keep class my.noveldokusha.text_translator.TranslationManagerGemini { *; }
 -keep class my.noveldokusha.text_translator.TranslationManagerGoogleFree { *; }

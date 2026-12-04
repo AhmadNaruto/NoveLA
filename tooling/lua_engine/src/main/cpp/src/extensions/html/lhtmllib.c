@@ -1418,6 +1418,202 @@ static int url_resolve_global(lua_State *L) {
     return 1;
 }
 
+static bool text_contains_ci_ascii(const char *hay, size_t hay_len, const char *needle_lower, size_t needle_len) {
+    if (needle_len == 0) return true;
+    if (hay_len < needle_len) return false;
+    for (size_t i = 0; i <= hay_len - needle_len; i++) {
+        size_t j = 0;
+        while (j < needle_len) {
+            unsigned char hc = (unsigned char)hay[i + j];
+            unsigned char nc = (unsigned char)needle_lower[j];
+            if (tolower(hc) != nc) break;
+            j++;
+        }
+        if (j == needle_len) return true;
+    }
+    return false;
+}
+
+static bool text_contains_bytes(const char *hay, size_t hay_len, const char *needle, size_t needle_len) {
+    if (needle_len == 0) return true;
+    if (hay_len < needle_len) return false;
+    for (size_t i = 0; i <= hay_len - needle_len; i++) {
+        if (memcmp(hay + i, needle, needle_len) == 0) return true;
+    }
+    return false;
+}
+
+static bool is_next_pagination_text(const char *text, size_t len) {
+    if (text == NULL || len == 0) return false;
+    /* Match Jsoup :contains(next) (case-insensitive) plus › (U+203A) and » (U+00BB). */
+    return text_contains_ci_ascii(text, len, "next", 4) ||
+           text_contains_bytes(text, len, "\xE2\x80\xBA", 3) ||
+           text_contains_bytes(text, len, "\xC2\xBB", 2);
+}
+
+typedef struct {
+    lxb_dom_node_t *found_node;
+} DetectPaginationCtx;
+
+static lxb_status_t detect_pagination_cb(lxb_dom_node_t *node, lxb_css_selector_specificity_t spec, void *ctx) {
+    (void)spec;
+    DetectPaginationCtx *pctx = (DetectPaginationCtx *)ctx;
+    if (node->type != LXB_DOM_NODE_TYPE_ELEMENT) {
+        return LXB_STATUS_OK;
+    }
+    size_t tlen = 0;
+    lxb_char_t *text = lxb_dom_node_text_content(node, &tlen);
+    bool matched = false;
+    if (text != NULL) {
+        matched = is_next_pagination_text((const char *)text, tlen);
+        lxb_dom_document_destroy_text(node->owner_document, text);
+    }
+    if (matched) {
+        pctx->found_node = node;
+        return LXB_STATUS_STOP;
+    }
+    return LXB_STATUS_OK;
+}
+
+static int html_detect_pagination(lua_State *L) {
+    int base_idx = 0;
+    const char *doc_base_uri = NULL;
+    if (lua_type(L, 2) == LUA_TSTRING) {
+        const char *arg2 = lua_tostring(L, 2);
+        if (arg2 != NULL && arg2[0] != '\0') {
+            base_idx = 2;
+        }
+    }
+
+    lxb_html_document_t *owned_doc = NULL;
+    lxb_dom_node_t *root = NULL;
+
+    LuaHtmlDocument *ud = (LuaHtmlDocument *)luaL_testudata(L, 1, HTML_DOCUMENT_MT);
+    if (ud != NULL) {
+        if (ud->doc == NULL) {
+            lua_pushnil(L);
+            return 1;
+        }
+        root = lxb_dom_interface_node(ud->doc);
+        if (base_idx == 0 && ud->base_uri != NULL && ud->base_uri[0] != '\0') {
+            doc_base_uri = ud->base_uri;
+        }
+    } else {
+        const char *html = NULL;
+        size_t html_len = 0;
+        if (lua_istable(L, 1)) {
+            lua_getfield(L, 1, "html");
+            if (lua_type(L, -1) != LUA_TSTRING) {
+                lua_pop(L, 1);
+                lua_getfield(L, 1, "body");
+            }
+            if (lua_type(L, -1) != LUA_TSTRING) {
+                lua_pop(L, 1);
+                lua_pushnil(L);
+                return 1;
+            }
+            html = lua_tolstring(L, -1, &html_len);
+            if (base_idx == 0) {
+                lua_getfield(L, 1, "url");
+                if (lua_type(L, -1) != LUA_TSTRING) {
+                    lua_pop(L, 1);
+                    lua_getfield(L, 1, "base_url");
+                }
+                if (lua_type(L, -1) == LUA_TSTRING) {
+                    const char *turl = lua_tostring(L, -1);
+                    if (turl != NULL && turl[0] != '\0') {
+                        base_idx = lua_gettop(L);
+                    }
+                }
+                if (base_idx == 0) {
+                    lua_pop(L, 1);
+                }
+            }
+        } else if (lua_type(L, 1) == LUA_TSTRING) {
+            html = lua_tolstring(L, 1, &html_len);
+        } else {
+            lua_pushnil(L);
+            return 1;
+        }
+
+        if (html == NULL) {
+            lua_pushnil(L);
+            return 1;
+        }
+
+        owned_doc = lxb_html_document_create();
+        if (owned_doc == NULL) {
+            lua_pushnil(L);
+            return 1;
+        }
+        if (lxb_html_document_parse(owned_doc, (const lxb_char_t *)html, html_len) != LXB_STATUS_OK) {
+            lxb_html_document_destroy(owned_doc);
+            lua_pushnil(L);
+            return 1;
+        }
+        root = lxb_dom_interface_node(owned_doc);
+    }
+
+    DetectPaginationCtx pctx = { NULL };
+    lxb_css_parser_t *parser = NULL;
+    lxb_selectors_t *selectors = NULL;
+    LuaHtmlCssCtx *cached_ctx = acquire_css_ctx(L, &parser, &selectors);
+    if (parser != NULL && selectors != NULL) {
+        static const char kSelector[] = "a[href]";
+        lxb_css_selector_list_t *list = lxb_css_selectors_parse(
+            parser, (const lxb_char_t *)kSelector, sizeof(kSelector) - 1
+        );
+        if (list != NULL) {
+            if (parser->status == LXB_STATUS_OK) {
+                (void)lxb_selectors_find(selectors, root, list, detect_pagination_cb, &pctx);
+            }
+            lxb_css_selector_list_destroy_memory(list);
+            parser->memory = NULL;
+        }
+    }
+    release_css_ctx(cached_ctx, parser, selectors);
+
+    lua_newtable(L);
+    lua_pushboolean(L, pctx.found_node != NULL ? 1 : 0);
+    lua_setfield(L, -2, "hasNext");
+
+    if (pctx.found_node != NULL) {
+        size_t href_len = 0;
+        const lxb_char_t *href = lxb_dom_element_get_attribute(
+            lxb_dom_interface_element(pctx.found_node),
+            (const lxb_char_t *)"href",
+            4,
+            &href_len
+        );
+        if (href != NULL && href_len > 0) {
+            const char *s = (const char *)href;
+            size_t start = 0;
+            while (start < href_len && isspace((unsigned char)s[start])) start++;
+            size_t end = href_len;
+            while (end > start && isspace((unsigned char)s[end - 1])) end--;
+            size_t trimmed_len = end - start;
+            if (trimmed_len > 0) {
+                const char *base_url = (base_idx > 0) ? lua_tostring(L, base_idx) : doc_base_uri;
+                if (base_url != NULL && base_url[0] != '\0') {
+                    luaL_Buffer b;
+                    luaL_buffinit(L, &b);
+                    resolve_absolute_url(&b, base_url, s + start, trimmed_len);
+                    luaL_pushresult(&b);
+                    lua_setfield(L, -2, "next_url");
+                } else {
+                    lua_pushlstring(L, s + start, trimmed_len);
+                    lua_setfield(L, -2, "next_url");
+                }
+            }
+        }
+    }
+
+    if (owned_doc != NULL) {
+        lxb_html_document_destroy(owned_doc);
+    }
+    return 1;
+}
+
 static int string_call_self(lua_State *L) {
     lua_pushvalue(L, 1);
     return 1;
@@ -1435,6 +1631,7 @@ static const luaL_Reg htmllib_funcs[] = {
     {"html_text", html_text_global},
     {"html_remove", html_remove_global},
     {"url_resolve", url_resolve_global},
+    {"detect_pagination", html_detect_pagination},
     {NULL, NULL}
 };
 

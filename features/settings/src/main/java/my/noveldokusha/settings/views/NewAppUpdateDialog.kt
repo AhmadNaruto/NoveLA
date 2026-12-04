@@ -22,7 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import my.noveldokusha.coreui.components.ImageView
 import my.noveldokusha.coreui.components.MyButton
-import my.noveldokusha.settings.R
+import my.noveldokusha.strings.R
+import my.noveldokusha.coreui.R as CoreUiR
 import my.noveldokusha.settings.SettingsScreenState
 
 @Composable
@@ -53,7 +54,7 @@ internal fun NewAppUpdateDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ImageView(
-                            imageModel = R.drawable.default_icon,
+                            imageModel = CoreUiR.drawable.default_icon,
                             modifier = Modifier.size(48.dp),
                             contentScale = ContentScale.Fit
                         )

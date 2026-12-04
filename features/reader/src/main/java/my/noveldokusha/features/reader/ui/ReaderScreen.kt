@@ -89,7 +89,7 @@ import my.noveldokusha.coreui.theme.InternalTheme
 import my.noveldokusha.features.reader.features.LiveTranslationSettingData
 import my.noveldokusha.features.reader.features.ManualHighlightSettingData
 import my.noveldokusha.features.reader.ui.ReaderScreenState.Settings.Type
-import my.noveldokusha.reader.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.settings.RegexCleanupSettingsViewModel
 import my.noveldokusha.features.reader.tools.BackgroundImageLoader
 import my.noveldokusha.text_translator.domain.TranslationModelState

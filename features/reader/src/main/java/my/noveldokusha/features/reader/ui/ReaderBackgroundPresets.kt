@@ -2,7 +2,7 @@ package my.noveldokusha.features.reader.ui
 
 import androidx.compose.ui.graphics.Color
 import my.noveldokusha.features.reader.tools.BackgroundImageLoader
-import my.noveldokusha.reader.R
+import my.noveldokusha.strings.R
 import java.io.File
 
 /**

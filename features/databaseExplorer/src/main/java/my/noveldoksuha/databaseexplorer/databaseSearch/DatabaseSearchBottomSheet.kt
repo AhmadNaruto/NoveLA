@@ -36,7 +36,7 @@ import my.noveldokusha.coreui.components.CollapsibleDivider
 import my.noveldokusha.coreui.components.next
 import my.noveldokusha.coreui.theme.InternalTheme
 import my.noveldokusha.coreui.theme.PreviewThemes
-import my.noveldokusha.databaseexplorer.R
+import my.noveldokusha.strings.R
 
 
 @OptIn(ExperimentalLayoutApi::class)

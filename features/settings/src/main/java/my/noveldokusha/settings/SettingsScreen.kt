@@ -20,6 +20,7 @@ import my.noveldokusha.coreui.theme.LocalIsDark
 import my.noveldokusha.tooling.backup_create.onBackupCreate
 import my.noveldokusha.tooling.backup_restore.onBackupRestore
 import my.noveldokusha.navigation.NavigationRoutes
+import my.noveldokusha.strings.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

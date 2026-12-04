@@ -815,6 +815,7 @@
     <string name="github_repository">GitHub repository</string>
     <string name="report_issue">Report an issue</string>
     <string name="report_issue_description">Create a bug report on GitHub</string>
+    <string name="selected">Selected</string>
 
     <!-- Video player -->
     <!-- Video player: sections of the settings panel -->

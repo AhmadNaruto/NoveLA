@@ -28,6 +28,7 @@ import my.noveldokusha.scraper.ActiveFilters
 import my.noveldokusha.scraper.FilterHistoryEntry
 import my.noveldokusha.scraper.FilterPreset
 import my.noveldokusha.scraper.LuaFilter
+import my.noveldokusha.strings.R
 
 
 enum class TriStateValue { NEUTRAL, INCLUDED, EXCLUDED }

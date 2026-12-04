@@ -95,7 +95,7 @@ import my.noveldokusha.features.reader.tools.FontsLoader
 import my.noveldokusha.features.reader.ui.ReaderBackgroundPreset
 import my.noveldokusha.features.reader.ui.ReaderBackgroundPresets
 import my.noveldokusha.features.reader.ui.ReaderScreenState
-import my.noveldokusha.reader.R
+import my.noveldokusha.strings.R
 
 @Composable
 internal fun StyleSettingDialog(

@@ -51,6 +51,7 @@ import java.io.InputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
+import my.noveldokusha.strings.R
 
 @AndroidEntryPoint
 class RestoreDataService : Service() {

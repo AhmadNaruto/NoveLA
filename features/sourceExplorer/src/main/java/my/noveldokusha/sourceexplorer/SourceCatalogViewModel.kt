@@ -47,6 +47,7 @@ import my.noveldokusha.text_translator.domain.TranslationManager
 import my.noveldokusha.interactor.LibraryUpdatesInteractions
 import timber.log.Timber
 import javax.inject.Inject
+import my.noveldokusha.strings.R
 
 interface SourceCatalogStateBundle {
     var sourceBaseUrl: String

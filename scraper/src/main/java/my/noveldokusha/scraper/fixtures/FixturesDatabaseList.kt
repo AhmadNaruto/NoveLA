@@ -3,7 +3,7 @@ package my.noveldokusha.scraper.fixtures
 import my.noveldokusha.core.PagedList
 import my.noveldokusha.core.Response
 import my.noveldokusha.scraper.DatabaseInterface
-import my.noveldokusha.scraper.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.scraper.domain.BookResult
 
 fun fixturesDatabaseList(): List<DatabaseInterface> = (0..2).map {

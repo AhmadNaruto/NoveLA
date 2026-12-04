@@ -23,7 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import my.noveldokusha.coreui.components.SlimListItem
 import my.noveldokusha.coreui.theme.colorAccent
-import my.noveldokusha.reader.R
+import my.noveldokusha.strings.R
 
 @Composable
 internal fun MoreSettingDialog(

@@ -21,7 +21,7 @@ import androidx.compose.ui.text.AnnotatedString
 import my.noveldokusha.coreui.components.SlimListItem
 import my.noveldokusha.coreui.theme.colorAccent
 import my.noveldokusha.coreui.theme.textPadding
-import my.noveldokusha.settings.R
+import my.noveldokusha.strings.R
 
 private const val REPO_URL = "https://github.com/HnDK0/NoveLA"
 private const val ISSUES_URL = "https://github.com/HnDK0/NoveLA/issues"

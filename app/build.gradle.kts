@@ -137,6 +137,7 @@ dependencies {
     implementation(libs.androidx.workmanager)
     implementation(libs.androidx.startup)
     implementation(libs.androidx.core.splashscreen)
+    implementation(libs.androidx.profileinstaller)
 
     // UI
     implementation(libs.androidx.appcompat)

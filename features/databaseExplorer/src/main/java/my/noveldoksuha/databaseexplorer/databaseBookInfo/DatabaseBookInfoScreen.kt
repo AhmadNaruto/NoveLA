@@ -35,7 +35,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import my.noveldokusha.coreui.theme.InternalTheme
 import my.noveldokusha.coreui.theme.isAtTop
-import my.noveldokusha.databaseexplorer.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.scraper.DatabaseInterface
 import my.noveldokusha.scraper.DatabaseInterface.BookData
 import my.noveldokusha.scraper.SearchGenre

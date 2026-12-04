@@ -50,7 +50,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.Alignment
 import my.noveldokusha.coreui.theme.colorAccent
-import my.noveldokusha.strings.R as StringsR
+import my.noveldokusha.strings.R
+import my.noveldokusha.coreui.R as CoreUiR
 
 @OptIn(ExperimentalAnimationApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -104,7 +105,7 @@ internal fun CatalogList(
                         modifier = Modifier
                             .size(28.dp)
                             .clip(RoundedCornerShape(4.dp)),
-                        error = R.drawable.default_icon
+                        error = CoreUiR.drawable.default_icon
                     )
                 }
             )
@@ -150,7 +151,7 @@ internal fun CatalogList(
                         modifier = Modifier
                             .size(28.dp)
                             .clip(RoundedCornerShape(4.dp)),
-                        error = R.drawable.default_icon
+                        error = CoreUiR.drawable.default_icon
                     )
                 },
                 trailingContent = {

@@ -26,7 +26,8 @@ import my.noveldokusha.coreui.states.title
 import my.noveldokusha.feature.local_database.tables.Book
 import my.noveldokusha.feature.local_database.tables.Chapter
 import my.noveldokusha.navigation.NavigationRoutes
-import my.noveldokusha.tooling.application_workers.R
+import my.noveldokusha.strings.R
+import my.noveldokusha.coreui.R as CoreUiR
 import my.noveldokusha.feature.local_database.BookMetadata
 import javax.inject.Inject
 
@@ -148,7 +149,7 @@ internal class LibraryUpdateNotification @Inject constructor(
             text = newText + if (newChapters.size > 3) "\n..." else ""
             setStyle(NotificationCompat.BigTextStyle().bigText(text))
             setGroup(book.url)
-            setSmallIcon(R.drawable.new_chapters_icon_notification)
+            setSmallIcon(CoreUiR.drawable.new_chapters_icon_notification)
             setContentIntent(intentStack)
             setAutoCancel(true)
             setSilent(silent)
@@ -194,7 +195,7 @@ internal class LibraryUpdateNotification @Inject constructor(
                 text = newText + if (newChapters.size > 3) "\n..." else ""
                 setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 setGroup(book.url)
-                setSmallIcon(R.drawable.new_chapters_icon_notification)
+                setSmallIcon(CoreUiR.drawable.new_chapters_icon_notification)
                 setLargeIcon(bitmap)
                 setContentIntent(intentStack)
                 setAutoCancel(true)

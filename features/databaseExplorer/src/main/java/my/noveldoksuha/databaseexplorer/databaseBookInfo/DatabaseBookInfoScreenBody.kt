@@ -55,7 +55,8 @@ import my.noveldokusha.coreui.modifiers.bounceOnPressed
 import my.noveldokusha.coreui.theme.ImageBorderShape
 import my.noveldokusha.coreui.theme.clickableNoIndicator
 import my.noveldokusha.coreui.theme.textPadding
-import my.noveldokusha.databaseexplorer.R
+import my.noveldokusha.strings.R
+import my.noveldokusha.coreui.R as CoreUiR
 import my.noveldokusha.mappers.mapToBookMetadata
 import my.noveldokusha.scraper.SearchGenre
 import my.noveldokusha.feature.local_database.BookMetadata
@@ -71,7 +72,7 @@ internal fun DatabaseBookInfoScreenBody(
     innerPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
-    val coverImg = state.book.value.coverImageUrl ?: R.drawable.ic_baseline_empty_24
+    val coverImg = state.book.value.coverImageUrl ?: CoreUiR.drawable.ic_baseline_empty_24
     Column(
         modifier
             .verticalScroll(scrollState)

@@ -29,7 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import my.noveldokusha.chapterslist.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.feature.local_database.ChapterWithContext
 
 @Composable

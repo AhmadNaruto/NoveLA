@@ -102,7 +102,7 @@ internal fun BookActionsBottomSheet(
 
             // ── Category selection: buttons for each category ─────────────────
             Text(
-                text = stringResource(R.string.category_name),
+                text = stringResource(StringsR.string.category_name),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.padding(bottom = 8.dp)
@@ -111,8 +111,8 @@ internal fun BookActionsBottomSheet(
             // Build category list with labels
             val categoryLabels = categories.map { category ->
                 val label = when (category) {
-                    "" -> stringResource(R.string.reading)
-                    "Completed" -> stringResource(R.string.completed)
+                    "" -> stringResource(StringsR.string.reading)
+                    "Completed" -> stringResource(StringsR.string.completed)
                     else -> category
                 }
                 category to label
@@ -183,7 +183,7 @@ internal fun BookActionsBottomSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = stringResource(R.string.mark_all_chapters_read),
+                    text = stringResource(StringsR.string.mark_all_chapters_read),
                     fontSize = buttonTextSize,
                     textAlign = TextAlign.Center
                 )
@@ -203,7 +203,7 @@ internal fun BookActionsBottomSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = stringResource(R.string.mark_all_chapters_unread),
+                    text = stringResource(StringsR.string.mark_all_chapters_unread),
                     fontSize = buttonTextSize,
                     textAlign = TextAlign.Center
                 )
@@ -253,7 +253,7 @@ internal fun BookActionsBottomSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = stringResource(R.string.delete_novel),
+                    text = stringResource(StringsR.string.delete_novel),
                     fontSize = buttonTextSize,
                     textAlign = TextAlign.Center
                 )

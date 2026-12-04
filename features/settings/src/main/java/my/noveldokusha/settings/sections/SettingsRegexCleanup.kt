@@ -13,7 +13,7 @@ import androidx.compose.ui.res.stringResource
 import my.noveldokusha.coreui.components.SlimListItem
 import my.noveldokusha.coreui.theme.colorAccent
 import my.noveldokusha.coreui.theme.textPadding
-import my.noveldokusha.settings.R
+import my.noveldokusha.strings.R
 import my.noveldokusha.settings.RegexCleanupSettingsScreen
 import my.noveldokusha.settings.RegexCleanupSettingsViewModel
 

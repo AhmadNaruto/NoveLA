@@ -28,6 +28,7 @@ import my.noveldokusha.coreui.components.MyButton
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import my.noveldokusha.strings.R
 
 @Composable
 fun onBackupCreate(): () -> Unit {

@@ -38,7 +38,7 @@ import my.noveldokusha.coreui.components.SlimListItem
 import my.noveldokusha.coreui.theme.colorAccent
 import my.noveldokusha.coreui.theme.textPadding
 import my.noveldokusha.network.interceptors.UAPresets
-import my.noveldokusha.settings.R
+import my.noveldokusha.strings.R
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

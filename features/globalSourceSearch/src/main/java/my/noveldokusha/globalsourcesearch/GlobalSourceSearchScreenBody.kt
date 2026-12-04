@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -22,9 +23,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import my.noveldokusha.coreui.components.BookImageButtonView
+import my.noveldokusha.coreui.components.ErrorView
 import my.noveldokusha.coreui.components.InLibraryBadge
 import my.noveldokusha.coreui.components.LibraryBadgeMaps
 import my.noveldokusha.coreui.components.LibraryBadgeState
@@ -37,9 +40,11 @@ import my.noveldokusha.data.CatalogItem
 import my.noveldokusha.mappers.mapToBookMetadata
 import my.noveldokusha.core.Response
 import my.noveldokusha.core.rememberResolvedBookImagePath
+import my.noveldokusha.core.utils.actionCopyToClipboard
 import my.noveldokusha.scraper.domain.BookResult
 import my.noveldokusha.scraper.fixtures.fixturesCatalogList
 import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.strings.R
 
 @Composable
 internal fun GlobalSourceSearchScreenBody(
@@ -51,6 +56,7 @@ internal fun GlobalSourceSearchScreenBody(
 ) {
     // Reactive dependency: reading libraryBadgeData.value triggers recomposition when library changes.
     libraryBadgeData.value
+    val context = LocalContext.current
 
     LazyColumn(
         modifier = Modifier.padding(contentPadding),
@@ -73,6 +79,8 @@ internal fun GlobalSourceSearchScreenBody(
                     error = entry.fetchIterator.error?.message,
                     onBookClick = onBookClick,
                     onLoadNext = { entry.fetchIterator.fetchNext() },
+                    onReload = entry.fetchIterator::reloadFailedLastLoad,
+                    onCopyError = context::actionCopyToClipboard,
                     getLibraryBadge = getLibraryBadge,
                 )
             }
@@ -88,6 +96,8 @@ private fun SourceListView(
     onBookClick: (book: BookMetadata) -> Unit,
     onLoadNext: () -> Unit,
     modifier: Modifier = Modifier,
+    onReload: (() -> Unit)? = null,
+    onCopyError: ((String) -> Unit)? = null,
     getLibraryBadge: (String, String) -> LibraryBadgeState? = { _, _ -> null },
 ) {
     val state = rememberLazyListState()
@@ -137,11 +147,16 @@ private fun SourceListView(
                     )
 
                     IteratorState.CONSUMED -> when {
-                        error != null -> Text(
-                            text = stringResource(R.string.error_loading),
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = if (list.isEmpty()) Modifier else Modifier.topPadding()
-                        )
+                        error != null -> Box(
+                            modifier = (if (list.isEmpty()) Modifier else Modifier.topPadding())
+                                .widthIn(min = 200.dp, max = 300.dp)
+                        ) {
+                            ErrorView(
+                                error = error,
+                                onReload = onReload,
+                                onCopyError = onCopyError,
+                            )
+                        }
 
                         list.isEmpty() -> Text(
                             text = stringResource(R.string.no_results_found),

@@ -32,6 +32,7 @@ import my.noveldokusha.settings.BuildConfig
 import my.noveldokusha.debug.MemoryDiagnostics
 import timber.log.Timber
 import javax.inject.Inject
+import my.noveldokusha.strings.R
 
 @HiltViewModel
 internal class SettingsViewModel @Inject constructor(

@@ -44,6 +44,7 @@ import my.noveldokusha.navigation.NavigationRouteViewModel
 import my.noveldokusha.feature.local_database.BookMetadata
 import my.noveldokusha.feature.local_database.BookWithContext
 import my.noveldokusha.feature.local_database.tables.Book
+import my.noveldokusha.strings.R
 
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalAnimationApi::class)

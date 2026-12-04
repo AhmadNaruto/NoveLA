@@ -14,8 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
-import my.noveldokusha.chapterslist.R
-import my.noveldokusha.strings.R as StringsR
+import my.noveldokusha.strings.R
 
 @Composable
 internal fun ChaptersDropDown(
@@ -78,12 +77,12 @@ internal fun ChaptersDropDown(
     if (!isLocalSource) DropdownMenuItem(
         onClick = onDownloadNext100Chapters,
         text = {
-            Text(text = stringResource(StringsR.string.download_next_100_chapters))
+            Text(text = stringResource(R.string.download_next_100_chapters))
         },
         leadingIcon = {
             Icon(
                 Icons.Filled.CloudDownload,
-                stringResource(StringsR.string.download_next_100_chapters),
+                stringResource(R.string.download_next_100_chapters),
             )
         }
     )
@@ -102,12 +101,12 @@ internal fun ChaptersDropDown(
     DropdownMenuItem(
         onClick = onMigrateBook,
         text = {
-            Text(text = stringResource(StringsR.string.migration_tab))
+            Text(text = stringResource(R.string.migration_tab))
         },
         leadingIcon = {
             Icon(
                 Icons.AutoMirrored.Filled.AltRoute,
-                contentDescription = stringResource(StringsR.string.migration_tab),
+                contentDescription = stringResource(R.string.migration_tab),
             )
         }
     )

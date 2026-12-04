@@ -20,7 +20,6 @@ import my.noveldokusha.network.NetworkClient
 import my.noveldokusha.network.postRequest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.jsoup.Jsoup
 import okhttp3.Headers.Companion.toHeaders
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import com.github.anaruto.lua.*
@@ -279,11 +278,10 @@ class LuaEngine @Inject constructor(
         g.set("url_encode_charset",     UrlEncodeCharsetFunction()     as LuaValue)
         g.set("string_normalize",       StringNormalizeFunction()      as LuaValue)
         g.set("string_clean",           StringCleanFunction()          as LuaValue)
-        // Modules & v2 crypto/unpack APIs (native C json, regex, html, util are preloaded by linit.c)
+        // Modules & v2 crypto/unpack APIs (native C json, regex, html, detect_pagination, util preloaded by linit.c)
         g.set("require_lib",            RequireLibFunction(g)          as LuaValue)
         registerLuaCryptoAndUnpackApis(g)
         // Misc
-        g.set("detect_pagination",      DetectPaginationFunction()     as LuaValue)
         g.set("sleep",                  SleepFunction()                as LuaValue)
         g.set("log_info",               LogInfoFunction()              as LuaValue)
         g.set("log_error",              LogErrorFunction()             as LuaValue)
@@ -824,9 +822,6 @@ class LuaEngine @Inject constructor(
         }
     }
 
-    private fun htmlFromValue(v: LuaValue): String =
-        if (v.istable()) v.checktable().get("html").optjstring("") else v.checkjstring()
-
     /**
      * url_encode_charset(str, charset) → encoded string
      * Нужен для GBK-поиска (Shuba69, PiaoTia)
@@ -851,18 +846,6 @@ class LuaEngine @Inject constructor(
     }
 
     // ── Misc ──────────────────────────────────────────────────────────────────
-
-    private inner class DetectPaginationFunction : TwoArgFunction() {
-        override fun call(a1: LuaValue, @Suppress("UNUSED_PARAMETER") a2: LuaValue): LuaValue = try {
-            val html = htmlFromValue(a1)
-            val next = Jsoup.parse(html).select("a[href]:contains(next), a[href]:contains(›), a[href]:contains(»)")
-            LuaTable().also { t ->
-                t.set("hasNext",  LuaValue.valueOf(next.isNotEmpty()))
-                val nextUrl = next.firstOrNull()?.attr("abs:href")
-                t.set("next_url", if (!nextUrl.isNullOrBlank()) LuaValue.valueOf(nextUrl) else LuaValue.NIL)
-            }
-        } catch (_: Exception) { LuaValue.NIL }
-    }
 
     /**
      * sleep(milliseconds) — задержка между запросами
@@ -1147,11 +1130,10 @@ class LuaSourceLoader @Inject constructor(
                 }
                 LuaCfOptionsRegistry.retainOnlySources(activeSourceIds)
                 PluginUARegistry.retainOnlySources(activeSourceIds)
+                // Только после успешного чтения getEnabledExtensions() чистим .lbc-сироты;
+                // при транзиентном сбое БД enabledDiskIds == null, чтобы не сбросить кэш.
+                luaEngine.pruneBytecodeCache()
             }
-            // Только после успешной непустой загрузки удаляем .lbc-сироты —
-            // старые версии скриптов, чьи хэши больше не актуальны. Пустая загрузка
-            // (транзиентный сбой getEnabledExtensions) не должна вычищать кэш.
-            if (sources.isNotEmpty()) luaEngine.pruneBytecodeCache()
             Timber.d("Loaded ${sources.size} Lua sources (active cached VMs: ${vmCache.size()})")
             Result.success(sources)
         } catch (e: CancellationException) {
@@ -1167,6 +1149,9 @@ class LuaSourceLoader @Inject constructor(
     ) = withContext(Dispatchers.IO) {
         if (libraries.isEmpty()) return@withContext
         val libDir = luaLibDir(context).also { it.mkdirs() }
+        val expectedIds = libraries.mapNotNull { entry ->
+            (entry["id"] as? String)?.trim()?.takeIf(::isValidLibraryId)
+        }.toSet()
         val pool = Dispatchers.IO.limitedParallelism(4)
         coroutineScope {
             libraries.map { entry ->
@@ -1174,6 +1159,14 @@ class LuaSourceLoader @Inject constructor(
                     syncSingleLibrary(entry, libDir, forceRefresh)
                 }
             }.awaitAll()
+        }
+        if (expectedIds.isNotEmpty()) {
+            libDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.extension == "lua" && file.nameWithoutExtension !in expectedIds) {
+                    Timber.d("Pruning orphan Lua library: ${file.name}")
+                    file.delete()
+                }
+            }
         }
     }
 
@@ -1373,8 +1366,10 @@ class LuaSourceLoader @Inject constructor(
                 return null
             }
             diskIdToSourceId[id] = adapter.id
-            vmCache.put(id, LuaVmHandle(id, loaded.globals, loaded.script))
-            Timber.d("Loaded from disk: $id")
+            // Закрываем временную VM сразу после извлечения метаданных: реальные вызовы
+            // лениво открывают и кэшируют VM по требованию через scriptLease/withCachedVm.
+            runCatching { loaded.globals.close() }
+            Timber.d("Loaded metadata from disk (lazy VM): $id")
             adapter
         } catch (e: CancellationException) {
             runCatching { loaded.globals.close() }

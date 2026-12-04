@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -35,7 +36,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import my.noveldokusha.coreui.components.ErrorView
-import my.noveldokusha.chapterslist.R
+import my.noveldokusha.core.utils.actionCopyToClipboard
+import my.noveldokusha.strings.R
 import my.noveldokusha.feature.local_database.ChapterWithContext
 import my.noveldokusha.scraper.Scraper
 
@@ -76,6 +78,7 @@ internal fun ChaptersScreenBody(
 
     val pullToRefreshState = rememberPullToRefreshState()
     val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     var highlightedChapterUrl by remember { mutableStateOf<String?>(null) }
 
@@ -215,7 +218,11 @@ internal fun ChaptersScreenBody(
                 key = "error",
                 contentType = { 2 }
             ) {
-                ErrorView(error = state.error.value)
+                ErrorView(
+                    error = state.error.value,
+                    onReload = onPullRefresh,
+                    onCopyError = context::actionCopyToClipboard
+                )
             }
         }
     }

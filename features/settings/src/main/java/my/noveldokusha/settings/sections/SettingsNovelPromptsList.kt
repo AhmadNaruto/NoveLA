@@ -37,7 +37,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import my.noveldokusha.core.appPreferences.NovelPromptData
-import my.noveldokusha.settings.R
+import my.noveldokusha.strings.R
 
 @Composable
 internal fun SettingsNovelPromptsDialog(

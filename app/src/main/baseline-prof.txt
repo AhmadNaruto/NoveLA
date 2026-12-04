@@ -1,0 +1,18 @@
+# Startup & Application lifecycle
+HSPLmy/noveldokusha/App;->attachBaseContext(Landroid/content/Context;)V
+HSPLmy/noveldokusha/App;->onCreate()V
+Lmy/noveldokusha/di/HiltAppEntryPoint;
+HSPLmy/noveldokusha/features/main/MainActivity;->onCreate(Landroid/os/Bundle;)V
+Lmy/noveldokusha/LuaSourceProviderImpl;
+
+# Hot application packages (Lua JNI bridge, scraper, network, repository, database, core UI & main screens)
+Lcom/github/anaruto/lua/**
+Lmy/noveldokusha/scraper/**
+Lmy/noveldokusha/network/**
+Lmy/noveldokusha/data/**
+Lmy/noveldokusha/feature/local_database/**
+Lmy/noveldokusha/coreui/**
+Lmy/noveldokusha/libraryexplorer/**
+Lmy/noveldokusha/catalogexplorer/**
+Lmy/noveldokusha/features/chapterslist/**
+Lmy/noveldokusha/features/reader/**

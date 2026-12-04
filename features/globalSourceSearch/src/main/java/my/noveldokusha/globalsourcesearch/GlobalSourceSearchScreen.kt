@@ -35,6 +35,7 @@ import my.noveldokusha.coreui.components.ToolbarMode
 import my.noveldokusha.coreui.components.TopAppBarSearch
 import my.noveldokusha.coreui.theme.InternalTheme
 import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.strings.R
 
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalAnimationApi::class)

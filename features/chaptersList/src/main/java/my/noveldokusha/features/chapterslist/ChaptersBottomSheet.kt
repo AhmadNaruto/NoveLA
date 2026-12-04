@@ -18,7 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import my.noveldokusha.coreui.components.TernaryStateToggle
 
-import my.noveldokusha.chapterslist.R
+import my.noveldokusha.strings.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

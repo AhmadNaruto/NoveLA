@@ -43,7 +43,7 @@ import my.noveldokusha.coreui.theme.colorAccent
 import my.noveldokusha.coreui.theme.DarkMode
 import my.noveldokusha.coreui.theme.HighlightDark
 import my.noveldokusha.coreui.theme.textPadding
-import my.noveldokusha.settings.R
+import my.noveldokusha.strings.R
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

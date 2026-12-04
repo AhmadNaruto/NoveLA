@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import my.noveldokusha.coreui.components.MyButton
+import my.noveldokusha.strings.R
 
 @Composable
 fun onBackupRestore(): () -> Unit {

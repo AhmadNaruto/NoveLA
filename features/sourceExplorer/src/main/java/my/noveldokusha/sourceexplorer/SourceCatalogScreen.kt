@@ -48,6 +48,8 @@ import my.noveldokusha.feature.local_database.BookMetadata
 import my.noveldokusha.scraper.ActiveFilters
 import my.noveldokusha.coreui.components.LibraryBadgeMaps
 import my.noveldokusha.coreui.components.LibraryBadgeState
+import my.noveldokusha.strings.R
+import my.noveldokusha.coreui.R as CoreUiR
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalAnimationApi::class)
 @Composable
@@ -116,13 +118,13 @@ internal fun SourceCatalogScreen(
                                 actions = {
                                     IconButton(onClick = { onOpenSourceWebPage() }) {
                                         Icon(
-                                            painter = painterResource(id = R.drawable.ic_baseline_public_24),
+                                            painter = painterResource(id = CoreUiR.drawable.ic_baseline_public_24),
                                             contentDescription = stringResource(R.string.open_the_web_view)
                                         )
                                     }
                                     IconButton(onClick = { onToolbarModeChange(ToolbarMode.SEARCH) }) {
                                         Icon(
-                                            painter = painterResource(id = R.drawable.ic_baseline_search_24),
+                                            painter = painterResource(id = CoreUiR.drawable.ic_baseline_search_24),
                                             contentDescription = stringResource(R.string.search_for_title)
                                         )
                                     }

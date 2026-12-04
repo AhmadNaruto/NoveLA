@@ -73,7 +73,8 @@ import my.noveldokusha.coreui.components.ExpandableText
 import my.noveldokusha.coreui.components.ImageView
 import my.noveldokusha.coreui.theme.ImageBorderShape
 import my.noveldokusha.coreui.theme.clickableNoIndicator
-import my.noveldokusha.chapterslist.R
+import my.noveldokusha.strings.R
+import my.noveldokusha.coreui.R as CoreUiR
 import my.noveldokusha.core.rememberResolvedBookImagePath
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -108,7 +109,7 @@ internal fun ChaptersScreenHeader(
             bookUrl = bookState.url,
             imagePath = it
         )
-    } ?: R.drawable.ic_baseline_empty_24
+    } ?: CoreUiR.drawable.ic_baseline_empty_24
 
     Box(modifier = modifier) {
         Box(Modifier.matchParentSize()) {

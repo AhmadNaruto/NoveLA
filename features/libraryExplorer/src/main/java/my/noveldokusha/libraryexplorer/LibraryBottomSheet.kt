@@ -45,6 +45,7 @@ import my.noveldokusha.core.appPreferences.SourceStripPosition
 import my.noveldokusha.core.utils.toToggleableState
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import my.noveldokusha.strings.R
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable

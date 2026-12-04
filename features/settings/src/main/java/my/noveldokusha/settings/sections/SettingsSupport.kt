@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 import my.noveldokusha.coreui.components.SlimListItem
 import my.noveldokusha.coreui.theme.colorAccent
 import my.noveldokusha.coreui.theme.textPadding
-import my.noveldokusha.settings.R
+import my.noveldokusha.strings.R
 
 @Composable
 internal fun SettingsSupport(

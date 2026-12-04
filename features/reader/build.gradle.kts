@@ -12,6 +12,7 @@ android {
 }
 
 dependencies {
+    implementation(projects.strings)
     implementation(projects.core)
     implementation(projects.coreui)
     implementation(projects.data)

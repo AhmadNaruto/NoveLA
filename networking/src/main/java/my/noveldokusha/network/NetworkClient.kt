@@ -27,6 +27,7 @@ import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -79,13 +80,9 @@ class ScraperNetworkClient @Inject constructor(
     // сам не висит дольше ~50с, поэтому 90с — безопасный потолок, не бесконечность.
     private val TOTAL_TIMEOUT_MS = 90_000L
 
-    // Асимметричные таймауты по попыткам (п.3): короткие ранние (3с) — чтобы
-    // быстро выбросить зависший/дохлый коннект из пула при массовой загрузке
-    // глав, длинный хвост (15с) — на случай медленного, но живого хоста или
-    // невезучей серии. 4×3с + 15с = 27с, под глобальным потолком 90с.
-    // 5 попыток: p^5 ≈ 3% шанс не вытянуть (против ~12% на 3 попытках) —
-    // реже ручной перезапуск скрина.
-    private val attemptTimeoutsMs = longArrayOf(3_000, 3_000, 3_000, 3_000, 15_000)
+    // Асимметричные таймауты по попыткам: 3 попытки (3с + 5с + 15с) вместо 5,
+    // чтобы быстрее отбрасывать зависшие коннекты без лишнего наслоения ретраев.
+    private val attemptTimeoutsMs = longArrayOf(3_000, 5_000, 15_000)
 
     // Jitter перед ретраем (0–400мс): разносит во времени повторы параллельных
     // запросов (каталог + обложки), упавших одновременно на одном CF-edge,
@@ -179,9 +176,34 @@ class ScraperNetworkClient @Inject constructor(
             .build()
     }
 
+    // Предсобранные неизменяемые клиенты на каждый таймаут попытки:
+    // избавляемся от newBuilder()...build() на каждый сетевой запрос.
+    private val redirectAttemptClients: List<OkHttpClient> by lazy {
+        attemptTimeoutsMs.map { timeoutMs ->
+            clientWithRedirects.newBuilder()
+                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .build()
+        }
+    }
+
+    private val noRedirectAttemptClients: List<OkHttpClient> by lazy {
+        attemptTimeoutsMs.map { timeoutMs ->
+            clientNoRedirects.newBuilder()
+                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .build()
+        }
+    }
+
+    // Ограниченный кэш клиентов для callWithTimeout: ключ положителен для redirects=true, отрицателен иначе.
+    private val budgetClients = ConcurrentHashMap<Long, OkHttpClient>()
+
     override suspend fun call(request: Request.Builder, followRedirects: Boolean): Response {
         val built = request.build()
-        val baseClient = if (followRedirects) clientWithRedirects else clientNoRedirects
+        val attemptClients = if (followRedirects) redirectAttemptClients else noRedirectAttemptClients
         // Тело отдаём сырым вызывающему — буферизация здесь удваивала бы память
         // на горячем пути загрузки картинок (caller читает body повторно). Ретрай
         // ловит сетевые/таймаут-сбои уровня соединения; сбой дочитки тела
@@ -197,15 +219,8 @@ class ScraperNetworkClient @Inject constructor(
         var lastException: Exception? = null
         var result: Response? = null
         withTimeout(TOTAL_TIMEOUT_MS) { // жёсткий потолок на весь цикл ретраев (п.8)
-            for (attempt in attemptTimeoutsMs.indices) {
+            for (attemptClient in attemptClients) {
                 var response: Response? = null
-                // Per-attempt OkHttp-таймауты на свежем клиенте, делящем тот же
-                // cfConnectionPool, — evictAll ниже очищает пул базового клиента.
-                val attemptClient = baseClient.newBuilder()
-                    .connectTimeout(attemptTimeoutsMs[attempt], TimeUnit.MILLISECONDS)
-                    .readTimeout(attemptTimeoutsMs[attempt], TimeUnit.MILLISECONDS)
-                    .writeTimeout(attemptTimeoutsMs[attempt], TimeUnit.MILLISECONDS)
-                    .build()
                 try {
                     response = attemptClient.call(built.newBuilder())
                     result = response
@@ -217,12 +232,11 @@ class ScraperNetworkClient @Inject constructor(
                 } catch (e: Exception) {
                     response?.close()
                     // Собственный таймаут попытки (SocketTimeout) или сетевой сбой
-                    // (RST CANCEL/reset) — ретраим на свежем коннекте. Только GET.
+                    // (RST CANCEL/reset) — ретраим только GET, не сбрасывая чужие соединения в пуле.
                     if ((e is SocketTimeoutException || isRetryable(e)) &&
                         built.method.equals("GET", ignoreCase = true)
                     ) {
                         lastException = e
-                        baseClient.connectionPool.evictAll()
                         delay(Random.nextLong(0, retryJitterMs + 1))
                     } else {
                         throw e
@@ -235,7 +249,7 @@ class ScraperNetworkClient @Inject constructor(
 
     override suspend fun callWithTimeout(request: Request.Builder, timeoutMs: Long, followRedirects: Boolean): Response {
         // Бюджет задан: одна попытка и нативные таймауты OkHttp = timeoutMs.
-        // Без ретраев — их серия (3+3+3+3+15с) умножила бы бюджет и провалила
+        // Без ретраев — их серия умножила бы бюджет и провалила
         // быструю пробу живости ссылки. Ретраи ServerErrorRetryInterceptor тоже
         // выключены: запрос помечается тегом BudgetedCall, интерсептор отдаёт его
         // одним chain.proceed — иначе Thread.sleep-бэкофф (500..4000мс × попытки)
@@ -247,13 +261,17 @@ class ScraperNetworkClient @Inject constructor(
         // метода (OkHttp копирует tags) и доходит до интерсептора в сети.
         request.tag(BudgetedCall::class.java, BudgetedCall)
         val built = request.build()
-        val baseClient = if (followRedirects) clientWithRedirects else clientNoRedirects
-        val budgetClient = baseClient.newBuilder()
-            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .build()
+        val cacheKey = if (followRedirects) timeoutMs else -timeoutMs
+        if (budgetClients.size > 16) budgetClients.clear()
+        val budgetClient = budgetClients.getOrPut(cacheKey) {
+            val baseClient = if (followRedirects) clientWithRedirects else clientNoRedirects
+            baseClient.newBuilder()
+                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .build()
+        }
         return budgetClient.call(built.newBuilder())
     }
 

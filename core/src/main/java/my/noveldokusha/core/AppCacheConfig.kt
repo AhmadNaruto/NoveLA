@@ -32,7 +32,7 @@ object AppCacheConfig {
     const val LUA_HTTP_GET_CACHE_TTL_MS = 2_000L
     const val LUA_HTTP_GET_CACHE_MAX_ENTRIES = 100
     const val LUA_HTTP_GET_CACHE_MAX_BODY_BYTES = 4_000_000
-    const val LUA_MAX_CACHED_SOURCES = 30
+    const val LUA_MAX_CACHED_SOURCES = 10
 
     // ── Политика: что кэшируем, а что нет ──
 
