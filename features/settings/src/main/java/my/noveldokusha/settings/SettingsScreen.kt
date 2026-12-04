@@ -45,6 +45,15 @@ fun SettingsScreen(
         }
     )
 
+    val logSaveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+        onResult = { uri: Uri? ->
+            if (uri != null) {
+                viewModel.exportLogsToUri(uri)
+            }
+        }
+    )
+
     val appTheme = LocalAppTheme.current
     val isDark = LocalIsDark.current
 
@@ -107,7 +116,12 @@ fun SettingsScreen(
                 onAutoBackupIncludeSettingsChange = viewModel::onAutoBackupIncludeSettingsChange,
                 onAutoBackupIncludePluginsChange = viewModel::onAutoBackupIncludePluginsChange,
                 onDeleteNovelPrompt = viewModel::onDeleteNovelPrompt,
-                onExportLogs = viewModel::exportLogs,
+                onExportLogs = {
+                    viewModel.requestExportLogs { suggestedFileName ->
+                        logSaveLauncher.launch(suggestedFileName)
+                    }
+                },
+                onRequestCleanLogs = viewModel::requestCleanLogs,
                 modifier = Modifier.padding(innerPadding),
             )
         }

@@ -104,6 +104,7 @@ internal fun SettingsScreenBody(
     onAutoBackupIncludeSettingsChange: (Boolean) -> Unit,
     onAutoBackupIncludePluginsChange: (Boolean) -> Unit,
     onExportLogs: () -> Unit = {},
+    onRequestCleanLogs: () -> Unit = {},
 ) {
     // Refresh size displays every time the user navigates to this screen
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -228,7 +229,10 @@ internal fun SettingsScreenBody(
         )
         HorizontalDivider()
         SettingsSupport(
+            logsSize = state.logsSize.value,
+            isCleaningLogs = state.isCleaningLogs.value,
             onExportLogs = onExportLogs,
+            onRequestCleanLogs = onRequestCleanLogs,
         )
         HorizontalDivider()
         SettingsAbout(
@@ -262,11 +266,13 @@ internal fun SettingsScreenBody(
             CleanConfirmationType.DATABASE -> R.string.clean_database
             CleanConfirmationType.IMAGES_FOLDER -> R.string.clean_images_folder
             CleanConfirmationType.NOVEL_CACHE -> R.string.clean_novel_cache
+            CleanConfirmationType.LOGS -> R.string.clear_logs
         }
         val textRes = when (confirmationType) {
             CleanConfirmationType.DATABASE -> R.string.clean_database_confirmation
             CleanConfirmationType.IMAGES_FOLDER -> R.string.clean_images_folder_confirmation
             CleanConfirmationType.NOVEL_CACHE -> R.string.clean_novel_cache_confirmation
+            CleanConfirmationType.LOGS -> R.string.clear_logs_confirmation
         }
         AlertDialog(
             onDismissRequest = onDismissClean,
@@ -326,6 +332,8 @@ private fun Preview() {
                     isCleaningImages = remember { mutableStateOf(false) },
                     novelCacheSize = remember { mutableStateOf("3 MB") },
                     isCleaningNovelCache = remember { mutableStateOf(false) },
+                    logsSize = remember { mutableStateOf("128 KB") },
+                    isCleaningLogs = remember { mutableStateOf(false) },
                     updateAppSetting = SettingsScreenState.UpdateApp(
                         currentAppVersion = "1.0.0",
                         appUpdateCheckerEnabled = remember { mutableStateOf(true) },

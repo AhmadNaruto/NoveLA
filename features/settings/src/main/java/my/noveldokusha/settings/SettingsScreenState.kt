@@ -10,7 +10,7 @@ import my.noveldokusha.core.appPreferences.AppLanguage
 import my.noveldokusha.core.appPreferences.AppLanguageProvider
 import my.noveldokusha.core.appPreferences.NovelPromptData
 
-enum class CleanConfirmationType { DATABASE, IMAGES_FOLDER, NOVEL_CACHE }
+enum class CleanConfirmationType { DATABASE, IMAGES_FOLDER, NOVEL_CACHE, LOGS }
 
 data class SettingsScreenState(
     val databaseSize: MutableState<String>,
@@ -56,9 +56,11 @@ data class SettingsScreenState(
     val autoBackupIncludeSettings: State<Boolean>,
     val autoBackupIncludePlugins: State<Boolean>,
     val autoBackupLastTimestamp: State<Long>,
-    // Chapter cache
+    // Chapter cache & logs
     val novelCacheSize: MutableState<String>,
     val isCleaningNovelCache: State<Boolean>,
+    val logsSize: MutableState<String> = mutableStateOf("…"),
+    val isCleaningLogs: State<Boolean> = mutableStateOf(false),
     val cleanConfirmationType: MutableState<CleanConfirmationType?>,
     val appVersion: String = "",
 ) {

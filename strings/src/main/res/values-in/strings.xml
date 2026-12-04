@@ -767,8 +767,15 @@
     <!-- Support & About -->
     <string name="support">Dukungan</string>
     <string name="export_logs">Ekspor log</string>
-    <string name="export_logs_description">Bagikan file log untuk pemecahan masalah</string>
+    <string name="export_logs_description">Simpan file log ke folder tujuan pilihan</string>
     <string name="no_logs_available">Tidak ada log yang tersedia</string>
+    <string name="logs_exported">Log berhasil disimpan</string>
+    <string name="logs_export_failed">Gagal menyimpan log</string>
+    <string name="clear_logs">Hapus log</string>
+    <string name="clear_logs_confirmation">Hapus semua log aplikasi dan crash log (app.log, app.log.1, novela_crash.txt)? Tindakan ini tidak dapat dibatalkan.</string>
+    <string name="cleaning_logs">Menghapus log…</string>
+    <string name="logs_cleaned">Log berhasil dihapus</string>
+    <string name="logs_clean_failed">Gagal menghapus log</string>
     <string name="about">Tentang</string>
     <string name="github_repository">Repositori GitHub</string>
     <string name="report_issue">Laporkan masalah</string>

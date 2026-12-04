@@ -801,8 +801,15 @@
     <!-- Support & About -->
     <string name="support">Support</string>
     <string name="export_logs">Export logs</string>
-    <string name="export_logs_description">Share log file for troubleshooting</string>
+    <string name="export_logs_description">Save log files to a chosen folder</string>
     <string name="no_logs_available">No logs available</string>
+    <string name="logs_exported">Logs saved successfully</string>
+    <string name="logs_export_failed">Failed to save logs</string>
+    <string name="clear_logs">Clear logs</string>
+    <string name="clear_logs_confirmation">Delete all app and crash logs (app.log, app.log.1, novela_crash.txt)? This cannot be undone.</string>
+    <string name="cleaning_logs">Clearing logs…</string>
+    <string name="logs_cleaned">Logs cleared</string>
+    <string name="logs_clean_failed">Failed to clear logs</string>
     <string name="about">About</string>
     <string name="version_format">%1$s</string>
     <string name="github_repository">GitHub repository</string>

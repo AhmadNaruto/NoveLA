@@ -1,14 +1,12 @@
 package my.noveldokusha.settings
 
 import android.content.Context
-import android.content.Intent
 import android.text.format.Formatter
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.viewModelScope
-import androidx.core.content.FileProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +20,7 @@ import my.noveldokusha.data.AppRemoteRepository
 import my.noveldokusha.data.AppRepository
 import my.noveldokusha.core.AppCoroutineScope
 import my.noveldokusha.core.AppFileResolver
+import my.noveldokusha.core.AppLogFiles
 import my.noveldokusha.core.isCoverValid
 import my.noveldokusha.core.Toasty
 import my.noveldokusha.core.appPreferences.AppPreferences
@@ -51,6 +50,7 @@ internal class SettingsViewModel @Inject constructor(
     var isCleaningDatabase = mutableStateOf(false)
     var isCleaningImages = mutableStateOf(false)
     var isCleaningNovelCache = mutableStateOf(false)
+    var isCleaningLogs = mutableStateOf(false)
 
     private val cloudflareBypassEnabled by appPreferences.CLOUDFLARE_BYPASS_ENABLED.state(viewModelScope)
 
@@ -123,6 +123,8 @@ internal class SettingsViewModel @Inject constructor(
         autoBackupLastTimestamp = appPreferences.BACKUP_AUTO_LAST_TIMESTAMP.state(viewModelScope),
         novelCacheSize = mutableStateOf("…"),
         isCleaningNovelCache = isCleaningNovelCache,
+        logsSize = mutableStateOf("…"),
+        isCleaningLogs = isCleaningLogs,
         cleanConfirmationType = mutableStateOf(null),
         appVersion = appRemoteRepository.getDisplayVersion(),
     )
@@ -131,6 +133,7 @@ internal class SettingsViewModel @Inject constructor(
         updateDatabaseSize()
         updateImagesFolderSize()
         updateNovelCacheSize()
+        updateLogsSize()
         viewModelScope.launch {
             appRepository.eventDataRestored.collect {
                 updateDatabaseSize()
@@ -399,27 +402,59 @@ internal class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun exportLogs() {
-        val logFile = File(context.filesDir, "logs/app.log")
-        if (!logFile.exists()) {
+    private suspend fun updateLogsSizeAndWait() {
+        val size = withContext(Dispatchers.IO) {
+            AppLogFiles.getTotalLogsSizeBytes(context)
+        }
+        withContext(Dispatchers.Main) {
+            state.logsSize.value = Formatter.formatFileSize(appPreferences.context, size)
+        }
+    }
+
+    private fun updateLogsSize() = viewModelScope.launch {
+        updateLogsSizeAndWait()
+    }
+
+    fun requestCleanLogs() {
+        state.cleanConfirmationType.value = CleanConfirmationType.LOGS
+    }
+
+    private fun cleanLogs() = appScope.launch(Dispatchers.IO) {
+        if (isCleaningLogs.value) return@launch
+
+        try {
+            isCleaningLogs.value = true
+            toasty.show(R.string.cleaning_logs)
+
+            AppLogFiles.clearLogs(context)
+            updateLogsSizeAndWait()
+            toasty.show(R.string.logs_cleaned)
+        } catch (e: Exception) {
+            toasty.show(R.string.logs_clean_failed)
+            Timber.e(e)
+        } finally {
+            isCleaningLogs.value = false
+        }
+    }
+
+    fun requestExportLogs(onLaunchPicker: (String) -> Unit) = viewModelScope.launch(Dispatchers.IO) {
+        if (!AppLogFiles.hasLogs(context)) {
             toasty.show(R.string.no_logs_available)
-            return
+            return@launch
         }
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            logFile
-        )
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "NoveLA logs")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val fileName = AppLogFiles.defaultExportFileName()
+        withContext(Dispatchers.Main) {
+            onLaunchPicker(fileName)
         }
-        context.startActivity(
-            Intent.createChooser(intent, context.getString(R.string.export_logs))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+    }
+
+    fun exportLogsToUri(uri: Uri) = appScope.launch(Dispatchers.IO) {
+        val ok = AppLogFiles.exportLogsToUri(context, uri)
+        if (ok) {
+            toasty.show(R.string.logs_exported)
+        } else {
+            toasty.show(R.string.logs_export_failed)
+        }
     }
 
     fun confirmCleanAction() {
@@ -427,6 +462,7 @@ internal class SettingsViewModel @Inject constructor(
             CleanConfirmationType.DATABASE -> cleanDatabase()
             CleanConfirmationType.IMAGES_FOLDER -> cleanImagesFolder()
             CleanConfirmationType.NOVEL_CACHE -> cleanNovelCache()
+            CleanConfirmationType.LOGS -> cleanLogs()
             null -> return
         }
         state.cleanConfirmationType.value = null
@@ -462,6 +498,7 @@ internal class SettingsViewModel @Inject constructor(
         updateDatabaseSize()
         updateImagesFolderSize()
         updateNovelCacheSize()
+        updateLogsSize()
     }
 
     fun onMassAddDelayChange(newDelayMs: Long) {

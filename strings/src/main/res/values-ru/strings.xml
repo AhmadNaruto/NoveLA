@@ -1248,8 +1248,15 @@
     <!-- Support & About -->
     <string name="support">Поддержка</string>
     <string name="export_logs">Экспорт логов</string>
-    <string name="export_logs_description">Поделиться файлом логов для диагностики</string>
+    <string name="export_logs_description">Сохранить файлы логов в выбранную папку</string>
     <string name="no_logs_available">Логи отсутствуют</string>
+    <string name="logs_exported">Логи успешно сохранены</string>
+    <string name="logs_export_failed">Не удалось сохранить логи</string>
+    <string name="clear_logs">Очистить логи</string>
+    <string name="clear_logs_confirmation">Удалить все логи приложения и краш-логи (app.log, app.log.1, novela_crash.txt)? Это действие нельзя отменить.</string>
+    <string name="cleaning_logs">Очистка логов…</string>
+    <string name="logs_cleaned">Логи очищены</string>
+    <string name="logs_clean_failed">Не удалось очистить логи</string>
     <string name="about">О приложении</string>
     <string name="github_repository">Репозиторий на GitHub</string>
     <string name="report_issue">Сообщить об ошибке</string>

@@ -1,6 +1,7 @@
 package my.noveldokusha.logging
 
 import android.util.Log
+import my.noveldokusha.core.AppLogFiles
 import timber.log.Timber
 import java.io.File
 import java.text.SimpleDateFormat
@@ -34,9 +35,10 @@ class FileTree(
             Log.DEBUG -> "D"
             else -> "V"
         }
-        synchronized(lock) {
+        synchronized(AppLogFiles.lock) {
             try {
                 // Rotate if needed (check inside lock for thread safety)
+                file.parentFile?.mkdirs()
                 rotateIfNeeded()
                 val timestamp = DATE_FORMAT.format(Date())
                 // Log.getStackTraceString возвращает "" для null — стек дописываем только если он есть
@@ -59,8 +61,7 @@ class FileTree(
     }
 
     companion object {
-        private val lock = Any()
-        // ponytail: SimpleDateFormat не потокобезопасен, но вызывается только внутри lock
+        // ponytail: SimpleDateFormat не потокобезопасен, но вызывается только внутри AppLogFiles.lock
         private val DATE_FORMAT = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
         private const val MAX_FILE_SIZE = 5L * 1024 * 1024 // 5 MB
     }
