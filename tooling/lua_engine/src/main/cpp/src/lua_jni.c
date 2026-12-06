@@ -1034,6 +1034,8 @@ Java_com_github_anaruto_lua_Globals_nativeNewState(JNIEnv *env, jclass clazz) {
     if (L != NULL) {
         register_active_state(L);
         luaL_openlibs(L);
+        // Generational GC is significantly faster for short-lived DOM/Regex/JSON scraper objects
+        lua_gc(L, LUA_GCGEN);
         // Hook print to Android Logcat
         lua_register(L, "print", android_lua_print);
 
