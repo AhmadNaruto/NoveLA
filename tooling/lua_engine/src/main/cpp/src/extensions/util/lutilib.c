@@ -4,7 +4,6 @@
 #include "lprefix.h"
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 
 #include "lua.h"
 #include "lauxlib.h"
@@ -13,16 +12,48 @@
 #include "b64.h"
 #include "aes.h"
 
+static inline int is_ascii_space(unsigned char c) {
+    return c == ' ' || (unsigned)(c - '\t') <= 4;
+}
+
+static const unsigned char *find_bytes(
+    const unsigned char *hay,
+    size_t hay_len,
+    const unsigned char *needle,
+    size_t needle_len
+) {
+    if (needle_len == 0) return hay;
+    if (hay_len < needle_len) return NULL;
+    if (needle_len == 1) {
+        return (const unsigned char *)memchr(hay, needle[0], hay_len);
+    }
+
+    const unsigned char first = needle[0];
+    const unsigned char *p = hay;
+    const unsigned char *last = hay + (hay_len - needle_len);
+    while (p <= last) {
+        const unsigned char *hit = (const unsigned char *)memchr(p, first, (size_t)(last - p + 1));
+        if (!hit) return NULL;
+        if (memcmp(hit, needle, needle_len) == 0) {
+            return hit;
+        }
+        p = hit + 1;
+    }
+    return NULL;
+}
+
 static int l_base64_encode(lua_State *L) {
     size_t len = 0;
     const char *str = luaL_checklstring(L, 1, &len);
-    char *encoded = b64_encode((const unsigned char *)str, len);
-    if (encoded == NULL) {
+    size_t out_len = b64_encoded_size(len);
+    if (out_len == SIZE_MAX) {
         lua_pushnil(L);
         return 1;
     }
-    lua_pushstring(L, encoded);
-    free(encoded);
+    luaL_Buffer b;
+    char *dst = luaL_buffinitsize(L, &b, out_len + 1);
+    size_t written = b64_encode_into((const unsigned char *)str, len, dst);
+    luaL_pushresultsize(&b, written);
     return 1;
 }
 
@@ -32,14 +63,15 @@ static int l_base64_decode_raw(lua_State *L, int strict_type) {
     }
     size_t len = 0;
     const char *str = luaL_checklstring(L, 1, &len);
+    size_t max_out = b64_decoded_max_size(len);
+    luaL_Buffer b;
+    unsigned char *dst = (unsigned char *)luaL_buffinitsize(L, &b, max_out + 1);
     size_t out_len = 0;
-    unsigned char *decoded = b64_decode_ex(str, len, &out_len);
-    if (decoded == NULL) {
+    if (b64_decode_into(str, len, dst, &out_len) != 0) {
         lua_pushnil(L);
         return 1;
     }
-    lua_pushlstring(L, (const char *)decoded, out_len);
-    free(decoded);
+    luaL_pushresultsize(&b, out_len);
     return 1;
 }
 
@@ -51,6 +83,11 @@ static int l_base64_decode_bytes(lua_State *L) {
     return l_base64_decode_raw(L, 1);
 }
 
+static inline int is_url_unreserved(unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~';
+}
+
 static int l_url_encode(lua_State *L) {
     size_t len = 0;
     const char *str = luaL_checklstring(L, 1, &len);
@@ -59,18 +96,24 @@ static int l_url_encode(lua_State *L) {
     luaL_buffinit(L, &b);
 
     static const char hex[] = "0123456789ABCDEF";
+    size_t i = 0;
 
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)str[i];
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-            c == '-' || c == '_' || c == '.' || c == '~') {
-            luaL_addchar(&b, c);
-        } else if (c == ' ') {
-            luaL_addchar(&b, '+');
-        } else {
-            luaL_addchar(&b, '%');
-            luaL_addchar(&b, hex[(c >> 4) & 0x0F]);
-            luaL_addchar(&b, hex[c & 0x0F]);
+    while (i < len) {
+        size_t start = i;
+        while (i < len && is_url_unreserved((unsigned char)str[i])) {
+            i++;
+        }
+        if (i > start) {
+            luaL_addlstring(&b, str + start, i - start);
+        }
+        if (i < len) {
+            unsigned char c = (unsigned char)str[i++];
+            if (c == ' ') {
+                luaL_addchar(&b, '+');
+            } else {
+                char enc[3] = { '%', hex[(c >> 4) & 0x0F], hex[c & 0x0F] };
+                luaL_addlstring(&b, enc, 3);
+            }
         }
     }
 
@@ -127,9 +170,9 @@ static int l_string_trim(lua_State *L) {
     size_t len = 0;
     const char *str = luaL_checklstring(L, 1, &len);
     size_t start = 0;
-    while (start < len && isspace((unsigned char)str[start])) start++;
+    while (start < len && is_ascii_space((unsigned char)str[start])) start++;
     size_t end = len;
-    while (end > start && isspace((unsigned char)str[end - 1])) end--;
+    while (end > start && is_ascii_space((unsigned char)str[end - 1])) end--;
     lua_pushlstring(L, str + start, end - start);
     return 1;
 }
@@ -141,21 +184,26 @@ static int l_string_normalize(lua_State *L) {
     luaL_buffinit(L, &b);
 
     size_t start = 0;
-    while (start < len && isspace((unsigned char)str[start])) start++;
+    while (start < len && is_ascii_space((unsigned char)str[start])) start++;
     size_t end = len;
-    while (end > start && isspace((unsigned char)str[end - 1])) end--;
+    while (end > start && is_ascii_space((unsigned char)str[end - 1])) end--;
 
-    int in_space = 0;
-    for (size_t i = start; i < end; i++) {
-        unsigned char c = (unsigned char)str[i];
-        if (isspace(c)) {
-            if (!in_space) {
-                luaL_addchar(&b, ' ');
-                in_space = 1;
+    size_t i = start;
+    while (i < end) {
+        size_t chunk_start = i;
+        while (i < end && !is_ascii_space((unsigned char)str[i])) {
+            i++;
+        }
+        if (i > chunk_start) {
+            luaL_addlstring(&b, str + chunk_start, i - chunk_start);
+        }
+        if (i < end) {
+            while (i < end && is_ascii_space((unsigned char)str[i])) {
+                i++;
             }
-        } else {
-            luaL_addchar(&b, c);
-            in_space = 0;
+            if (i < end) {
+                luaL_addchar(&b, ' ');
+            }
         }
     }
     luaL_pushresult(&b);
@@ -191,7 +239,7 @@ static int l_string_split(lua_State *L) {
     const char *s = luaL_checklstring(L, 1, &slen);
     const char *sep = luaL_optlstring(L, 2, " ", &seplen);
 
-    lua_newtable(L);
+    lua_createtable(L, 8, 0);
     int idx = 1;
 
     if (seplen == 0) {
@@ -202,16 +250,18 @@ static int l_string_split(lua_State *L) {
         return 1;
     }
 
-    const char *curr = s;
-    const char *end = s + slen;
+    const unsigned char *curr = (const unsigned char *)s;
+    const unsigned char *end = (const unsigned char *)s + slen;
+    const unsigned char *sep_bytes = (const unsigned char *)sep;
+
     while (curr < end) {
-        const char *next = strstr(curr, sep);
-        if (next == NULL || next > end - seplen) {
-            lua_pushlstring(L, curr, end - curr);
+        const unsigned char *next = find_bytes(curr, (size_t)(end - curr), sep_bytes, seplen);
+        if (next == NULL) {
+            lua_pushlstring(L, (const char *)curr, (size_t)(end - curr));
             lua_rawseti(L, -2, idx++);
             break;
         }
-        lua_pushlstring(L, curr, next - curr);
+        lua_pushlstring(L, (const char *)curr, (size_t)(next - curr));
         lua_rawseti(L, -2, idx++);
         curr = next + seplen;
         if (curr == end) {
@@ -227,17 +277,26 @@ static void append_utf8_codepoint(luaL_Buffer *b, unsigned int cp) {
     if (cp <= 0x7F) {
         luaL_addchar(b, (char)cp);
     } else if (cp <= 0x7FF) {
-        luaL_addchar(b, (char)(0xC0 | ((cp >> 6) & 0x1F)));
-        luaL_addchar(b, (char)(0x80 | (cp & 0x3F)));
+        char buf[2] = {
+            (char)(0xC0 | ((cp >> 6) & 0x1F)),
+            (char)(0x80 | (cp & 0x3F))
+        };
+        luaL_addlstring(b, buf, 2);
     } else if (cp <= 0xFFFF) {
-        luaL_addchar(b, (char)(0xE0 | ((cp >> 12) & 0x0F)));
-        luaL_addchar(b, (char)(0x80 | ((cp >> 6) & 0x3F)));
-        luaL_addchar(b, (char)(0x80 | (cp & 0x3F)));
+        char buf[3] = {
+            (char)(0xE0 | ((cp >> 12) & 0x0F)),
+            (char)(0x80 | ((cp >> 6) & 0x3F)),
+            (char)(0x80 | (cp & 0x3F))
+        };
+        luaL_addlstring(b, buf, 3);
     } else if (cp <= 0x10FFFF) {
-        luaL_addchar(b, (char)(0xF0 | ((cp >> 18) & 0x07)));
-        luaL_addchar(b, (char)(0x80 | ((cp >> 12) & 0x3F)));
-        luaL_addchar(b, (char)(0x80 | ((cp >> 6) & 0x3F)));
-        luaL_addchar(b, (char)(0x80 | (cp & 0x3F)));
+        char buf[4] = {
+            (char)(0xF0 | ((cp >> 18) & 0x07)),
+            (char)(0x80 | ((cp >> 12) & 0x3F)),
+            (char)(0x80 | ((cp >> 6) & 0x3F)),
+            (char)(0x80 | (cp & 0x3F))
+        };
+        luaL_addlstring(b, buf, 4);
     }
 }
 
@@ -249,15 +308,26 @@ static int l_unescape_unicode(lua_State *L) {
 
     size_t i = 0;
     while (i < len) {
-        if (str[i] == '\\' && i + 5 < len && (str[i + 1] == 'u' || str[i + 1] == 'U')) {
+        const char *slash = (const char *)memchr(str + i, '\\', len - i);
+        if (!slash) {
+            luaL_addlstring(&b, str + i, len - i);
+            break;
+        }
+        size_t slash_idx = (size_t)(slash - str);
+        if (slash_idx > i) {
+            luaL_addlstring(&b, str + i, slash_idx - i);
+        }
+        i = slash_idx;
+
+        if (i + 5 < len && (str[i + 1] == 'u' || str[i + 1] == 'U')) {
             unsigned int cp = 0;
             int valid = 1;
             for (int k = 2; k < 6; k++) {
                 char c = str[i + k];
                 cp <<= 4;
-                if (c >= '0' && c <= '9') cp |= (c - '0');
-                else if (c >= 'a' && c <= 'f') cp |= (c - 'a' + 10);
-                else if (c >= 'A' && c <= 'F') cp |= (c - 'A' + 10);
+                if (c >= '0' && c <= '9') cp |= (unsigned int)(c - '0');
+                else if (c >= 'a' && c <= 'f') cp |= (unsigned int)(c - 'a' + 10);
+                else if (c >= 'A' && c <= 'F') cp |= (unsigned int)(c - 'A' + 10);
                 else { valid = 0; break; }
             }
             if (valid) {
@@ -268,9 +338,9 @@ static int l_unescape_unicode(lua_State *L) {
                     for (int k = 8; k < 12; k++) {
                         char c = str[i + k];
                         lo <<= 4;
-                        if (c >= '0' && c <= '9') lo |= (c - '0');
-                        else if (c >= 'a' && c <= 'f') lo |= (c - 'a' + 10);
-                        else if (c >= 'A' && c <= 'F') lo |= (c - 'A' + 10);
+                        if (c >= '0' && c <= '9') lo |= (unsigned int)(c - '0');
+                        else if (c >= 'a' && c <= 'f') lo |= (unsigned int)(c - 'a' + 10);
+                        else if (c >= 'A' && c <= 'F') lo |= (unsigned int)(c - 'A' + 10);
                         else { lo_valid = 0; break; }
                     }
                     if (lo_valid && lo >= 0xDC00 && lo <= 0xDFFF) {

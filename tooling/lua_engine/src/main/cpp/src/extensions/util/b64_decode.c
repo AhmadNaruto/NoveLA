@@ -5,9 +5,8 @@
  * copyright (c) 2014 joseph werle
  */
 
-#include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
-#include <ctype.h>
 #include "b64.h"
 
 #ifdef b64_USE_CUSTOM_MALLOC
@@ -18,6 +17,91 @@ extern void* b64_malloc(size_t);
 extern void* b64_realloc(void*, size_t);
 #endif
 
+/*
+ * 256-entry O(1) lookup table for standard + URL-safe Base64:
+ *   0..63 : valid sextet
+ *  -1     : invalid character
+ *  -2     : ASCII whitespace (\t, \n, \v, \f, \r, ' ')
+ *  -3     : padding '='
+ */
+static const int8_t b64_decode_lut[256] = {
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-2,-2,-2,-2,-2,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -2,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,62,-1,63,
+    52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-3,-1,-1,
+    -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
+    15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,63,
+    -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
+    41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1
+};
+
+size_t
+b64_decoded_max_size(size_t len) {
+  return (len / 4) * 3 + 3;
+}
+
+int
+b64_decode_into(const char *src, size_t len, unsigned char *dst, size_t *decsize) {
+  uint32_t acc = 0;
+  int sextet_count = 0;
+  int pad_count = 0;
+  int saw_pad = 0;
+  size_t out = 0;
+
+  for (size_t j = 0; j < len; j++) {
+    int8_t v = b64_decode_lut[(unsigned char)src[j]];
+    if (v >= 0) {
+      if (saw_pad) {
+        return -1;
+      }
+      acc = (acc << 6) | (uint32_t)v;
+      sextet_count++;
+      if (sextet_count == 4) {
+        dst[out++] = (unsigned char)((acc >> 16) & 0xFF);
+        dst[out++] = (unsigned char)((acc >> 8) & 0xFF);
+        dst[out++] = (unsigned char)(acc & 0xFF);
+        acc = 0;
+        sextet_count = 0;
+      }
+    } else if (v == -2) {
+      continue;
+    } else if (v == -3) {
+      saw_pad = 1;
+      pad_count++;
+      if (pad_count > 2) {
+        return -1;
+      }
+    } else {
+      return -1;
+    }
+  }
+
+  if (sextet_count == 1 || (saw_pad && (sextet_count + pad_count != 4))) {
+    return -1;
+  }
+
+  if (sextet_count == 2) {
+    dst[out++] = (unsigned char)((acc >> 4) & 0xFF);
+  } else if (sextet_count == 3) {
+    dst[out++] = (unsigned char)((acc >> 10) & 0xFF);
+    dst[out++] = (unsigned char)((acc >> 2) & 0xFF);
+  }
+
+  dst[out] = '\0';
+  if (decsize != NULL) {
+    *decsize = out;
+  }
+  return 0;
+}
+
 unsigned char *
 b64_decode (const char *src, size_t len) {
   return b64_decode_ex(src, len, NULL);
@@ -25,110 +109,16 @@ b64_decode (const char *src, size_t len) {
 
 unsigned char *
 b64_decode_ex (const char *src, size_t len, size_t *decsize) {
-  int i = 0;
-  int j = 0;
-  int l = 0;
-  size_t size = 0;
-  b64_buffer_t decbuf;
-  unsigned char buf[3];
-  unsigned char tmp[4];
-
-  int saw_pad = 0;
-  int pad_count = 0;
-
-  // alloc
-  if (b64_buf_malloc(&decbuf) == -1) { return NULL; }
-
-  // parse until end of source
-  while (len--) {
-    unsigned char ch = (unsigned char)src[j++];
-    if (isspace(ch)) { continue; }
-    if ('=' == ch) {
-      saw_pad = 1;
-      pad_count++;
-      if (pad_count > 2) { free(decbuf.ptr); return NULL; }
-      continue;
-    }
-    if (saw_pad) { free(decbuf.ptr); return NULL; }
-    if ('-' == ch) ch = '+';
-    else if ('_' == ch) ch = '/';
-    if (!(isalnum(ch) || '+' == ch || '/' == ch)) { free(decbuf.ptr); return NULL; }
-
-    // read up to 4 bytes at a time into `tmp'
-    tmp[i++] = ch;
-
-    // if 4 bytes read then decode into `buf'
-    if (4 == i) {
-      // translate values in `tmp' from table
-      for (i = 0; i < 4; ++i) {
-        // find translation char in `b64_table'
-        for (l = 0; l < 64; ++l) {
-          if (tmp[i] == b64_table[l]) {
-            tmp[i] = l;
-            break;
-          }
-        }
-      }
-
-      // decode
-      buf[0] = (tmp[0] << 2) + ((tmp[1] & 0x30) >> 4);
-      buf[1] = ((tmp[1] & 0xf) << 4) + ((tmp[2] & 0x3c) >> 2);
-      buf[2] = ((tmp[2] & 0x3) << 6) + tmp[3];
-
-      // write decoded buffer to `decbuf.ptr'
-      if (b64_buf_realloc(&decbuf, size + 3) == -1) { free(decbuf.ptr); return NULL; }
-      for (i = 0; i < 3; ++i) {
-        ((unsigned char*)decbuf.ptr)[size++] = buf[i];
-      }
-
-      // reset
-      i = 0;
-    }
-  }
-
-  if (i == 1 || (saw_pad && (i + pad_count != 4))) {
-    free(decbuf.ptr);
+  size_t max_out = b64_decoded_max_size(len);
+  unsigned char *dst = (unsigned char *)b64_malloc(max_out + 1);
+  if (!dst) {
     return NULL;
   }
 
-  // remainder
-  if (i > 0) {
-    // fill `tmp' with `\0' at most 4 times
-    for (j = i; j < 4; ++j) {
-      tmp[j] = '\0';
-    }
-
-    // translate remainder
-    for (j = 0; j < 4; ++j) {
-        // find translation char in `b64_table'
-        for (l = 0; l < 64; ++l) {
-          if (tmp[j] == b64_table[l]) {
-            tmp[j] = l;
-            break;
-          }
-        }
-    }
-
-    // decode remainder
-    buf[0] = (tmp[0] << 2) + ((tmp[1] & 0x30) >> 4);
-    buf[1] = ((tmp[1] & 0xf) << 4) + ((tmp[2] & 0x3c) >> 2);
-    buf[2] = ((tmp[2] & 0x3) << 6) + tmp[3];
-
-    // write remainer decoded buffer to `decbuf.ptr'
-    if (b64_buf_realloc(&decbuf, size + (i - 1)) == -1) { free(decbuf.ptr); return NULL; }
-    for (j = 0; (j < i - 1); ++j) {
-      ((unsigned char*)decbuf.ptr)[size++] = buf[j];
-    }
+  if (b64_decode_into(src, len, dst, decsize) != 0) {
+    free(dst);
+    return NULL;
   }
 
-  // Make sure we have enough space to add '\0' character at end.
-  if (b64_buf_realloc(&decbuf, size + 1) == -1) { free(decbuf.ptr); return NULL; }
-  ((unsigned char*)decbuf.ptr)[size] = '\0';
-
-  // Return back the size of decoded string if demanded.
-  if (decsize != NULL) {
-    *decsize = size;
-  }
-
-  return (unsigned char*) decbuf.ptr;
+  return dst;
 }
