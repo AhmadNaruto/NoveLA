@@ -144,6 +144,14 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         external fun nativeTableGet(ptr: Long, tableRef: Int, key: LuaValue): LuaValue
 
         @JvmStatic
+        @JvmName("nativeTableGetString")
+        external fun nativeTableGetString(ptr: Long, tableRef: Int, key: String): LuaValue
+
+        @JvmStatic
+        @JvmName("nativeTableGetInt")
+        external fun nativeTableGetInt(ptr: Long, tableRef: Int, key: Int): LuaValue
+
+        @JvmStatic
         @JvmName("nativeTableSet")
         external fun nativeTableSet(ptr: Long, tableRef: Int, key: LuaValue, value: LuaValue)
 
@@ -203,6 +211,33 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         @JvmStatic
         @JvmName("nativeSanitizeSandbox")
         external fun nativeSanitizeSandbox(ptr: Long)
+
+        const val EXTRACT_MODE_OPT_STRING = 0
+        const val EXTRACT_MODE_STR_OR_NUM = 1
+        const val EXTRACT_MODE_LONG_NUM = 2
+
+        @JvmStatic
+        @JvmName("nativeExtractTableRows")
+        external fun nativeExtractTableRows(
+            ptr: Long,
+            tableRef: Int,
+            keys: Array<String>,
+            modes: IntArray
+        ): Array<String?>?
+
+        /**
+         * Extracts flat string fields `[row0_col0, ..., rowN_colK]` from a 1-based Lua list
+         * of row tables in a single synchronized JNI call. Returns null when [table] is not
+         * native or uses custom metamethods requiring Kotlin-side lookup.
+         */
+        fun extractTableRows(
+            table: LuaTable,
+            keys: Array<String>,
+            modes: IntArray
+        ): Array<String?>? {
+            if (table !is NativeLuaTable) return null
+            return table.extractStringMatrix(keys, modes)
+        }
     }
 
     val isClosed: Boolean

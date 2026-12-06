@@ -15,6 +15,7 @@ import my.noveldokusha.scraper.configs.SourceMetadata
 import my.noveldokusha.scraper.domain.BookResult
 import my.noveldokusha.scraper.domain.ChapterResult
 import my.noveldokusha.scraper.domain.PluginShowErrorException
+import com.github.anaruto.lua.Globals
 import com.github.anaruto.lua.LuaValue
 import com.github.anaruto.lua.LuaTable
 import org.jsoup.nodes.Document
@@ -390,13 +391,10 @@ open class LuaSourceAdapter(
             try {
                 val result = script.get("getChapterList").call(LuaValue.valueOf(bookUrl))
                 checkShowError() ?: run {
-                    val chapters = mutableListOf<ChapterResult>()
-                    if (result.istable()) {
-                        val table = result.checktable()
-                        for (i in 1..table.length()) {
-                            val ch = table.get(LuaValue.valueOf(i))
-                            if (ch.istable()) chapters.add(convertLuaTableToChapterResult(ch.checktable()))
-                        }
+                    val chapters = if (result.istable()) {
+                        convertChapterListTable(result.checktable())
+                    } else {
+                        emptyList()
                     }
                     Response.Success(chapters)
                 }
@@ -426,12 +424,10 @@ open class LuaSourceAdapter(
                     )
                     val table = result.checktable()
                     val chaptersTable = table.get("chapters").opttable(null)
-                    val chapters = mutableListOf<ChapterResult>()
-                    if (chaptersTable != null) {
-                        for (i in 1..chaptersTable.length()) {
-                            val ch = chaptersTable.get(LuaValue.valueOf(i))
-                            if (ch.istable()) chapters.add(convertLuaTableToChapterResult(ch.checktable()))
-                        }
+                    val chapters = if (chaptersTable != null) {
+                        convertChapterListTable(chaptersTable)
+                    } else {
+                        emptyList()
                     }
                     val totalPages = table.get("totalPages").optint(1)
                     Response.Success(
@@ -530,13 +526,11 @@ open class LuaSourceAdapter(
         if (!luaResult.istable()) return Response.Success(PagedList(listOf(), 0, true))
         return try {
             val table = luaResult.checktable()
-            val items = mutableListOf<BookResult>()
             val itemsTable = table.get("items").opttable(null)
-            if (itemsTable != null) {
-                for (i in 1..itemsTable.length()) {
-                    val item = itemsTable.get(LuaValue.valueOf(i))
-                    if (item.istable()) items.add(convertLuaTableToBookResult(item.checktable()))
-                }
+            val items = if (itemsTable != null) {
+                convertCatalogItemsTable(itemsTable)
+            } else {
+                emptyList()
             }
             val hasNext = table.get("hasNext").optboolean(false)
             Response.Success(PagedList(items, 0, !hasNext))
@@ -563,6 +557,59 @@ open class LuaSourceAdapter(
         contentType   = contentType
     )
 
+    private fun convertChapterListTable(table: LuaTable): List<ChapterResult> {
+        val flat = Globals.extractTableRows(table, CHAPTER_KEYS, CHAPTER_MODES)
+        if (flat != null) {
+            val count = flat.size / CHAPTER_KEYS.size
+            val chapters = ArrayList<ChapterResult>(count)
+            var idx = 0
+            for (i in 0 until count) {
+                chapters.add(
+                    ChapterResult(
+                        title = flat[idx++] ?: "",
+                        url = flat[idx++] ?: "",
+                        volume = flat[idx++],
+                        uploaded = flat[idx++]?.toLongOrNull(),
+                    )
+                )
+            }
+            return chapters
+        }
+        val chapters = mutableListOf<ChapterResult>()
+        for (i in 1..table.length()) {
+            val ch = table.get(i)
+            if (ch.istable()) chapters.add(convertLuaTableToChapterResult(ch.checktable()))
+        }
+        return chapters
+    }
+
+    private fun convertCatalogItemsTable(table: LuaTable): List<BookResult> {
+        val flat = Globals.extractTableRows(table, BOOK_KEYS, BOOK_MODES)
+        if (flat != null) {
+            val count = flat.size / BOOK_KEYS.size
+            val items = ArrayList<BookResult>(count)
+            var idx = 0
+            for (i in 0 until count) {
+                items.add(
+                    BookResult(
+                        title = flat[idx++] ?: "",
+                        url = flat[idx++] ?: "",
+                        coverImageUrl = flat[idx++] ?: "",
+                        rating = flat[idx++]?.takeIf { it.isNotBlank() },
+                        contentType = contentType,
+                    )
+                )
+            }
+            return items
+        }
+        val items = mutableListOf<BookResult>()
+        for (i in 1..table.length()) {
+            val item = table.get(i)
+            if (item.istable()) items.add(convertLuaTableToBookResult(item.checktable()))
+        }
+        return items
+    }
+
     private fun convertLuaTableToChapterResult(table: LuaTable) = ChapterResult(
         title  = table.get("title").optjstring(""),
         url    = table.get("url").optjstring(""),
@@ -570,6 +617,21 @@ open class LuaSourceAdapter(
         uploaded = table.get("uploaded").takeIf { it.isnumber() }?.tolong()
     )
 }
+
+private val CHAPTER_KEYS = arrayOf("title", "url", "volume", "uploaded")
+private val CHAPTER_MODES = intArrayOf(
+    Globals.EXTRACT_MODE_OPT_STRING,
+    Globals.EXTRACT_MODE_OPT_STRING,
+    Globals.EXTRACT_MODE_OPT_STRING,
+    Globals.EXTRACT_MODE_LONG_NUM,
+)
+private val BOOK_KEYS = arrayOf("title", "url", "cover", "rating")
+private val BOOK_MODES = intArrayOf(
+    Globals.EXTRACT_MODE_OPT_STRING,
+    Globals.EXTRACT_MODE_OPT_STRING,
+    Globals.EXTRACT_MODE_OPT_STRING,
+    Globals.EXTRACT_MODE_STR_OR_NUM,
+)
 
 // ── Подклассы ─────────────────────────────────────────────────────────────────
 

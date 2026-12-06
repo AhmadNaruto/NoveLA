@@ -68,6 +68,11 @@ static jfieldID g_fid_NativeLuaFunction_ref = NULL;
 static jmethodID g_mid_LuaFunction_invoke = NULL;
 static jmethodID g_mid_Varargs_of = NULL;
 static jmethodID g_mid_Varargs_toArray = NULL;
+static jfieldID g_fid_Varargs_EMPTY = NULL;
+
+#define EXTRACT_MODE_OPT_STRING 0
+#define EXTRACT_MODE_STR_OR_NUM 1
+#define EXTRACT_MODE_LONG_NUM   2
 
 #define CALLBACK_SENTINEL_MT "JNICallbackSentinelMT"
 #define NOVELA_RESPONSE_MT "__novela_response_mt"
@@ -198,6 +203,31 @@ static JNIEnv *get_jni_env(int *should_detach) {
 /* Safe UTF-8 Java String constructor: never aborts ART on 4-byte UTF-8 or raw binary bytes. */
 static jstring new_jstring_from_lbytes(JNIEnv *env, const char *str, size_t len) {
     if (str == NULL) return NULL;
+    if (len == 0) {
+        return (*env)->NewStringUTF(env, "");
+    }
+    /* Fast-path for short pure-ASCII strings: valid Modified UTF-8, avoids byte[] + String(bytes, UTF-8). */
+    if (len < 4096) {
+        char stack_buf[4096];
+        int ascii_clean = 1;
+        for (size_t i = 0; i < len; i++) {
+            unsigned char ch = (unsigned char)str[i];
+            if (ch == 0 || ch >= 0x80) {
+                ascii_clean = 0;
+                break;
+            }
+            stack_buf[i] = (char)ch;
+        }
+        if (ascii_clean) {
+            stack_buf[len] = '\0';
+            jstring fast_js = (*env)->NewStringUTF(env, stack_buf);
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            } else if (fast_js != NULL) {
+                return fast_js;
+            }
+        }
+    }
     if (g_class_String != NULL && g_mid_String_init_bytes != NULL && g_str_utf8 != NULL) {
         if (len > (size_t)INT32_MAX) len = (size_t)INT32_MAX;
         jbyteArray bytes = (*env)->NewByteArray(env, (jsize)len);
@@ -240,10 +270,45 @@ static void push_jbytearray_lstring(JNIEnv *env, lua_State *L, jbyteArray bytes)
     luaL_pushresultsize(&b, (size_t)len);
 }
 
+/* Read pure-ASCII jstring (<= max_len) into u16; returns jlen (>= 0) on success or -1 for slow UTF-8 path. */
+static jsize jstring_ascii_to_u16(JNIEnv *env, jstring js, jchar *u16, jsize max_len) {
+    jsize jlen = (*env)->GetStringLength(env, js);
+    if (jlen <= 0) return 0;
+    if (jlen > max_len) return -1;
+    (*env)->GetStringRegion(env, js, 0, jlen, u16);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        return -1;
+    }
+    for (jsize i = 0; i < jlen; i++) {
+        if (u16[i] > 0x7Fu) return -1;
+    }
+    return jlen;
+}
+
 /* Push a Java String encoded as standard UTF-8 (preserving 4-byte emoji and embedded '\0'). */
 static void push_jstring_utf8(JNIEnv *env, lua_State *L, jstring js) {
     if (js == NULL) {
         lua_pushnil(L);
+        return;
+    }
+    jchar u16[2048];
+    jsize alen = jstring_ascii_to_u16(env, js, u16, 2048);
+    if (alen == 0) {
+        lua_pushliteral(L, "");
+        return;
+    }
+    if (alen > 0) {
+        if (!lua_checkstack(L, 2)) {
+            lua_pushliteral(L, "");
+            return;
+        }
+        luaL_Buffer b;
+        char *dst = luaL_buffinitsize(L, &b, (size_t)alen);
+        for (jsize i = 0; i < alen; i++) {
+            dst[i] = (char)u16[i];
+        }
+        luaL_pushresultsize(&b, (size_t)alen);
         return;
     }
     if (g_mid_String_getBytes_charset != NULL && g_str_utf8 != NULL) {
@@ -270,6 +335,21 @@ static char *jstring_to_utf8_dup(JNIEnv *env, jstring js, size_t *out_len) {
     if (js == NULL) {
         if (out_len) *out_len = 0;
         return NULL;
+    }
+    jchar u16[2048];
+    jsize alen = jstring_ascii_to_u16(env, js, u16, 2048);
+    if (alen >= 0) {
+        char *buf = (char *)malloc((size_t)alen + 1);
+        if (buf == NULL) {
+            if (out_len) *out_len = 0;
+            return NULL;
+        }
+        for (jsize i = 0; i < alen; i++) {
+            buf[i] = (char)u16[i];
+        }
+        buf[alen] = '\0';
+        if (out_len) *out_len = (size_t)alen;
+        return buf;
     }
     if (g_mid_String_getBytes_charset != NULL && g_str_utf8 != NULL) {
         jbyteArray bytes = (jbyteArray)(*env)->CallObjectMethod(env, js, g_mid_String_getBytes_charset, g_str_utf8);
@@ -434,20 +514,34 @@ static int jni_callback_dispatcher(lua_State *L) {
 
     int nargs = lua_gettop(L);
     jlong statePtr = (jlong)(uintptr_t)L;
-    jobjectArray argsArray = (*env)->NewObjectArray(env, nargs, g_class_LuaValue, NULL);
-    for (int i = 1; i <= nargs; i++) {
-        jobject val = lua_value_from_stack(env, L, i, statePtr);
-        (*env)->SetObjectArrayElement(env, argsArray, i - 1, val);
-        (*env)->DeleteLocalRef(env, val);
+    jobject varargsIn = NULL;
+    /* LuaValue extends Varargs: bypass Object[] + Varargs.of wrapping on 0-arg and 1-arg calls. */
+    if (nargs == 0 && g_fid_Varargs_EMPTY != NULL) {
+        varargsIn = (*env)->GetStaticObjectField(env, g_class_Varargs, g_fid_Varargs_EMPTY);
+    } else if (nargs == 1) {
+        varargsIn = lua_value_from_stack(env, L, 1, statePtr);
+    } else {
+        jobjectArray argsArray = (*env)->NewObjectArray(env, nargs, g_class_LuaValue, NULL);
+        if (argsArray != NULL) {
+            for (int i = 1; i <= nargs; i++) {
+                jobject val = lua_value_from_stack(env, L, i, statePtr);
+                if (val != NULL) {
+                    (*env)->SetObjectArrayElement(env, argsArray, i - 1, val);
+                    (*env)->DeleteLocalRef(env, val);
+                }
+            }
+            if (g_mid_Varargs_of != NULL && !(*env)->ExceptionCheck(env)) {
+                varargsIn = (*env)->CallStaticObjectMethod(env, g_class_Varargs, g_mid_Varargs_of, argsArray);
+            }
+            (*env)->DeleteLocalRef(env, argsArray);
+        }
     }
-
-    jobject varargsIn = (g_mid_Varargs_of != NULL)
-        ? (*env)->CallStaticObjectMethod(env, g_class_Varargs, g_mid_Varargs_of, argsArray)
-        : NULL;
-    (*env)->DeleteLocalRef(env, argsArray);
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionClear(env);
-        varargsIn = NULL;
+        if (varargsIn) {
+            (*env)->DeleteLocalRef(env, varargsIn);
+            varargsIn = NULL;
+        }
     }
     if (varargsIn == NULL || g_mid_LuaFunction_invoke == NULL) {
         if (varargsIn) (*env)->DeleteLocalRef(env, varargsIn);
@@ -488,22 +582,27 @@ static int jni_callback_dispatcher(lua_State *L) {
 
     int resultCount = 0;
     if (varargsOut != NULL) {
-        jobjectArray resArray = (g_mid_Varargs_toArray != NULL)
-            ? (jobjectArray)(*env)->CallObjectMethod(env, varargsOut, g_mid_Varargs_toArray)
-            : NULL;
-        if ((*env)->ExceptionCheck(env)) {
-            (*env)->ExceptionClear(env);
-            resArray = NULL;
-        }
-        if (resArray != NULL) {
-            jsize len = (*env)->GetArrayLength(env, resArray);
-            for (jsize i = 0; i < len; i++) {
-                jobject v = (*env)->GetObjectArrayElement(env, resArray, i);
-                push_lua_value(env, L, v);
-                (*env)->DeleteLocalRef(env, v);
+        if ((*env)->IsInstanceOf(env, varargsOut, g_class_LuaValue)) {
+            push_lua_value(env, L, varargsOut);
+            resultCount = 1;
+        } else {
+            jobjectArray resArray = (g_mid_Varargs_toArray != NULL)
+                ? (jobjectArray)(*env)->CallObjectMethod(env, varargsOut, g_mid_Varargs_toArray)
+                : NULL;
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+                resArray = NULL;
             }
-            resultCount = (int)len;
-            (*env)->DeleteLocalRef(env, resArray);
+            if (resArray != NULL) {
+                jsize len = (*env)->GetArrayLength(env, resArray);
+                for (jsize i = 0; i < len; i++) {
+                    jobject v = (*env)->GetObjectArrayElement(env, resArray, i);
+                    push_lua_value(env, L, v);
+                    (*env)->DeleteLocalRef(env, v);
+                }
+                resultCount = (int)len;
+                (*env)->DeleteLocalRef(env, resArray);
+            }
         }
         (*env)->DeleteLocalRef(env, varargsOut);
     }
@@ -709,6 +808,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     g_mid_LuaFunction_invoke = safe_get_method_id(env, g_class_LuaFunction, "invoke", "(Lcom/github/anaruto/lua/Varargs;)Lcom/github/anaruto/lua/Varargs;");
     g_mid_Varargs_of = safe_get_static_method_id(env, g_class_Varargs, "of", "([Lcom/github/anaruto/lua/LuaValue;)Lcom/github/anaruto/lua/Varargs;");
     g_mid_Varargs_toArray = safe_get_method_id(env, g_class_Varargs, "toArray", "()[Lcom/github/anaruto/lua/LuaValue;");
+    g_fid_Varargs_EMPTY = safe_get_static_field_id(env, g_class_Varargs, "EMPTY", "Lcom/github/anaruto/lua/Varargs;");
 
     if (g_class_LuaValue == NULL || g_fid_NIL == NULL || g_fid_TRUE == NULL || g_fid_FALSE == NULL ||
         g_mid_LuaValue_tojstring == NULL || g_mid_valueOf_long == NULL || g_mid_LuaInteger_longValue == NULL ||
@@ -1407,25 +1507,243 @@ Java_com_github_anaruto_lua_Globals_nativeSetGlobal(JNIEnv *env, jclass clazz, j
     free(name);
 }
 
-JNIEXPORT jobject JNICALL
-Java_com_github_anaruto_lua_Globals_nativeTableGet(JNIEnv *env, jclass clazz, jlong ptr, jint tableRef, jobject jkey) {
-    (void)clazz;
+static lua_State *push_checked_registry_table(jlong ptr, jint tableRef) {
     lua_State *L = to_lua_state(ptr);
-    if (L == NULL || tableRef == -1) {
-        return (*env)->GetStaticObjectField(env, g_class_LuaValue, g_fid_NIL);
-    }
-
+    if (L == NULL || tableRef == -1) return NULL;
     lua_rawgeti(L, LUA_REGISTRYINDEX, tableRef);
     if (!lua_istable(L, -1)) {
         lua_pop(L, 1);
-        return (*env)->GetStaticObjectField(env, g_class_LuaValue, g_fid_NIL);
+        return NULL;
     }
+    return L;
+}
 
-    push_lua_value(env, L, jkey);
-    lua_gettable(L, -2);
+static jobject finish_table_get(JNIEnv *env, lua_State *L, jlong ptr) {
     jobject val = lua_value_from_stack(env, L, -1, ptr);
     lua_pop(L, 2); // pop result and table
     return val;
+}
+
+JNIEXPORT jobject JNICALL
+Java_com_github_anaruto_lua_Globals_nativeTableGet(JNIEnv *env, jclass clazz, jlong ptr, jint tableRef, jobject jkey) {
+    (void)clazz;
+    lua_State *L = push_checked_registry_table(ptr, tableRef);
+    if (L == NULL) return (*env)->GetStaticObjectField(env, g_class_LuaValue, g_fid_NIL);
+    push_lua_value(env, L, jkey);
+    lua_gettable(L, -2);
+    return finish_table_get(env, L, ptr);
+}
+
+JNIEXPORT jobject JNICALL
+Java_com_github_anaruto_lua_Globals_nativeTableGetString(JNIEnv *env, jclass clazz, jlong ptr, jint tableRef, jstring jkey) {
+    (void)clazz;
+    if (jkey == NULL) return (*env)->GetStaticObjectField(env, g_class_LuaValue, g_fid_NIL);
+    lua_State *L = push_checked_registry_table(ptr, tableRef);
+    if (L == NULL) return (*env)->GetStaticObjectField(env, g_class_LuaValue, g_fid_NIL);
+    push_jstring_utf8(env, L, jkey);
+    lua_gettable(L, -2);
+    return finish_table_get(env, L, ptr);
+}
+
+JNIEXPORT jobject JNICALL
+Java_com_github_anaruto_lua_Globals_nativeTableGetInt(JNIEnv *env, jclass clazz, jlong ptr, jint tableRef, jint key) {
+    (void)clazz;
+    lua_State *L = push_checked_registry_table(ptr, tableRef);
+    if (L == NULL) return (*env)->GetStaticObjectField(env, g_class_LuaValue, g_fid_NIL);
+    lua_geti(L, -1, (lua_Integer)key);
+    return finish_table_get(env, L, ptr);
+}
+
+static const char *lua_number_to_ascii_buf(lua_State *L, int idx, char *buf, size_t buf_sz, int integer_only) {
+    if (lua_isinteger(L, idx)) {
+        snprintf(buf, buf_sz, "%lld", (long long)lua_tointeger(L, idx));
+        return buf;
+    }
+    lua_Number d = lua_tonumber(L, idx);
+    if (integer_only) {
+        long long lv;
+        if (d != d) {
+            lv = 0LL;
+        } else if (d >= 9223372036854775808.0) {
+            lv = INT64_MAX;
+        } else if (d <= -9223372036854775808.0) {
+            lv = INT64_MIN;
+        } else {
+            lv = (long long)d;
+        }
+        snprintf(buf, buf_sz, "%lld", lv);
+        return buf;
+    }
+    if (d != d) return "NaN";
+    if (d > 0.0 && d * 0.5 == d) return "Infinity";
+    if (d < 0.0 && d * 0.5 == d) return "-Infinity";
+    if (d >= -9223372036854775808.0 && d < 9223372036854775808.0) {
+        int64_t lv = (int64_t)d;
+        if ((double)lv == d) {
+            snprintf(buf, buf_sz, "%lld", (long long)lv);
+            return buf;
+        }
+    }
+    snprintf(buf, buf_sz, "%.15g", (double)d);
+    return buf;
+}
+
+static jstring extract_stack_field_to_jstring(
+    JNIEnv *env,
+    lua_State *L,
+    int val_idx,
+    jint mode,
+    int *needs_fallback
+) {
+    int t = lua_type(L, val_idx);
+    if (t == LUA_TNIL || t == LUA_TNONE) {
+        return NULL;
+    }
+    if (t == LUA_TSTRING) {
+        if (mode == EXTRACT_MODE_LONG_NUM) return NULL;
+        size_t slen = 0;
+        const char *s = lua_tolstring(L, val_idx, &slen);
+        return new_jstring_from_lbytes(env, s ? s : "", s ? slen : 0);
+    }
+    if (t == LUA_TNUMBER) {
+        char nbuf[64];
+        const char *ns = lua_number_to_ascii_buf(L, val_idx, nbuf, sizeof(nbuf), mode == EXTRACT_MODE_LONG_NUM);
+        return (*env)->NewStringUTF(env, ns);
+    }
+    if (mode == EXTRACT_MODE_OPT_STRING) {
+        if (t == LUA_TBOOLEAN) {
+            return (*env)->NewStringUTF(env, lua_toboolean(L, val_idx) ? "true" : "false");
+        }
+        *needs_fallback = 1;
+    }
+    return NULL;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_github_anaruto_lua_Globals_nativeExtractTableRows(
+    JNIEnv *env,
+    jclass clazz,
+    jlong ptr,
+    jint tableRef,
+    jobjectArray keys,
+    jintArray modes
+) {
+    (void)clazz;
+    lua_State *L = to_lua_state(ptr);
+    if (L == NULL || tableRef == -1 || keys == NULL || modes == NULL) {
+        return NULL;
+    }
+    jsize nkeys = (*env)->GetArrayLength(env, keys);
+    jsize nmodes = (*env)->GetArrayLength(env, modes);
+    if (nkeys <= 0 || nkeys > 16 || nmodes != nkeys) {
+        return NULL;
+    }
+    jint c_modes[16];
+    (*env)->GetIntArrayRegion(env, modes, 0, nkeys, c_modes);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        return NULL;
+    }
+
+    int saved_top = lua_gettop(L);
+    if (!lua_checkstack(L, (int)nkeys + 8)) {
+        return NULL;
+    }
+
+    lua_rawgeti(L, LUA_REGISTRYINDEX, (lua_Integer)tableRef);
+    int list_idx = lua_gettop(L);
+    if (!lua_istable(L, list_idx)) {
+        lua_settop(L, saved_top);
+        return NULL;
+    }
+    /* Custom __len/__index metamethods delegate to polymorphic Kotlin loop cleanly. */
+    if (lua_getmetatable(L, list_idx) != 0) {
+        lua_settop(L, saved_top);
+        return NULL;
+    }
+
+    lua_Unsigned len = lua_rawlen(L, list_idx);
+    jsize table_rows = 0;
+    for (lua_Unsigned i = 1; i <= len; i++) {
+        if (lua_rawgeti(L, list_idx, (lua_Integer)i) == LUA_TTABLE) {
+            if (lua_getmetatable(L, -1) != 0) {
+                lua_settop(L, saved_top);
+                return NULL;
+            }
+            if ((lua_Unsigned)table_rows >= (lua_Unsigned)(INT32_MAX / nkeys)) {
+                lua_settop(L, saved_top);
+                return NULL;
+            }
+            table_rows++;
+        }
+        lua_pop(L, 1);
+    }
+
+    if (table_rows == 0) {
+        lua_settop(L, saved_top);
+        return (*env)->NewObjectArray(env, 0, g_class_String, NULL);
+    }
+
+    /* Intern field keys once in Lua stack slots key_base..key_base+nkeys-1. */
+    int key_base = lua_gettop(L) + 1;
+    for (jsize k = 0; k < nkeys; k++) {
+        jstring jk = (jstring)(*env)->GetObjectArrayElement(env, keys, k);
+        if (jk == NULL || (*env)->ExceptionCheck(env)) {
+            if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+            lua_settop(L, saved_top);
+            return NULL;
+        }
+        push_jstring_utf8(env, L, jk);
+        (*env)->DeleteLocalRef(env, jk);
+    }
+
+    jobjectArray result = (*env)->NewObjectArray(env, table_rows * nkeys, g_class_String, NULL);
+    if (result == NULL || (*env)->ExceptionCheck(env)) {
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+        lua_settop(L, saved_top);
+        return NULL;
+    }
+
+    jsize out_idx = 0;
+    for (lua_Unsigned i = 1; i <= len; i++) {
+        if (lua_rawgeti(L, list_idx, (lua_Integer)i) != LUA_TTABLE) {
+            lua_pop(L, 1);
+            continue;
+        }
+        int row_idx = lua_gettop(L);
+        for (jsize k = 0; k < nkeys; k++) {
+            lua_pushvalue(L, key_base + k);
+            lua_rawget(L, row_idx);
+            int needs_fallback = 0;
+            jstring jval = extract_stack_field_to_jstring(env, L, -1, c_modes[k], &needs_fallback);
+            lua_pop(L, 1);
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+                needs_fallback = 1;
+            }
+            if (needs_fallback) {
+                if (jval != NULL) (*env)->DeleteLocalRef(env, jval);
+                (*env)->DeleteLocalRef(env, result);
+                lua_settop(L, saved_top);
+                return NULL;
+            }
+            if (jval != NULL) {
+                (*env)->SetObjectArrayElement(env, result, out_idx, jval);
+                (*env)->DeleteLocalRef(env, jval);
+                if ((*env)->ExceptionCheck(env)) {
+                    (*env)->ExceptionClear(env);
+                    (*env)->DeleteLocalRef(env, result);
+                    lua_settop(L, saved_top);
+                    return NULL;
+                }
+            }
+            out_idx++;
+        }
+        lua_pop(L, 1);
+    }
+
+    lua_settop(L, saved_top);
+    return result;
 }
 
 JNIEXPORT void JNICALL
