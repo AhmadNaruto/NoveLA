@@ -21,7 +21,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,7 +88,7 @@ internal fun DatabaseSearchScreen(
                 placeholderText = searchPlaceholderText,
                 scrollBehavior = scrollBehavior,
                 inputEnabled = state.searchMode.value != SearchMode.BookGenres,
-                labelText = stringResource(id = state.databaseNameStrId.value),
+                labelText = state.databaseName.value,
             )
         },
         content = { innerPadding ->
@@ -215,7 +214,7 @@ private fun PreviewView() {
         }
     val state = remember {
         DatabaseSearchScreenState(
-            databaseNameStrId = mutableIntStateOf(R.string.database_name_baka_updates),
+            databaseName = mutableStateOf("Baka-Updates"),
             searchMode = mutableStateOf(SearchMode.BookGenres),
             genresList = genresList,
             searchTextInput = mutableStateOf(""),

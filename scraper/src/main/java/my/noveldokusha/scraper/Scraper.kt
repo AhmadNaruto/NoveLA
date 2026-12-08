@@ -3,11 +3,10 @@ package my.noveldokusha.scraper
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.utils.refererFor
 import my.noveldokusha.network.NetworkClient
-import my.noveldokusha.scraper.databases.BakaUpdates
-import my.noveldokusha.scraper.databases.NovelUpdates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,26 +18,35 @@ import javax.inject.Singleton
 
 @Singleton
 class Scraper @Inject constructor(
-    networkClient: NetworkClient,
+    @Suppress("UNUSED_PARAMETER") networkClient: NetworkClient,
     @Suppress("UNUSED_PARAMETER") appPreferences: AppPreferences,
     // Интерфейс вместо LuaSourceLoader — нет зависимости от Android Context
     private val luaSourceProvider: LuaSourceProvider
 ) {
-    val databasesList = setOf(
-        NovelUpdates(networkClient),
-        BakaUpdates(networkClient)
-    )
-
     private val scraperScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _luaSources = MutableStateFlow<Set<SourceInterface>>(emptySet())
     val luaSources: StateFlow<Set<SourceInterface>> = _luaSources.asStateFlow()
 
+    private val _luaDatabases = MutableStateFlow<List<DatabaseInterface>>(emptyList())
+    val databasesFlow: StateFlow<List<DatabaseInterface>> = _luaDatabases.asStateFlow()
+
     init {
         scraperScope.launch {
-            luaSourceProvider.sourcesFlow.collect { sources ->
-                _luaSources.value = sources.toSet()
-                Timber.d("Lua sources updated: ${sources.size}")
+            launch {
+                luaSourceProvider.sourcesFlow.collect { sources ->
+                    _luaSources.value = sources.toSet()
+                    Timber.d("Lua sources updated: ${sources.size}")
+                }
+            }
+            launch {
+                // Guard against unstubbed Mockito mocks in unit tests
+                @Suppress("USELESS_ELVIS")
+                val dbFlow: Flow<List<DatabaseInterface>> = luaSourceProvider.databasesFlow ?: return@launch
+                dbFlow.collect { databases ->
+                    _luaDatabases.value = databases
+                    Timber.d("Lua databases updated: ${databases.size}")
+                }
             }
         }
     }
@@ -55,6 +63,14 @@ class Scraper @Inject constructor(
     val loadedSourcesList: Set<SourceInterface>
         get() = luaSourceProvider.loadedSourcesFlow.value.toSet()
 
+    /** All databases including CachedDatabase placeholders (for UI) */
+    val databasesList: Set<DatabaseInterface>
+        get() = _luaDatabases.value.toSet()
+
+    /** Only loaded real Lua database adapters (for data operations) */
+    val loadedDatabasesList: List<DatabaseInterface>
+        get() = @Suppress("USELESS_ELVIS") (luaSourceProvider.loadedDatabasesFlow?.value ?: emptyList())
+
     val sourcesCatalogListFlow: kotlinx.coroutines.flow.Flow<List<SourceInterface.Catalog>> =
         _luaSources.map { lua ->
             lua.filterIsInstance<SourceInterface.Catalog>()
@@ -66,6 +82,7 @@ class Scraper @Inject constructor(
         }
 
     private fun String.isCompatibleWithBaseUrl(baseUrl: String): Boolean {
+        if (baseUrl.isBlank()) return false
         val a = if (endsWith("/")) this else "$this/"
         val b = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
         return a.startsWith(b)
@@ -77,6 +94,7 @@ class Scraper @Inject constructor(
     /** Referer для картинок книги/каталога: глобал плагина, иначе хост страницы. */
     fun coverReferer(pageUrl: String): String {
         val custom = getCompatibleSource(pageUrl)?.referer?.trim().orEmpty()
+            .ifEmpty { getCompatibleDatabase(pageUrl)?.referer?.trim().orEmpty() }
         if (custom.isNotEmpty()) return custom
         return refererFor(pageUrl)
     }
@@ -86,7 +104,10 @@ class Scraper @Inject constructor(
             .find { url.isCompatibleWithBaseUrl(it.baseUrl) }
 
     fun getCompatibleDatabase(url: String): DatabaseInterface? =
-        databasesList.find { url.isCompatibleWithBaseUrl(it.baseUrl) }
+        loadedDatabasesList.find { url.isCompatibleWithBaseUrl(it.baseUrl) }
+
+    fun getCompatibleDatabaseDisplay(url: String): DatabaseInterface? =
+        getCompatibleDatabase(url) ?: databasesList.find { url.isCompatibleWithBaseUrl(it.baseUrl) }
 
     fun isUrlSupported(url: String) = sourcesList.find { url.isCompatibleWithBaseUrl(it.baseUrl) } != null
 

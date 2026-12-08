@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import my.noveldokusha.core.ExtensionManager
 import my.noveldokusha.core.atomicWrite
 import my.noveldokusha.core.isNovelContentType
+import my.noveldokusha.core.isSupportedExtensionContentType
 import timber.log.Timber
 import java.io.File
 import javax.inject.Inject
@@ -38,6 +39,12 @@ class LuaSourceProviderImpl @Inject constructor(
     private val _loadedSourcesFlow = MutableStateFlow<List<SourceInterface>>(emptyList())
     override val loadedSourcesFlow: StateFlow<List<SourceInterface>> = _loadedSourcesFlow.asStateFlow()
 
+    private val _databasesFlow = MutableStateFlow<List<DatabaseInterface>>(emptyList())
+    override val databasesFlow: Flow<List<DatabaseInterface>> = _databasesFlow.asStateFlow()
+
+    private val _loadedDatabasesFlow = MutableStateFlow<List<DatabaseInterface>>(emptyList())
+    override val loadedDatabasesFlow: StateFlow<List<DatabaseInterface>> = _loadedDatabasesFlow.asStateFlow()
+
     private val loadedSignal = CompletableDeferred<Unit>()
 
     // Сериализует reloadInternal: конкурирующие вызовы не должны гонять
@@ -51,10 +58,15 @@ class LuaSourceProviderImpl @Inject constructor(
 
     init {
         scope.launch {
-            val cached = loadCache()
-            if (cached.isNotEmpty()) {
-                _sourcesFlow.value = cached
+            val cachedSources = loadCache()
+            if (cachedSources.isNotEmpty()) {
+                _sourcesFlow.value = cachedSources
             }
+            val cachedDatabases = loadDatabaseCache()
+            if (cachedDatabases.isNotEmpty()) {
+                _databasesFlow.value = cachedDatabases
+            }
+            luaSourceLoader.seedBundledDatabases()
             reloadInternal(force = true)
             @OptIn(kotlinx.coroutines.FlowPreview::class)
             extensionRepository.getInstalledExtensionsFlow().debounce(500).collect {
@@ -68,9 +80,11 @@ class LuaSourceProviderImpl @Inject constructor(
     override fun clearCache() {
         luaSourceLoader.clearCache()
         cacheFile().delete()
+        databaseCacheFile().delete()
     }
 
     private fun cacheFile(): File = File(context.filesDir, "source_cache.json")
+    private fun databaseCacheFile(): File = File(context.filesDir, "database_cache.json")
 
     private fun loadCache(): List<SourceInterface> {
         return try {
@@ -104,6 +118,38 @@ class LuaSourceProviderImpl @Inject constructor(
         }
     }
 
+    private fun loadDatabaseCache(): List<DatabaseInterface> {
+        return try {
+            val file = databaseCacheFile()
+            if (!file.exists()) return emptyList()
+            val json = file.readText()
+            val entries: List<DatabaseCacheEntry> = AppJson.decodeFromString(json)
+            entries.map {
+                CachedDatabase(
+                    id = it.id,
+                    name = it.name.takeIf { n -> n.isNotBlank() },
+                    nameStrId = it.nameStrId.toIntOrNull() ?: 0,
+                    baseUrl = it.baseUrl,
+                    languageTag = it.language,
+                    iconUrl = it.iconUrl,
+                )
+            }
+        } catch (e: Exception) {
+            Timber.e(e, "LuaSourceProvider: failed to load database cache")
+            emptyList()
+        }
+    }
+
+    private fun saveDatabaseCache(databases: List<DatabaseInterface>) {
+        try {
+            val entries = databases.map { it.toDatabaseCacheEntry() }
+            val json = AppJson.encodeToString(entries)
+            atomicWrite(databaseCacheFile(), json.toByteArray(Charsets.UTF_8))
+        } catch (e: Exception) {
+            Timber.e(e, "LuaSourceProvider: failed to save database cache")
+        }
+    }
+
     override suspend fun reload() {
         reloadInternal(force = true)
     }
@@ -115,35 +161,34 @@ class LuaSourceProviderImpl @Inject constructor(
                 Timber.d("LuaSourceProvider: signature unchanged, skipping reload")
                 return
             }
-            // Ожидаемое число источников — для детекции частичной загрузки.
+            // Ожидаемое число плагинов — для детекции частичной загрузки.
             // null = не удалось прочитать БД, считаем загрузку полной.
             val expectedCount = runCatching {
-                extensionRepository.getEnabledExtensions().count { isNovelContentType(it.contentType) }
+                extensionRepository.getEnabledExtensions().count { isSupportedExtensionContentType(it.contentType) }
             }.getOrNull()
 
             try {
-                luaSourceLoader.loadAllSources()
-                    .onSuccess { sources ->
-                        val novelSources = sources.filter { isNovelContentType(it.contentType) }
+                luaSourceLoader.loadAllPlugins()
+                    .onSuccess { plugins ->
+                        val novelSources = plugins.sources.filter { isNovelContentType(it.contentType) }
+                        val databases = plugins.databases
                         _sourcesFlow.value = novelSources
                         _loadedSourcesFlow.value = novelSources
+                        _databasesFlow.value = databases
+                        _loadedDatabasesFlow.value = databases
                         saveCache(novelSources)
-                        // Пост-загрузочная сигнатура: скачанные при первой загрузке .lua
-                        // меняют mtime — если сохранить до-загрузочную, debounce-эмит
-                        // сделает лишний полный проход. И только при полной загрузке:
-                        // частичный успех (сеть упала при скачивании части расширений)
-                        // оставляет сигнатуру устаревшей, и следующий эмит ретраит
-                        // недостающие источники.
-                        val complete = expectedCount == null || novelSources.size >= expectedCount
-                        if (novelSources.isNotEmpty() && complete) {
+                        saveDatabaseCache(databases)
+                        val loadedCount = novelSources.size + databases.size
+                        val complete = expectedCount == null || loadedCount >= expectedCount
+                        if (loadedCount > 0 && complete) {
                             lastSignature = computeSignature()
                         } else if (!complete) {
                             Timber.w(
-                                "LuaSourceProvider: partial load (${novelSources.size}/$expectedCount), keeping stale signature for retry"
+                                "LuaSourceProvider: partial load ($loadedCount/$expectedCount), keeping stale signature for retry"
                             )
                         }
                         if (!loadedSignal.isCompleted) loadedSignal.complete(Unit)
-                        Timber.d("LuaSourceProvider: loaded ${novelSources.size} sources")
+                        Timber.d("LuaSourceProvider: loaded ${novelSources.size} sources, ${databases.size} databases")
                     }
                     .onFailure { err ->
                         if (!loadedSignal.isCompleted) loadedSignal.complete(Unit)
@@ -157,14 +202,14 @@ class LuaSourceProviderImpl @Inject constructor(
     }
 
     /**
-     * Хэш состояния, от которого зависит загрузка Lua-источников:
+     * Хэш состояния, от которого зависит загрузка Lua-источников и баз данных:
      * включённые расширения (id/version), настройки (codeUrl/icon) и файлы .lua на диске.
      * Вычисляется без компиляции — только чтение БД и атрибутов файлов.
      */
     private suspend fun computeSignature(): String {
         val enabled = try {
             extensionRepository.getEnabledExtensions()
-                .filter { isNovelContentType(it.contentType) }
+                .filter { isSupportedExtensionContentType(it.contentType) }
         } catch (e: Exception) {
             Timber.e(e, "computeSignature: getEnabledExtensions failed")
             // Уникальная строка: сбой чтения БД не должен совпадать с lastSignature,
@@ -195,4 +240,14 @@ private fun SourceInterface.toCacheEntry(): SourceCacheEntry =
         baseUrl = baseUrl,
         language = (this as? SourceInterface.Catalog)?.language?.iso639_1,
         iconUrl = (this as? SourceInterface.Catalog)?.iconUrl,
+    )
+
+private fun DatabaseInterface.toDatabaseCacheEntry(): DatabaseCacheEntry =
+    DatabaseCacheEntry(
+        id = id,
+        name = name ?: "",
+        nameStrId = nameStrId.toString(),
+        baseUrl = baseUrl,
+        language = languageTag,
+        iconUrl = iconUrl,
     )

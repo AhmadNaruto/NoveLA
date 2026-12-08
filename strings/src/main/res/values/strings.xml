@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">NoveLA</string>
+    <string name="app_name">NoveLA Dev</string>
     <string name="title_library">Library</string>
     <string name="title_finder">Finder</string>
     <string name="title_extensions">Extensions</string>
@@ -733,7 +733,10 @@
     <string name="clear">Clear</string>
     <string name="no_extensions_available">No extensions available</string>
     <string name="local_extension_description">Local Lua extension</string>
+    <string name="bundled_database_description">Built-in Lua database</string>
     <string name="extension_author_local">Local</string>
+    <string name="extension_author_builtin">Built-in</string>
+    <string name="extension_type_database">Database</string>
 
     <!-- Errors — Lua / Extensions -->
     <string name="ext_failed_to_load">Failed to load extensions: %s</string>
@@ -742,6 +745,8 @@
     <string name="ext_failed_to_uninstall">Failed to uninstall extension</string>
     <string name="ext_failed_to_toggle">Failed to toggle extension</string>
     <string name="ext_only_novel_supported">Only novel extensions are supported</string>
+    <string name="ext_only_novel_and_database_supported">Only novel and database extensions are supported</string>
+    <string name="database_not_available">Database is not installed or enabled</string>
     <string name="lua_empty_error">Empty Lua file</string>
     <string name="lua_compile_error">Lua compilation error</string>
     <string name="lua_save_error">Failed to save Lua file</string>

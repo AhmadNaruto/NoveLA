@@ -1,12 +1,12 @@
 package my.noveldokusha.databaseexplorer.databaseBookInfo
 
-import androidx.compose.runtime.mutableIntStateOf
+import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collect
 import androidx.lifecycle.ViewModel
 import my.noveldokusha.core.appPreferences.TranslationSettingsResolver
 import my.noveldokusha.core.utils.StateExtra_String
@@ -32,8 +32,9 @@ interface DatabaseBookInfoStateBundle {
 
 @HiltViewModel
 class DatabaseBookInfoViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     stateHandle: SavedStateHandle,
-    scraper: Scraper,
+    private val scraper: Scraper,
     private val bookTranslationDao: BookTranslationDao,
     private val translationSettingsResolver: TranslationSettingsResolver,
 ) : ViewModel(), DatabaseBookInfoStateBundle {
@@ -41,15 +42,19 @@ class DatabaseBookInfoViewModel @Inject constructor(
     override var bookUrl: String by StateExtra_String(stateHandle)
     override var bookTitle: String by StateExtra_String(stateHandle)
 
-    val database = requireNotNull(scraper.getCompatibleDatabase(databaseUrlBase)) {
-        "No compatible database for base URL: $databaseUrlBase"
-    }
+    @Volatile
+    var resolvedDatabaseBaseUrl: String = databaseUrlBase
+        private set
+
+    private val databaseNameState = mutableStateOf(
+        scraper.getCompatibleDatabaseDisplay(databaseUrlBase)?.resolveName(context) ?: ""
+    )
 
     val translatedTitle = mutableStateOf<String?>(null)
     val translatedDescription = mutableStateOf<String?>(null)
 
     internal val state = DatabaseBookInfoState(
-        databaseNameStrId = mutableIntStateOf(database.nameStrId),
+        databaseName = databaseNameState,
         book = mutableStateOf(
             DatabaseInterface.BookData(
                 title = bookTitle,
@@ -68,6 +73,16 @@ class DatabaseBookInfoViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
+            scraper.awaitLoaded()
+            val database = scraper.getCompatibleDatabase(databaseUrlBase)
+                ?: scraper.getCompatibleDatabase(bookUrl)
+            if (database == null) {
+                Timber.w("No compatible database for base URL: $databaseUrlBase (bookUrl=$bookUrl)")
+                return@launch
+            }
+            resolvedDatabaseBaseUrl = database.baseUrl
+            databaseNameState.value = database.resolveName(context)
+
             database.getBookData(bookMetadata.url)
                 .onSuccess { bookData ->
                     state.book.value = bookData

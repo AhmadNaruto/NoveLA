@@ -15,7 +15,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import my.noveldokusha.core.AppCacheConfig
 import my.noveldokusha.core.ExtensionManager
+import my.noveldokusha.core.isDatabaseContentType
 import my.noveldokusha.core.isNovelContentType
+import my.noveldokusha.core.isSupportedExtensionContentType
 import my.noveldokusha.network.NetworkClient
 import my.noveldokusha.network.postRequest
 import okhttp3.MediaType.Companion.toMediaType
@@ -1052,6 +1054,22 @@ class LuaSourceLoader @Inject constructor(
     }
     private val vmLoadMutexes = ConcurrentHashMap<String, Mutex>()
     private val diskIdToSourceId = ConcurrentHashMap<String, String>()
+    private val seedMutex = Mutex()
+
+    data class LoadedLuaPlugins(
+        val sources: List<SourceInterface>,
+        val databases: List<DatabaseInterface>,
+    )
+
+    private sealed interface LoadedLuaPlugin {
+        val id: String
+        data class Source(val source: SourceInterface) : LoadedLuaPlugin {
+            override val id: String get() = source.id
+        }
+        data class Database(val database: DatabaseInterface) : LoadedLuaPlugin {
+            override val id: String get() = database.id
+        }
+    }
 
     private fun vmMutexFor(id: String): Mutex = vmLoadMutexes.computeIfAbsent(id) { Mutex() }
 
@@ -1114,10 +1132,93 @@ class LuaSourceLoader @Inject constructor(
             }
         }
 
-    suspend fun loadAllSources(): Result<List<SourceInterface>> = withContext(Dispatchers.IO) {
+    fun hasBundledDatabase(id: String): Boolean = BundledDatabases.findById(id) != null
+
+    suspend fun restoreBundledDatabase(id: String): Boolean = withContext(Dispatchers.IO) {
+        val spec = BundledDatabases.findById(id) ?: return@withContext false
+        val code = BundledDatabases.readAssetCode(context, spec) ?: return@withContext false
+        atomicWrite(luaFile(id), code.toByteArray(Charsets.UTF_8))
+        vmCache.remove(id)
+        Timber.d("Restored bundled database $id.lua")
+        true
+    }
+
+    suspend fun seedBundledDatabases() = withContext(Dispatchers.IO) {
+        seedMutex.withLock {
+            val existingById = try {
+                extensionRepository.getAllExtensions().associateBy { it.id }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "seedBundledDatabases: failed to read existing extensions")
+                return@withLock
+            }
+
+            for (spec in BundledDatabases.entries) {
+                try {
+                    val existing = existingById[spec.id]
+                    if (existing == null) {
+                        val code = BundledDatabases.readAssetCode(context, spec) ?: continue
+                        atomicWrite(luaFile(spec.id), code.toByteArray(Charsets.UTF_8))
+                        extensionRepository.installExtensionFromInfo(
+                            id = spec.id,
+                            name = spec.name,
+                            version = spec.version,
+                            language = spec.language,
+                            imageUrl = spec.iconUrl,
+                            codeUrl = null
+                        )
+                        extensionRepository.updateExtensionSettings(
+                            spec.id,
+                            bundledDatabaseSettingsJson(spec.version)
+                        )
+                        Timber.i("Seeded bundled database ${spec.id} v${spec.version}")
+                    } else if (existing.installed) {
+                        val settings = getExtensionSettingsMap(existing)
+                        val hasCodeUrl = !settings?.get("codeUrl")?.toString().isNullOrBlank()
+                        val isBundled = settings?.get("sourceType")?.toString() == "bundled"
+                        val userModified = settings?.get("userModified") == true
+                        val missingFile = !luaFile(spec.id).exists()
+                        val shouldUpgrade = isBundled && !userModified && !hasCodeUrl &&
+                            isVersionNewer(spec.version, existing.version)
+
+                        if ((missingFile && !hasCodeUrl) || shouldUpgrade) {
+                            val code = BundledDatabases.readAssetCode(context, spec) ?: continue
+                            atomicWrite(luaFile(spec.id), code.toByteArray(Charsets.UTF_8))
+                            vmCache.remove(spec.id)
+                            if (shouldUpgrade) {
+                                extensionRepository.installExtensionFromInfo(
+                                    id = spec.id,
+                                    name = spec.name,
+                                    version = spec.version,
+                                    language = spec.language,
+                                    imageUrl = spec.iconUrl,
+                                    codeUrl = null
+                                )
+                                extensionRepository.updateExtensionSettings(
+                                    spec.id,
+                                    bundledDatabaseSettingsJson(spec.version)
+                                )
+                            }
+                            Timber.i("Updated/healed bundled database ${spec.id} (upgrade=$shouldUpgrade)")
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.w(e, "seedBundledDatabases: failed for ${spec.id}")
+                }
+            }
+        }
+    }
+
+    suspend fun loadAllSources(): Result<List<SourceInterface>> =
+        loadAllPlugins().map { it.sources }
+
+    suspend fun loadAllPlugins(): Result<LoadedLuaPlugins> = withContext(Dispatchers.IO) {
         try {
             luaEngine.beginBytecodeCacheCycle()
-            val (sources, enabledDiskIds) = loadInstalledSourcesResult()
+            val (plugins, enabledDiskIds) = loadInstalledPluginsResult()
             if (enabledDiskIds != null) {
                 vmCache.snapshot().keys.forEach { cachedId ->
                     if (cachedId !in enabledDiskIds) vmCache.remove(cachedId)
@@ -1127,7 +1228,7 @@ class LuaSourceLoader @Inject constructor(
                 }
                 val activeSourceIds = buildSet {
                     addAll(enabledDiskIds)
-                    sources.forEach { add(it.id) }
+                    plugins.forEach { add(it.id) }
                 }
                 LuaCfOptionsRegistry.retainOnlySources(activeSourceIds)
                 PluginUARegistry.retainOnlySources(activeSourceIds)
@@ -1135,8 +1236,10 @@ class LuaSourceLoader @Inject constructor(
                 // при транзиентном сбое БД enabledDiskIds == null, чтобы не сбросить кэш.
                 luaEngine.pruneBytecodeCache()
             }
-            Timber.d("Loaded ${sources.size} Lua sources (active cached VMs: ${vmCache.size()})")
-            Result.success(sources)
+            val sources = plugins.filterIsInstance<LoadedLuaPlugin.Source>().map { it.source }
+            val databases = plugins.filterIsInstance<LoadedLuaPlugin.Database>().map { it.database }
+            Timber.d("Loaded ${sources.size} Lua sources and ${databases.size} Lua databases (active cached VMs: ${vmCache.size()})")
+            Result.success(LoadedLuaPlugins(sources = sources, databases = databases))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1308,26 +1411,31 @@ class LuaSourceLoader @Inject constructor(
         }
     }
 
-    private suspend fun loadInstalledSourcesResult(): Pair<List<SourceInterface>, Set<String>?> {
+    private suspend fun loadInstalledPluginsResult(): Pair<List<LoadedLuaPlugin>, Set<String>?> {
         val enabled = try {
             extensionRepository.getEnabledExtensions()
-                .filter { isNovelContentType(it.contentType) }
+                .filter { isSupportedExtensionContentType(it.contentType) }
         } catch (e: Exception) {
             Timber.e(e, "getEnabledExtensions failed")
-            return emptyList<SourceInterface>() to null
+            return emptyList<LoadedLuaPlugin>() to null
         }
         val enabledIds = enabled.mapTo(mutableSetOf()) { it.id }
-        val sources = coroutineScope {
+        val plugins = coroutineScope {
             enabled.map { ext ->
                 async(Dispatchers.IO.limitedParallelism(4)) {
                     try {
-                        val iconUrl = extractIconUrl(ext)
+                        val iconUrl = extractIconUrl(ext) ?: ext.iconUrl
                         loadFromDisk(ext.id, iconUrl) ?: run {
                             val codeUrl = extractCodeUrl(ext)
-                            if (codeUrl != null && downloadAndCacheScript(ext.id, codeUrl))
+                            val recovered = when {
+                                codeUrl != null -> downloadAndCacheScript(ext.id, codeUrl)
+                                hasBundledDatabase(ext.id) -> restoreBundledDatabase(ext.id)
+                                else -> false
+                            }
+                            if (recovered) {
                                 loadFromDisk(ext.id, iconUrl)
-                            else {
-                                Timber.w("Cannot load ${ext.id}: no .lua and no codeUrl")
+                            } else {
+                                Timber.w("Cannot load ${ext.id}: no .lua and no recovery source")
                                 null
                             }
                         }
@@ -1338,10 +1446,10 @@ class LuaSourceLoader @Inject constructor(
                 }
             }.awaitAll().filterNotNull()
         }
-        return sources to enabledIds
+        return plugins to enabledIds
     }
 
-    private suspend fun loadFromDisk(id: String, iconUrl: String? = null): SourceInterface? {
+    private suspend fun loadFromDisk(id: String, iconUrl: String? = null): LoadedLuaPlugin? {
         val file = luaFile(id)
         if (!file.exists()) return null
         val loaded = try {
@@ -1357,21 +1465,31 @@ class LuaSourceLoader @Inject constructor(
                 override suspend fun <T> withScript(block: suspend (LuaValue) -> T): T =
                     withCachedVm(id, block)
             }
-            val adapter = createLuaSourceAdapter(context, loaded.script, luaEngine, iconUrl, id, scriptLease = lease)
-            if (!isNovelContentType(adapter.contentType)) {
-                Timber.d("Skipped non-novel Lua source [$id] (${adapter.contentType})")
-                runCatching { loaded.globals.close() }
-                unloadSource(id)
-                LuaCfOptionsRegistry.unregisterSource(adapter.id)
-                PluginUARegistry.unregister(adapter.id)
-                return null
+            val contentType = LuaPluginRuntime.readContentTypeFrom(loaded.script)
+            val plugin: LoadedLuaPlugin? = when {
+                isDatabaseContentType(contentType) -> {
+                    val adapter = createLuaDatabaseAdapter(context, loaded.script, luaEngine, iconUrl, id, scriptLease = lease)
+                    diskIdToSourceId[id] = adapter.id
+                    LoadedLuaPlugin.Database(adapter)
+                }
+                isNovelContentType(contentType) -> {
+                    val adapter = createLuaSourceAdapter(context, loaded.script, luaEngine, iconUrl, id, scriptLease = lease)
+                    diskIdToSourceId[id] = adapter.id
+                    LoadedLuaPlugin.Source(adapter)
+                }
+                else -> {
+                    Timber.d("Skipped unsupported Lua plugin [$id] ($contentType)")
+                    unloadSource(id)
+                    null
+                }
             }
-            diskIdToSourceId[id] = adapter.id
             // Закрываем временную VM сразу после извлечения метаданных: реальные вызовы
             // лениво открывают и кэшируют VM по требованию через scriptLease/withCachedVm.
             runCatching { loaded.globals.close() }
-            Timber.d("Loaded metadata from disk (lazy VM): $id")
-            adapter
+            if (plugin != null) {
+                Timber.d("Loaded metadata from disk (lazy VM): $id ($contentType)")
+            }
+            plugin
         } catch (e: CancellationException) {
             runCatching { loaded.globals.close() }
             throw e
@@ -1380,6 +1498,25 @@ class LuaSourceLoader @Inject constructor(
             Timber.e(e, "Init error for $id")
             null
         }
+    }
+
+    private fun bundledDatabaseSettingsJson(version: String): String =
+        mapOf(
+            "sourceType" to "bundled",
+            "content_type" to "database",
+            "bundledVersion" to version,
+        ).toJsonString()
+
+    private fun isVersionNewer(candidate: String, current: String): Boolean {
+        val a = candidate.split(".").map { it.toIntOrNull() ?: 0 }
+        val b = current.split(".").map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val av = a.getOrElse(i) { 0 }
+            val bv = b.getOrElse(i) { 0 }
+            if (av > bv) return true
+            if (av < bv) return false
+        }
+        return false
     }
 
     private suspend fun getExtensionSettingsMap(ext: my.noveldokusha.core.Extension): Map<String, Any>? {

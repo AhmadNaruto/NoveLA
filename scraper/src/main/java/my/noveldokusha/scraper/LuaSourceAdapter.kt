@@ -3,14 +3,9 @@ package my.noveldokusha.scraper
 import android.content.Context
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import my.noveldokusha.core.LanguageCode
 import my.noveldokusha.core.PagedList
 import my.noveldokusha.core.Response
-import my.noveldokusha.network.interceptors.PluginUARegistry
 import my.noveldokusha.scraper.configs.SourceMetadata
 import my.noveldokusha.scraper.domain.BookResult
 import my.noveldokusha.scraper.domain.ChapterResult
@@ -81,164 +76,44 @@ open class LuaSourceAdapter(
     private val scriptLease: LuaScriptLease? = null
 ) : SourceInterface.Catalog {
 
-    // LuaJ Globals and runtime execution states (stacks) are not thread-safe.
-    // Concurrent calls from multiple coroutines on Dispatchers.IO to the same luaScript
-    // can corrupt the VM execution state and trigger random JVM crashes.
-    // This mutex serializes all calls to the shared Lua state per source.
-    protected val mutex = Mutex()
+    private val runtime = LuaPluginRuntime(
+        luaScript = luaScript,
+        luaEngine = luaEngine,
+        iconUrlFromYaml = iconUrlFromYaml,
+        fileName = fileName,
+        scriptLease = scriptLease,
+    )
 
-    // Retains luaScript directly only for ad-hoc/unit-test instances without an LRU VM lease.
-    private val directScript: LuaValue? = if (scriptLease == null) luaScript else null
     private val hasParsePage: Boolean = try { !luaScript.get("parsePage").isnil() } catch (_: Exception) { false }
 
-    // Метаданные читаем из Lua один раз при создании
-    private val metadata: SourceMetadata = extractMetadataFrom(luaScript)
-
-    override val id: String      = metadata.id
+    override val id: String      = runtime.id
     override val nameStrId: Int  = 0
-    override val name: String    = metadata.name.ifEmpty { "Unknown" }
-    override val baseUrl: String = metadata.url.ifEmpty {
-        try { luaScript.get("baseUrl").optjstring("") } catch (_: Exception) { "" }
-    }
+    override val name: String    = runtime.name
+    override val baseUrl: String = runtime.baseUrl
     override val catalogUrl: String = baseUrl
-    override val charset: String = metadata.charset ?: "UTF-8"
-    override val contentType: String get() = metadata.contentType
+    override val charset: String = runtime.charset
+    override val contentType: String get() = runtime.contentType
 
     // Готовый Referer для картинок (коверов) — глобал referer из скрипта.
     // "" = не указано → авто-рефер от URL картинки.
-    override val referer: String = readRefererFrom(luaScript)
+    override val referer: String = runtime.referer
 
-    override val language: LanguageCode? = when (metadata.language.lowercase().trim()) {
-        "mtl", "multi" -> LanguageCode.MTL
-        else -> LanguageCode.entries.find { it.iso639_1.equals(metadata.language, ignoreCase = true) }
-            ?: LanguageCode.ENGLISH
-    }
-
-    override val languageTag: String? = metadata.language.takeIf { it.isNotBlank() }
+    override val language: LanguageCode? = runtime.language
+    override val languageTag: String? = runtime.languageTag
     override val iconResId: Int? = null
-
-    override val iconUrl: String? = iconUrlFromYaml
-        ?: metadata.icon.takeIf { it.isNotEmpty() }?.let { icon ->
-            if (icon.startsWith("http")) icon
-            else "${baseUrl.trimEnd('/')}/$icon"
-        }
+    override val iconUrl: String? = runtime.iconUrl
 
     init {
-        validateLuaScript(luaScript)
-        registerCfOptions(luaScript)
-        registerUAPreset(luaScript)
-    }
-
-    private fun registerCfOptions(script: LuaValue) {
-        if (baseUrl.isEmpty()) return
-        val cfTable = try { script.get("cf_options") } catch (_: Exception) { return }
-        if (cfTable.isnil() || !cfTable.istable()) return
-        val t = cfTable.checktable()
-
-        val whitelist = t.get("whitelist").optboolean(false)
-
-        val ignoreMarkers = mutableSetOf<String>()
-        val markersTable = t.get("ignore_markers").opttable(null)
-        if (markersTable != null) {
-            for (i in 1..markersTable.length()) {
-                val m = markersTable.get(LuaValue.valueOf(i)).optjstring(null)
-                if (!m.isNullOrBlank()) ignoreMarkers.add(m)
-            }
-        }
-
-        val triggerMarkers = mutableSetOf<String>()
-        val triggerTable = t.get("trigger_markers").opttable(null)
-        if (triggerTable != null) {
-            for (i in 1..triggerTable.length()) {
-                val m = triggerTable.get(LuaValue.valueOf(i)).optjstring(null)
-                if (!m.isNullOrBlank()) triggerMarkers.add(m)
-            }
-        }
-
-        val host = try {
-            java.net.URI(baseUrl).host ?: return
-        } catch (_: Exception) { return }
-
-        my.noveldokusha.network.interceptors.LuaCfOptionsRegistry.register(
-            host,
-            my.noveldokusha.network.interceptors.CfDomainOptions(
-                whitelist = whitelist,
-                ignoreMarkers = ignoreMarkers,
-                triggerMarkers = triggerMarkers
-            ),
-            sourceId = id
-        )
-    }
-
-    private fun registerUAPreset(script: LuaValue) {
-        val fn = try { script.get("getUserAgentPreset") } catch (_: Exception) { Timber.w("registerUAPreset: get failed id=$id"); return }
-        if (fn.isnil()) { Timber.w("registerUAPreset: isnil id=$id"); return }
-        val presetName = fn.call().optjstring(null) ?: run { Timber.w("registerUAPreset: call returned null id=$id"); return }
-        if (presetName.isBlank()) { Timber.w("registerUAPreset: blank preset id=$id"); return }
-        PluginUARegistry.register(id, presetName)
-        if (baseUrl.isNotEmpty()) {
-            try {
-                val host = java.net.URI(baseUrl).host
-                if (host != null) PluginUARegistry.registerHost(host, presetName, sourceId = id)
-            } catch (_: Exception) {}
-        }
-        Timber.i("registerUAPreset: registered id=$id host=$baseUrl presetName=$presetName")
-    }
-
-    protected suspend fun <T> withSourceContext(block: suspend () -> T): T {
-        luaEngine.currentSourceId.set(id)
-        try { return block() } finally { luaEngine.currentSourceId.set(null) }
+        runtime.validateRequiredFunctions(luaScript, requiredLuaFunctions(), "LuaSourceAdapter")
+        runtime.registerNetworkOverrides(luaScript)
     }
 
     protected suspend fun <T> withLuaScript(block: suspend (LuaValue) -> T): T =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                withSourceContext {
-                    val lease = scriptLease
-                    if (lease != null) {
-                        lease.withScript(block)
-                    } else {
-                        block(requireNotNull(directScript))
-                    }
-                }
-            }
-        }
+        runtime.withLuaScript(block)
 
     // ── Метаданные ────────────────────────────────────────────────────────────
 
-    // Чтение глобальной метки типа книги из Lua-скрипта плагина.
-    // "" = не указано/новелла; валидация на границе чтения.
-    private fun readContentTypeFrom(script: LuaValue): String {
-        val raw = try { script.get("content_type").optjstring("") } catch (_: Exception) { "" }
-        return raw.lowercase().takeIf { it == "manga" || it == "novel" || it == "video" } ?: ""
-    }
-
-    // Чтение глобального Referer для картинок (коверов) из Lua-скрипта плагина.
-    // "" = не указано; валидация на границе чтения.
-    private fun readRefererFrom(script: LuaValue): String {
-        val raw = try { script.get("referer").optjstring("") } catch (_: Exception) { "" }
-        return raw.trim()
-    }
-
-    private fun extractMetadataFrom(script: LuaValue): SourceMetadata {
-        fun s(key: String, def: String = "") = try {
-            script.get(key).optjstring(def)
-        } catch (_: Exception) { def }
-
-        return SourceMetadata(
-            id          = s("id", fileName?.let { "lua_${it}" } ?: "lua_unknown"),
-            name        = s("name", "Unknown Source"),
-            version     = s("version", "1.0.0"),
-            description = s("description"),
-            url         = s("baseUrl"),
-            icon        = s("icon"),
-            language    = s("language", "en"),
-            charset     = s("charset").takeIf { it.isNotBlank() },
-            contentType = readContentTypeFrom(script)
-        )
-    }
-
-    internal fun extractMetadata(): SourceMetadata = metadata
+    internal fun extractMetadata(): SourceMetadata = runtime.metadata
 
     internal fun requiredLuaFunctions(): List<String> {
         val required = mutableListOf(
@@ -249,31 +124,10 @@ open class LuaSourceAdapter(
         return required
     }
 
-    private fun validateLuaScript(script: LuaValue) {
-        requiredLuaFunctions().forEach { fn ->
-            if (script.get(fn).isnil())
-                Timber.w("LuaSourceAdapter [${metadata.id}]: missing '$fn'")
-        }
-    }
+    protected fun checkShowError(): Response.Error? = runtime.checkShowError()
 
-    protected fun checkShowError(): Response.Error? {
-        val triple = luaEngine.getPendingShowError() ?: return null
-        val (title, message, authUrl) = triple
-        return Response.Error(
-            message = message,
-            exception = PluginShowErrorException(title, message, authUrl),
-            pluginErrorTitle = title,
-            pluginErrorMessage = message,
-            pluginAuthUrl = authUrl
-        )
-    }
-
-    protected fun luaErrorResponse(fnName: String, e: Exception): Response.Error {
-        if (e is CancellationException) throw e
-        Timber.e(e, "Lua $fnName [${metadata.id}]")
-        val msg = e.message?.takeIf { it.isNotBlank() } ?: "Unknown Lua error"
-        return Response.Error("[${metadata.id}] $fnName: $msg", e)
-    }
+    protected fun luaErrorResponse(fnName: String, e: Exception): Response.Error =
+        runtime.luaErrorResponse(fnName, e)
 
     // ── SourceInterface.Catalog ───────────────────────────────────────────────
 
@@ -445,7 +299,7 @@ open class LuaSourceAdapter(
     override suspend fun getChapterText(html: String, url: String): String? =
         withLuaScript { script ->
             luaEngine.resetShowError()
-            Timber.d("LuaSourceAdapter: getChapterText [${metadata.id}] url='$url'")
+            Timber.d("LuaSourceAdapter: getChapterText [$id] url='$url'")
             try {
                 val result = script.get("getChapterText").call(
                     LuaValue.valueOf(html),
@@ -463,9 +317,9 @@ open class LuaSourceAdapter(
                 luaEngine.getPendingShowError()?.let { (title, message, authUrl) ->
                     throw PluginShowErrorException(title, message, authUrl)
                 }
-                Timber.e(e, "Lua getChapterText [${metadata.id}] url=$url")
+                Timber.e(e, "Lua getChapterText [$id] url=$url")
                 val msg = e.message?.takeIf { it.isNotBlank() } ?: "Unknown Lua error"
-                throw IllegalStateException("[${metadata.id}] getChapterText: $msg", e)
+                throw IllegalStateException("[$id] getChapterText: $msg", e)
             }
         }
 
@@ -522,40 +376,11 @@ open class LuaSourceAdapter(
     // ── Конвертация Lua → Kotlin ──────────────────────────────────────────────
 
     // protected — доступен подклассам FilterableCatalog
-    protected fun convertLuaResultToPagedList(luaResult: LuaValue): Response<PagedList<BookResult>> {
-        if (!luaResult.istable()) return Response.Success(PagedList(listOf(), 0, true))
-        return try {
-            val table = luaResult.checktable()
-            val itemsTable = table.get("items").opttable(null)
-            val items = if (itemsTable != null) {
-                convertCatalogItemsTable(itemsTable)
-            } else {
-                emptyList()
-            }
-            val hasNext = table.get("hasNext").optboolean(false)
-            Response.Success(PagedList(items, 0, !hasNext))
-        } catch (e: Exception) {
-            Timber.e(e, "convertLuaResultToPagedList failed")
-            Response.Error(e.message ?: "Conversion error", e)
-        }
-    }
+    protected fun convertLuaResultToPagedList(luaResult: LuaValue): Response<PagedList<BookResult>> =
+        runtime.convertLuaResultToPagedList(luaResult, index = 0, includeDescription = false)
 
-    internal fun convertLuaTableToBookResult(table: LuaTable) = BookResult(
-        title         = table.get("title").optjstring(""),
-        url           = table.get("url").optjstring(""),
-        coverImageUrl = table.get("cover").optjstring(""),
-        // rating: string | number | nil. Числа (например 4.6) конвертируются в строку.
-        rating        = table.get("rating").let { v ->
-            when {
-                v.isnil() -> null
-                v.isstring() || v.isnumber() -> v.tojstring().takeIf { it.isNotBlank() }
-                else -> null
-            }
-        },
-        // МОСТ: contentType — свойство источника (глобальная метка скрипта),
-        // а не поле таблицы книги. Используется кэшированное значение из SourceMetadata.
-        contentType   = contentType
-    )
+    internal fun convertLuaTableToBookResult(table: LuaTable) =
+        runtime.convertBookTable(table, includeDescription = false)
 
     private fun convertChapterListTable(table: LuaTable): List<ChapterResult> {
         val flat = Globals.extractTableRows(table, CHAPTER_KEYS, CHAPTER_MODES)
@@ -583,33 +408,6 @@ open class LuaSourceAdapter(
         return chapters
     }
 
-    private fun convertCatalogItemsTable(table: LuaTable): List<BookResult> {
-        val flat = Globals.extractTableRows(table, BOOK_KEYS, BOOK_MODES)
-        if (flat != null) {
-            val count = flat.size / BOOK_KEYS.size
-            val items = ArrayList<BookResult>(count)
-            var idx = 0
-            for (i in 0 until count) {
-                items.add(
-                    BookResult(
-                        title = flat[idx++] ?: "",
-                        url = flat[idx++] ?: "",
-                        coverImageUrl = flat[idx++] ?: "",
-                        rating = flat[idx++]?.takeIf { it.isNotBlank() },
-                        contentType = contentType,
-                    )
-                )
-            }
-            return items
-        }
-        val items = mutableListOf<BookResult>()
-        for (i in 1..table.length()) {
-            val item = table.get(i)
-            if (item.istable()) items.add(convertLuaTableToBookResult(item.checktable()))
-        }
-        return items
-    }
-
     private fun convertLuaTableToChapterResult(table: LuaTable) = ChapterResult(
         title  = table.get("title").optjstring(""),
         url    = table.get("url").optjstring(""),
@@ -624,13 +422,6 @@ private val CHAPTER_MODES = intArrayOf(
     Globals.EXTRACT_MODE_OPT_STRING,
     Globals.EXTRACT_MODE_OPT_STRING,
     Globals.EXTRACT_MODE_LONG_NUM,
-)
-private val BOOK_KEYS = arrayOf("title", "url", "cover", "rating")
-private val BOOK_MODES = intArrayOf(
-    Globals.EXTRACT_MODE_OPT_STRING,
-    Globals.EXTRACT_MODE_OPT_STRING,
-    Globals.EXTRACT_MODE_OPT_STRING,
-    Globals.EXTRACT_MODE_STR_OR_NUM,
 )
 
 // ── Подклассы ─────────────────────────────────────────────────────────────────

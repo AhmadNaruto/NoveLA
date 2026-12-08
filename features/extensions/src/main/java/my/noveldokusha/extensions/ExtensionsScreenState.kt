@@ -38,6 +38,7 @@ data class ExtensionInfo(
     val isInstalling: Boolean = false,
     val isUpdateAvailable: Boolean = false,
     val isLocal: Boolean = false,
+    val isBundled: Boolean = false,
     val contentType: String = ""
 )
 

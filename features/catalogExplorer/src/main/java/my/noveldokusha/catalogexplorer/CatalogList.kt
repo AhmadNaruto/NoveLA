@@ -70,45 +70,51 @@ internal fun CatalogList(
         contentPadding = PaddingValues(bottom = 300.dp),
         modifier = Modifier.padding(paddingValues = innerPadding)
     ) {
-        item {
-            Text(
-                text = stringResource(id = R.string.database),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 8.dp),
-            )
-        }
+        if (databasesList.isNotEmpty()) {
+            item {
+                Text(
+                    text = stringResource(id = R.string.database),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 8.dp),
+                )
+            }
 
-        items(
-            items = databasesList,
-            key = { it.baseUrl }
-        ) {
-            SlimListItem(
-                onClick = { onDatabaseClick(it) },
-                headlineContent = {
-                    Text(
-                        text = stringResource(id = it.nameStrId),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                },
-                supportingContent = {
-                    Text(
-                        text = stringResource(R.string.english),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                },
-                leadingContent = {
-                    ImageView(
-                        imageModel = it.iconUrl,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(4.dp)),
-                        error = CoreUiR.drawable.default_icon
-                    )
-                }
-            )
+            items(
+                items = databasesList,
+                key = { it.baseUrl.ifBlank { it.id } }
+            ) {
+                SlimListItem(
+                    onClick = { onDatabaseClick(it) },
+                    headlineContent = {
+                        Text(
+                            text = it.displayName(),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    },
+                    supportingContent = {
+                        val langLabel = it.languageTag
+                            ?.takeIf { tag -> tag.isNotBlank() }
+                            ?.let { tag -> getLanguageDisplayName(tag) }
+                            ?: stringResource(R.string.english)
+                        Text(
+                            text = langLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    },
+                    leadingContent = {
+                        ImageView(
+                            imageModel = it.iconUrl.takeIf { url -> url.isNotBlank() },
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            error = CoreUiR.drawable.default_icon
+                        )
+                    }
+                )
+            }
         }
 
         item {

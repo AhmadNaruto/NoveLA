@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">NoveLA</string>
+    <string name="app_name">NoveLA Dev</string>
     <string name="title_library">Perpustakaan</string>
     <string name="title_finder">Pencari</string>
     <string name="title_extensions">Ekstensi</string>
@@ -674,6 +674,9 @@
     <string name="clear">Hapus</string>
     <string name="no_extensions_available">Tidak ada ekstensi tersedia</string>
     <string name="local_extension_description">Ekstensi Lua lokal</string>
+    <string name="bundled_database_description">Database Lua bawaan</string>
+    <string name="extension_author_builtin">Bawaan</string>
+    <string name="extension_type_database">Database</string>
     <string name="extension_author_local">Lokal</string>
     <string name="ext_failed_to_load">Gagal memuat ekstensi: %s</string>
     <string name="ext_failed_to_download">Gagal mengunduh skrip untuk %s</string>
@@ -681,6 +684,8 @@
     <string name="ext_failed_to_uninstall">Gagal mencopot ekstensi</string>
     <string name="ext_failed_to_toggle">Gagal mengaktifkan ekstensi</string>
     <string name="ext_only_novel_supported">Hanya ekstensi novel yang didukung</string>
+    <string name="ext_only_novel_and_database_supported">Hanya ekstensi novel dan database yang didukung</string>
+    <string name="database_not_available">Database tidak terpasang atau tidak diaktifkan</string>
     <string name="lua_empty_error">Berkas Lua kosong</string>
     <string name="lua_compile_error">Galat kompilasi Lua</string>
     <string name="lua_save_error">Gagal menyimpan berkas Lua</string>

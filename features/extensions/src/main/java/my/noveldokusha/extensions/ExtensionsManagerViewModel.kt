@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import my.noveldokusha.core.ExtensionManager
-import my.noveldokusha.core.isNovelContentType
+import my.noveldokusha.core.isSupportedExtensionContentType
 import my.noveldokusha.core.utils.parseJsonObjectMap
 import my.noveldokusha.core.utils.parseYamlMap
 import my.noveldokusha.core.utils.toJsonString
@@ -81,7 +81,7 @@ class ExtensionsManagerViewModel @Inject constructor(
         // Реактивно синхронизируем список установленных расширений
         viewModelScope.launch {
             extensionManager.getInstalledExtensionsFlow().collectLatest { extensions ->
-                _state.update { it.copy(extensions = extensions.filter { ext -> isNovelContentType(ext.contentType) }) }
+                _state.update { it.copy(extensions = extensions.filter { ext -> isSupportedExtensionContentType(ext.contentType) }) }
                 updateAvailableExtensionsStatus()
             }
         }
@@ -163,9 +163,9 @@ class ExtensionsManagerViewModel @Inject constructor(
                 }
 
                 @Suppress("UNCHECKED_CAST")
-                val languages = repoIndex["languages"] as Map<String, Map<String, Any>>
+                val languages = (repoIndex["languages"] as? Map<String, Map<String, Any>>).orEmpty()
                 val fetchSemaphore = Semaphore(6)
-                val allExt = coroutineScope {
+                val langExt = coroutineScope {
                     languages.entries.map { (langCode, langInfo) ->
                         async {
                             fetchSemaphore.withPermit {
@@ -186,31 +186,13 @@ class ExtensionsManagerViewModel @Inject constructor(
                                     }
 
                                     @Suppress("UNCHECKED_CAST")
-                                    val sources = langData["sources"] as List<Map<String, Any>>
+                                    val sources = (langData["sources"] as? List<Map<String, Any>>).orEmpty()
                                     sources.forEach { src ->
-                                        val contentType = (src["content_type"] as? String).orEmpty()
-                                        if (!isNovelContentType(contentType)) return@forEach
-                                        val id = src["id"] as String
-                                        val installedVer = getInstalledVersion(id)
-                                        val remoteVer = src["version"] as? String ?: "1.0.0"
-                                        Timber.d("Processing extension: $id, installed: $installedVer, remote: $remoteVer")
-                                        list.add(
-                                            ExtensionInfo(
-                                                id               = id,
-                                                name             = src["name"] as? String ?: "Unknown",
-                                                description      = src.get("description") as? String ?: "",
-                                                author           = src.get("author") as? String ?: "",
-                                                version          = installedVer ?: remoteVer,
-                                                remoteVersion    = remoteVer,
-                                                codeUrl          = src["url"] as String,
-                                                iconUrl          = (src["icon"] as? String).orEmpty(),
-                                                language         = langCode,
-                                                isInstalled      = installedVer != null,
-                                                isEnabled        = isEnabled(id),
-                                                isUpdateAvailable = isUpdateAvailable(remoteVer, installedVer),
-                                                contentType      = contentType
-                                            )
-                                        )
+                                        parseRemoteExtensionEntry(
+                                            src = src,
+                                            defaultLanguage = langCode,
+                                            defaultContentType = "",
+                                        )?.let(list::add)
                                     }
                                 } catch (e: CancellationException) {
                                     throw e
@@ -221,6 +203,26 @@ class ExtensionsManagerViewModel @Inject constructor(
                             }
                         }
                     }.awaitAll().flatten()
+                }
+
+                @Suppress("UNCHECKED_CAST")
+                val topLevelDatabases = (repoIndex["databases"] as? List<Map<String, Any>>).orEmpty()
+                    .mapNotNull { db ->
+                        parseRemoteExtensionEntry(
+                            src = db,
+                            defaultLanguage = "en",
+                            defaultContentType = "database",
+                        )
+                    }
+
+                val seenIds = HashSet<String>(langExt.size + topLevelDatabases.size)
+                val allExt = buildList {
+                    for (ext in langExt) {
+                        if (seenIds.add(ext.id)) add(ext)
+                    }
+                    for (db in topLevelDatabases) {
+                        if (seenIds.add(db.id)) add(db)
+                    }
                 }
 
                 cachedAvailableExtensions = allExt
@@ -277,7 +279,7 @@ class ExtensionsManagerViewModel @Inject constructor(
             if (cachedEntries.isEmpty()) return@withContext null
 
             val list = cachedEntries
-                .filter { isNovelContentType(it.contentType) }
+                .filter { isSupportedExtensionContentType(it.contentType) }
                 .map { cached ->
                 ExtensionInfo(
                     id = cached.id,
@@ -496,8 +498,8 @@ class ExtensionsManagerViewModel @Inject constructor(
             val language = luaField(finalCode, "language", "en")
             val icon = luaField(finalCode, "icon")
             val contentType = luaField(finalCode, "content_type", "novel")
-            if (!isNovelContentType(contentType)) {
-                _state.update { it.copy(error = context.getString(my.noveldokusha.strings.R.string.ext_only_novel_supported)) }
+            if (!isSupportedExtensionContentType(contentType)) {
+                _state.update { it.copy(error = context.getString(my.noveldokusha.strings.R.string.ext_only_novel_and_database_supported)) }
                 return@withLock
             }
 
@@ -585,8 +587,8 @@ class ExtensionsManagerViewModel @Inject constructor(
             return@launch
         }
         val newContentType = luaField(code, "content_type", "novel")
-        if (!isNovelContentType(newContentType)) {
-            _state.update { it.copy(luaEditorError = context.getString(my.noveldokusha.strings.R.string.ext_only_novel_supported)) }
+        if (!isSupportedExtensionContentType(newContentType)) {
+            _state.update { it.copy(luaEditorError = context.getString(my.noveldokusha.strings.R.string.ext_only_novel_and_database_supported)) }
             return@launch
         }
         if (!luaSourceLoader.saveScript(id, code)) {
@@ -599,7 +601,10 @@ class ExtensionsManagerViewModel @Inject constructor(
         val newVersion = luaField(code, "version", "1.0.0")
         val newLanguage = luaField(code, "language", "en")
         val newIcon = luaField(code, "icon")
-        val oldCodeUrl = getCodeUrl(id)
+        val existingSettings = settingsMap(id)
+        val oldCodeUrl = existingSettings?.get("codeUrl")?.toString()
+        val oldSourceType = existingSettings?.get("sourceType")?.toString()
+        val oldBundledVersion = existingSettings?.get("bundledVersion")?.toString()
 
         extensionManager.installExtensionFromInfo(
             id = id,
@@ -611,7 +616,10 @@ class ExtensionsManagerViewModel @Inject constructor(
         )
         val settingsJson = buildJsonObject {
             if (!oldCodeUrl.isNullOrBlank()) put("codeUrl", oldCodeUrl)
+            if (!oldSourceType.isNullOrBlank()) put("sourceType", oldSourceType)
+            if (!oldBundledVersion.isNullOrBlank()) put("bundledVersion", oldBundledVersion)
             put("content_type", newContentType)
+            put("userModified", true)
         }.toString()
         extensionManager.updateExtensionSettings(id, settingsJson)
         luaSourceProvider.reload()
@@ -621,7 +629,21 @@ class ExtensionsManagerViewModel @Inject constructor(
     fun resetLuaExtension(extensionId: String) = viewModelScope.launch {
         localMutex.withLock {
             val codeUrl = getCodeUrl(extensionId)
+            val isBundled = luaSourceLoader.hasBundledDatabase(extensionId)
             if (codeUrl.isNullOrBlank()) {
+                if (isBundled) {
+                    if (!luaSourceLoader.restoreBundledDatabase(extensionId)) {
+                        _state.update { it.copy(error = context.getString(my.noveldokusha.strings.R.string.lua_restore_error)) }
+                        return@withLock
+                    }
+                    val restoredSettings = buildJsonObject {
+                        put("sourceType", "bundled")
+                        put("content_type", "database")
+                    }.toString()
+                    extensionManager.updateExtensionSettings(extensionId, restoredSettings)
+                    luaSourceProvider.reload()
+                    return@withLock
+                }
                 luaSourceLoader.removeScript(extensionId)
                 if (isLocalExtension(extensionId)) {
                     extensionManager.uninstallExtension(extensionId)
@@ -632,6 +654,10 @@ class ExtensionsManagerViewModel @Inject constructor(
 
             luaSourceLoader.removeScript(extensionId)
             if (!luaSourceLoader.downloadAndCacheScript(extensionId, codeUrl)) {
+                if (isBundled && luaSourceLoader.restoreBundledDatabase(extensionId)) {
+                    luaSourceProvider.reload()
+                    return@withLock
+                }
                 _state.update { it.copy(error = context.getString(my.noveldokusha.strings.R.string.lua_restore_error)) }
                 return@withLock
             }
@@ -787,6 +813,36 @@ class ExtensionsManagerViewModel @Inject constructor(
     }
 
     // ── Вспомогательные ──────────────────────────────────────────────────────
+
+    private fun parseRemoteExtensionEntry(
+        src: Map<String, Any>,
+        defaultLanguage: String,
+        defaultContentType: String,
+    ): ExtensionInfo? {
+        val contentType = (src["content_type"] as? String).orEmpty().ifBlank { defaultContentType }
+        if (!isSupportedExtensionContentType(contentType)) return null
+        val id = src["id"] as? String ?: return null
+        val codeUrl = src["url"] as? String ?: return null
+        val installedVer = getInstalledVersion(id)
+        val remoteVer = src["version"] as? String ?: "1.0.0"
+        val language = (src["language"] as? String)?.takeIf { it.isNotBlank() } ?: defaultLanguage
+        Timber.d("Processing extension: $id, installed: $installedVer, remote: $remoteVer")
+        return ExtensionInfo(
+            id                = id,
+            name              = src["name"] as? String ?: "Unknown",
+            description       = src["description"] as? String ?: "",
+            author            = src["author"] as? String ?: "",
+            version           = installedVer ?: remoteVer,
+            remoteVersion     = remoteVer,
+            codeUrl           = codeUrl,
+            iconUrl           = (src["icon"] as? String).orEmpty(),
+            language          = language,
+            isInstalled       = installedVer != null,
+            isEnabled         = isEnabled(id),
+            isUpdateAvailable = isUpdateAvailable(remoteVer, installedVer),
+            contentType       = contentType,
+        )
+    }
 
     private fun updateAvailableExtensionsStatus() {
         _state.update { state ->

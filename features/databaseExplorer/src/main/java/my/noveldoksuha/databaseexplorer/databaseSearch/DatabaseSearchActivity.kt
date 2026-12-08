@@ -83,7 +83,7 @@ class DatabaseSearchActivity : BaseActivity() {
 
     private fun openBookInfoPage(book: BookMetadata) = DatabaseBookInfoActivity.IntentData(
         ctx = this,
-        databaseUrlBase = viewModel.extras.databaseBaseUrl,
+        databaseUrlBase = viewModel.activeDatabaseBaseUrl,
         bookMetadata = book
     ).let(::startActivity)
 }

@@ -5,6 +5,6 @@ import androidx.compose.runtime.State
 import my.noveldokusha.scraper.DatabaseInterface
 
 internal data class DatabaseBookInfoState(
-    val databaseNameStrId: State<Int>,
+    val databaseName: State<String>,
     val book: MutableState<DatabaseInterface.BookData>,
 )

@@ -18,3 +18,9 @@ import androidx.compose.ui.res.stringResource
 fun SourceInterface.displayName(): String {
     return name ?: if (nameStrId != 0) stringResource(nameStrId) else id
 }
+
+@Composable
+fun DatabaseInterface.displayName(): String {
+    return name?.takeIf { it.isNotBlank() }
+        ?: if (nameStrId != 0) stringResource(nameStrId) else id
+}

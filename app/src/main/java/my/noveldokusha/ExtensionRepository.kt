@@ -115,13 +115,12 @@ class ExtensionRepository @Inject constructor(
     // ── Mappers ───────────────────────────────────────────────────────────────
 
     private fun my.noveldokusha.feature.local_database.tables.Extension.toCoreExtension(): Extension {
-        val contentType = try {
+        val settingsMap = try {
             val settings = this.settings
             if (settings.isNotBlank() && settings.startsWith("{")) {
-                val map = parseJsonObjectMap(settings)
-                map?.get("content_type")?.toString() ?: ""
-            } else ""
-        } catch (e: Exception) { "" }
+                parseJsonObjectMap(settings)
+            } else null
+        } catch (e: Exception) { null }
 
         return Extension(
             id          = this.id,
@@ -131,7 +130,8 @@ class ExtensionRepository @Inject constructor(
             enabled     = this.enabled,
             installed   = this.installed,
             iconUrl     = this.imageURL.takeIf { it.isNotBlank() },
-            contentType = contentType
+            contentType = settingsMap?.get("content_type")?.toString().orEmpty(),
+            sourceType  = settingsMap?.get("sourceType")?.toString().orEmpty()
         )
     }
 

@@ -159,22 +159,25 @@ private fun UnifiedExtensionsScreen(
                 }
                 val localExtensionDesc = stringResource(my.noveldokusha.strings.R.string.local_extension_description)
                 val localExtensionAuthor = stringResource(my.noveldokusha.strings.R.string.extension_author_local)
+                val bundledDbDesc = stringResource(my.noveldokusha.strings.R.string.bundled_database_description)
+                val bundledAuthor = stringResource(my.noveldokusha.strings.R.string.extension_author_builtin)
                 val filteredExtensions = state.availableExtensions
-                    .filter { my.noveldokusha.core.isNovelContentType(it.contentType) }
+                    .filter { my.noveldokusha.core.isSupportedExtensionContentType(it.contentType) }
                     .filter { state.selectedLanguages.isEmpty() || it.language in state.selectedLanguages }
 
                 val localInstalledExtensions = remember(state.extensions, state.availableExtensions, state.selectedLanguages) {
                     val ids = filteredExtensions.map { it.id }.toSet()
                     state.extensions
-                        .filter { my.noveldokusha.core.isNovelContentType(it.contentType) }
+                        .filter { my.noveldokusha.core.isSupportedExtensionContentType(it.contentType) }
                         .filter { it.id !in ids }
                         .filter { state.selectedLanguages.isEmpty() || it.language in state.selectedLanguages }
                         .map { installed ->
+                            val isBundled = installed.sourceType == "bundled"
                             ExtensionInfo(
                                 id = installed.id,
                                 name = installed.name,
-                                description = localExtensionDesc,
-                                author = localExtensionAuthor,
+                                description = if (isBundled) bundledDbDesc else localExtensionDesc,
+                                author = if (isBundled) bundledAuthor else localExtensionAuthor,
                                 version = installed.version,
                                 remoteVersion = installed.version,
                                 codeUrl = "",
@@ -182,7 +185,8 @@ private fun UnifiedExtensionsScreen(
                                 language = installed.language,
                                 isInstalled = true,
                                 isEnabled = installed.enabled,
-                                isLocal = true,
+                                isLocal = !isBundled,
+                                isBundled = isBundled,
                                 contentType = installed.contentType
                             )
                         }
@@ -478,8 +482,14 @@ private fun ExtensionListItem(
         },
         supportingContent = {
             Column {
+                val langText = "Language: ${getLanguageDisplayName(extension.language)}"
+                val subtitleText = if (my.noveldokusha.core.isDatabaseContentType(extension.contentType)) {
+                    "${stringResource(my.noveldokusha.strings.R.string.extension_type_database)} · $langText"
+                } else {
+                    langText
+                }
                 Text(
-                    text = "Language: ${getLanguageDisplayName(extension.language)}",
+                    text = subtitleText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

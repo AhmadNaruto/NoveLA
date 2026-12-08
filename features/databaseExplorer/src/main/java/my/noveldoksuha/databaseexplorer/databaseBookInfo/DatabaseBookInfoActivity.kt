@@ -79,7 +79,7 @@ class DatabaseBookInfoActivity : BaseActivity() {
     ) = DatabaseSearchActivity.IntentData(
         ctx = this,
         extras = DatabaseSearchExtras.Genres(
-            databaseBaseUrl = viewModel.database.baseUrl,
+            databaseBaseUrl = viewModel.resolvedDatabaseBaseUrl,
             includedGenresIds = genres.map { it.id },
             excludedGenresIds = emptyList()
         )
@@ -88,6 +88,6 @@ class DatabaseBookInfoActivity : BaseActivity() {
     private fun openBookInfo(book: BookMetadata) = IntentData(
         ctx = this,
         bookMetadata = book,
-        databaseUrlBase = viewModel.database.baseUrl
+        databaseUrlBase = viewModel.resolvedDatabaseBaseUrl
     ).let(::startActivity)
 }

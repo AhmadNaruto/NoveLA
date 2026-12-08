@@ -8,7 +8,7 @@ import my.noveldokusha.core.appPreferences.ListLayoutMode
 import my.noveldokusha.feature.local_database.BookMetadata
 
 internal data class DatabaseSearchScreenState(
-    val databaseNameStrId: State<Int>,
+    val databaseName: State<String>,
     val searchMode: MutableState<SearchMode>,
     val searchTextInput: MutableState<String>,
     val genresList: SnapshotStateList<GenreItem>,

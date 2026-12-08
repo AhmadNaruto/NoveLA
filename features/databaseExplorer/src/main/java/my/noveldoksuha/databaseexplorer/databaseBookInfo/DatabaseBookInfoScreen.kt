@@ -23,7 +23,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -117,7 +116,7 @@ internal fun DatabaseBookInfoScreen(
 private fun PreviewView() {
     val state = remember {
         DatabaseBookInfoState(
-            databaseNameStrId = mutableIntStateOf(R.string.database_name_baka_updates),
+            databaseName = mutableStateOf("Baka-Updates"),
             book = BookData(
                 title = "Novel title",
                 description = "Novel description goes here and here to and a little more to fill lines",

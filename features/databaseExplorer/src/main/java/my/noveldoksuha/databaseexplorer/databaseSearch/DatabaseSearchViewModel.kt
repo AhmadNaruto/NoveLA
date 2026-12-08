@@ -1,14 +1,16 @@
 package my.noveldokusha.databaseexplorer.databaseSearch
 
+import android.content.Context
 import android.os.Parcelable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.state.ToggleableState
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -19,14 +21,17 @@ import androidx.lifecycle.ViewModel
 import my.noveldokusha.coreui.states.PagedListIteratorState
 import my.noveldokusha.data.storage.PersistentCacheDatabaseSearchGenresProvider
 import my.noveldokusha.core.PagedList
+import my.noveldokusha.core.Response
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.map
 import my.noveldokusha.core.utils.StateExtra_Parcelable
 import my.noveldokusha.core.utils.asMutableListStateOf
 import my.noveldokusha.core.utils.asMutableStateOf
+import my.noveldokusha.scraper.DatabaseInterface
 import my.noveldokusha.scraper.Scraper
 import my.noveldokusha.scraper.domain.BookResult
 import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.strings.R
 import javax.inject.Inject
 
 interface DatabaseSearchStateBundle {
@@ -55,20 +60,26 @@ private sealed interface SearchInputState {
 
 @HiltViewModel
 class DatabaseSearchViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     stateHandle: SavedStateHandle,
-    scraper: Scraper,
+    private val scraper: Scraper,
     appPreferences: AppPreferences,
-    searchGenresProvider: PersistentCacheDatabaseSearchGenresProvider
+    private val searchGenresProvider: PersistentCacheDatabaseSearchGenresProvider
 ) : ViewModel(), DatabaseSearchStateBundle {
 
     override val extras: DatabaseSearchExtras by StateExtra_Parcelable(stateHandle)
     private var firstLoad by stateHandle.asMutableStateOf("firstLoad") { true }
 
-    private val database = requireNotNull(scraper.getCompatibleDatabase(extras.databaseBaseUrl)) {
-        "No compatible database for base URL: ${extras.databaseBaseUrl}"
-    }
+    @Volatile
+    var activeDatabaseBaseUrl: String = extras.databaseBaseUrl
+        private set
+
+    private val databaseNameState = mutableStateOf(
+        scraper.getCompatibleDatabaseDisplay(extras.databaseBaseUrl)?.resolveName(context) ?: ""
+    )
+
     internal val state = DatabaseSearchScreenState(
-        databaseNameStrId = derivedStateOf { database.nameStrId },
+        databaseName = databaseNameState,
         searchMode = stateHandle.asMutableStateOf("searchMode") { SearchMode.Catalog },
         searchTextInput = stateHandle.asMutableStateOf("searchTextInput") { "" },
         genresList = stateHandle.asMutableListStateOf("genresList") { mutableStateListOf() },
@@ -78,9 +89,32 @@ class DatabaseSearchViewModel @Inject constructor(
 
     @Volatile
     private var booksSearch: SearchInputState = SearchInputState.BookTitle("")
-    private val searchGenresCache = searchGenresProvider.provide(database)
+
+    private suspend fun resolveDatabase(): DatabaseInterface? {
+        scraper.awaitLoaded()
+        val direct = scraper.getCompatibleDatabase(extras.databaseBaseUrl)
+        val resolved = direct ?: if (extras is DatabaseSearchExtras.Title) {
+            scraper.loadedDatabasesList.firstOrNull()
+        } else {
+            null
+        }
+        if (resolved != null) {
+            activeDatabaseBaseUrl = resolved.baseUrl
+            val resolvedName = resolved.resolveName(context)
+            if (databaseNameState.value != resolvedName) {
+                databaseNameState.value = resolvedName
+            }
+        }
+        return resolved
+    }
+
     private fun createPageLoaderState() =
         PagedListIteratorState(viewModelScope) { index ->
+            val database = resolveDatabase()
+                ?: return@PagedListIteratorState Response.Error(
+                    context.getString(R.string.database_not_available),
+                    IllegalStateException("No compatible database for base URL: ${extras.databaseBaseUrl}")
+                )
             when (val input = booksSearch) {
                 is SearchInputState.Catalog -> database.getCatalog(index = index)
                 is SearchInputState.BookTitle -> database.searchByTitle(
@@ -95,9 +129,8 @@ class DatabaseSearchViewModel @Inject constructor(
             }.map { page ->
                 PagedList(
                     list = page.list.map { it.mapToBookMetadata() },
-                    index = 0,
-                    isLastPage = false
-
+                    index = page.index,
+                    isLastPage = page.isLastPage
                 )
             }
         }
@@ -182,7 +215,12 @@ class DatabaseSearchViewModel @Inject constructor(
 
 
     private suspend fun getGenres() = withContext(Dispatchers.Default) {
-        searchGenresCache
+        val database = resolveDatabase()
+            ?: return@withContext Response.Error(
+                context.getString(R.string.database_not_available),
+                IllegalStateException("No compatible database for base URL: ${extras.databaseBaseUrl}")
+            )
+        searchGenresProvider.provide(database)
             .fetch { database.getSearchFilters() }
             .map { list ->
                 list.map {

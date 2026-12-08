@@ -57,6 +57,11 @@ internal class CatalogExplorerViewModel @Inject constructor(
         // Sync with preferences and repository
         viewModelScope.launch {
             launch {
+                scraperRepository.databasesListFlow().collectLatest { databases ->
+                    _uiState.update { it.copy(databaseList = databases) }
+                }
+            }
+            launch {
                 scraperRepository.sourcesCatalogListFlow().collectLatest { sources ->
                     _uiState.update { it.copy(sourcesList = sources) }
                 }

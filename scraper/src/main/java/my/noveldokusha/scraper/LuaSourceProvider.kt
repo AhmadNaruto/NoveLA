@@ -15,6 +15,12 @@ interface LuaSourceProvider {
     /** Только загруженные реальные Lua источники (без CachedSource заглушек) */
     val loadedSourcesFlow: StateFlow<List<SourceInterface>>
 
+    /** Flow of installed and enabled Lua database plugins (including CachedDatabase placeholders for UI) */
+    val databasesFlow: Flow<List<DatabaseInterface>>
+
+    /** Only loaded real Lua database plugins */
+    val loadedDatabasesFlow: StateFlow<List<DatabaseInterface>>
+
     /** Ждёт завершения загрузки реальных Lua скриптов. Возвращает мгновенно если уже загружены. */
     suspend fun awaitLoaded()
 

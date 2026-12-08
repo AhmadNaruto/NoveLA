@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">NoveLA</string>
+    <string name="app_name">NoveLA Dev</string>
     <string name="title_library">书库</string>
     <string name="title_finder">搜索</string>
     <string name="title_extensions">扩展</string>

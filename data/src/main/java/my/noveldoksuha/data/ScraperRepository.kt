@@ -28,6 +28,22 @@ class ScraperRepository @Inject constructor(
 ) {
     fun databaseList(): List<DatabaseInterface> = scraper.databasesList.toList()
 
+    fun databasesListFlow(): Flow<List<DatabaseInterface>> =
+        scraper.databasesFlow
+            .map { databases ->
+                databases.sortedWith(
+                    compareBy<DatabaseInterface> {
+                        when (it.id) {
+                            "novel_updates" -> 0
+                            "baka_updates" -> 1
+                            else -> 2
+                        }
+                    }.thenBy { it.resolveName(context).lowercase(Locale.ROOT) }
+                )
+            }
+            .flowOn(Dispatchers.Default)
+            .distinctUntilChanged()
+
     fun sourcesCatalogListFlow(): Flow<List<CatalogItem>> =
         combine(
             scraper.sourcesCatalogListFlow,

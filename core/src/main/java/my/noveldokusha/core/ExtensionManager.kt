@@ -5,6 +5,12 @@ import kotlinx.coroutines.flow.Flow
 fun isNovelContentType(contentType: String?): Boolean =
     contentType.isNullOrBlank() || contentType.trim().equals("novel", ignoreCase = true)
 
+fun isDatabaseContentType(contentType: String?): Boolean =
+    contentType?.trim().equals("database", ignoreCase = true)
+
+fun isSupportedExtensionContentType(contentType: String?): Boolean =
+    isNovelContentType(contentType) || isDatabaseContentType(contentType)
+
 // Simple extension model for core module
 data class Extension(
     val id: String,
@@ -15,6 +21,7 @@ data class Extension(
     val installed: Boolean,
     val iconUrl: String? = null,
     val contentType: String = "",
+    val sourceType: String = "",
 )
 
 interface ExtensionManager {

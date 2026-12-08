@@ -15,8 +15,20 @@ interface DatabaseInterface {
 
     @get:StringRes
     val nameStrId: Int
+
+    /**
+     * Dynamic display name used by Lua database plugins that have no string resource.
+     */
+    val name: String? get() = null
+
     val baseUrl: String
+    val languageTag: String? get() = null
+    val referer: String get() = ""
     val iconUrl: String get() = "$baseUrl/favicon.ico"
+
+    fun resolveName(context: android.content.Context): String =
+        name?.takeIf { it.isNotBlank() }
+            ?: if (nameStrId != 0) context.getString(nameStrId) else id
 
     val searchGenresCacheFileName get() = "database_search_genres_v2_$id"
 

@@ -37,11 +37,11 @@ android {
     println("hasDefaultSigningConfigData: $hasDefaultSigningConfigData")
 
     defaultConfig {
-        applicationId = "my.novela"
+        applicationId = "my.novela.dev"
         versionCode = 41
         versionName = "1.7.0"
-        base.archivesName.set("NoveLA_v$versionName")
-        manifestPlaceholders["appLabel"] = "NoveLA"
+        base.archivesName.set("NoveLA_Dev_v$versionName")
+        manifestPlaceholders["appLabel"] = "NoveLA Dev"
         ndk {
             abiFilters.clear()
             abiFilters += "arm64-v8a"
@@ -67,7 +67,7 @@ android {
         named("debug") {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
-            manifestPlaceholders["appLabel"] = "NoveLA Debug"
+            manifestPlaceholders["appLabel"] = "NoveLA Dev Debug"
         }
 
         named("release") {
