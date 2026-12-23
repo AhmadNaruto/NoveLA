@@ -106,17 +106,23 @@ internal fun ChaptersScreenBody(
 
     val readChapters by remember { derivedStateOf { state.chapters.count { it.chapter.read } } }
 
-    val onScrollToLastRead: (() -> Unit)? = lastReadChapterIndex?.let { index ->
-        {
-            coroutineScope.launch {
-                val url = state.book.value.lastReadChapter
-                smoothScrollToIndex(index)
-                highlightedChapterUrl = url
-                delay(1500)
-                highlightedChapterUrl = null
+    val onScrollToLastRead: (() -> Unit)? = remember(lastReadChapterIndex) {
+        lastReadChapterIndex?.let { index ->
+            {
+                coroutineScope.launch {
+                    val url = state.book.value.lastReadChapter
+                    smoothScrollToIndex(index)
+                    highlightedChapterUrl = url
+                    delay(1500)
+                    highlightedChapterUrl = null
+                }
             }
         }
     }
+
+    val bookUrl = state.book.value.url
+    val coverReferer = remember(bookUrl) { scraper.coverReferer(bookUrl) }
+    val compatibleSourceName = remember(bookUrl) { scraper.getCompatibleSource(bookUrl)?.name }
 
     var showGoToChapterDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -155,14 +161,13 @@ internal fun ChaptersScreenBody(
                 ChaptersScreenHeader(
                     bookState = state.book.value,
                     // Referer обложки: у Body нет доступа к ChaptersViewModel — считаем через scraper.
-                    coverReferer = scraper.coverReferer(state.book.value.url),
+                    coverReferer = coverReferer,
                     genres = state.genres.value,
                     rating = state.rating.value,
                     status = state.status.value,
                     lastUpdateDate = state.lastUpdateDate.value,
                     sourceCatalogName = if (state.sourceCatalogNameStrRes.value == 0) {
-                        val source = scraper.getCompatibleSource(state.book.value.url)
-                        source?.name ?: stringResource(R.string.invalid_source)
+                        compatibleSourceName ?: stringResource(R.string.invalid_source)
                     } else {
                         stringResource(id = state.sourceCatalogNameStrRes.value ?: R.string.invalid_source)
                     },

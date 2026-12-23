@@ -53,8 +53,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -214,9 +214,9 @@ internal fun ReaderScreen(
                         // Состояние автопрокрутки для кнопки тулбара: filled/outlined иконка
                         // и видимость панели скорости живут на одном префе.
                         val autoscrollOn by appPreferences.READER_AUTOSCROLL_ENABLED.flow()
-                            .collectAsState(initial = appPreferences.READER_AUTOSCROLL_ENABLED.value)
+                            .collectAsStateWithLifecycle(initialValue = appPreferences.READER_AUTOSCROLL_ENABLED.value)
                         val speed by appPreferences.READER_AUTOSCROLL_SPEED.flow()
-                            .collectAsState(initial = appPreferences.READER_AUTOSCROLL_SPEED.value)
+                            .collectAsStateWithLifecycle(initialValue = appPreferences.READER_AUTOSCROLL_SPEED.value)
 
                         val toggleOrSet = { type: Type ->
                             state.settings.selectedSetting.value = if (selectedSetting == type) Type.None else type

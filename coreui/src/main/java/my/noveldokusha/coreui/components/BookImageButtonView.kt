@@ -120,29 +120,34 @@ fun BookImageButtonView(
 
             // Gradient title overlay — always show unless InfoPanel
             if (!isInfoPanel) {
+                val gradientContainer = MaterialTheme.colorScheme.primaryContainer
+                val titleGradient = remember(gradientContainer) {
+                    Brush.verticalGradient(
+                        0f to gradientContainer.copy(alpha = 0.0f),
+                        0.4f to gradientContainer.copy(alpha = 0.2f),
+                        1f to gradientContainer.copy(alpha = 0.4f),
+                    )
+                }
+                val titleStroke = remember {
+                    Stroke(
+                        miter = 4f,
+                        width = 4f,
+                        join = StrokeJoin.Miter
+                    )
+                }
                 Text(
                     text = title,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                0f to MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.0f),
-                                0.4f to MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f),
-                                1f to MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-                            )
-                        )
+                        .background(titleGradient)
                         .padding(top = 30.dp, bottom = titleBottomPadding)
                         .padding(horizontal = 8.dp),
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.inverseSurface,
-                        drawStyle = Stroke(
-                            miter = 4f,
-                            width = 4f,
-                            join = StrokeJoin.Miter
-                        )
+                        drawStyle = titleStroke
                     )
                 )
                 Text(

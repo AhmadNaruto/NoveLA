@@ -51,6 +51,7 @@ import coil3.compose.AsyncImage
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
+import coil3.size.Precision
 import my.noveldokusha.core.rememberResolvedBookImagePath
 import my.noveldokusha.core.utils.refererFor
 import my.noveldokusha.feature.local_database.BookMetadata
@@ -145,31 +146,39 @@ fun HistoryScreen(
                     }
                 }
 
-                is HistoryUiState.Content -> LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    items(state.items, key = { it.bookUrl }) { item ->
-                        HistoryItemCard(
-                            item = item,
-                            onClick = {
-                                val now = System.currentTimeMillis()
-                                if (now - lastClickTime.value >= 200L) {
-                                    lastClickTime.value = now
-                                    navigationRouteViewModel.chapters(
-                                        context = context,
-                                        bookMetadata = BookMetadata(
-                                            title = item.bookTitle,
-                                            url = item.bookUrl,
-                                            coverImageUrl = item.bookCoverUrl,
-                                        )
-                                    ).let(context::startActivity)
-                                }
-                            },
-                            onLongClick = { historyViewModel.delete(item.bookUrl) }
-                        )
+                is HistoryUiState.Content -> {
+                    val nowMillis = remember(state.items) { System.currentTimeMillis() }
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(
+                            items = state.items,
+                            key = { it.bookUrl },
+                            contentType = { "history_item" },
+                        ) { item ->
+                            HistoryItemCard(
+                                item = item,
+                                nowMillis = nowMillis,
+                                onClick = {
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastClickTime.value >= 200L) {
+                                        lastClickTime.value = now
+                                        navigationRouteViewModel.chapters(
+                                            context = context,
+                                            bookMetadata = BookMetadata(
+                                                title = item.bookTitle,
+                                                url = item.bookUrl,
+                                                coverImageUrl = item.bookCoverUrl,
+                                            )
+                                        ).let(context::startActivity)
+                                    }
+                                },
+                                onLongClick = { historyViewModel.delete(item.bookUrl) }
+                            )
+                        }
                     }
                 }
             }
@@ -181,6 +190,7 @@ fun HistoryScreen(
 @Composable
 private fun HistoryItemCard(
     item: HistoryItem,
+    nowMillis: Long,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -191,11 +201,15 @@ private fun HistoryItemCard(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Top,
     ) {
+        val context = LocalContext.current
         val coverImageModel = rememberResolvedBookImagePath(item.bookUrl, item.bookCoverUrl)
-        val referer = (coverImageModel as? String)?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let(::refererFor)
-        AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
+        val imageRequest = remember(coverImageModel, context) {
+            val referer = (coverImageModel as? String)
+                ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                ?.let(::refererFor)
+            ImageRequest.Builder(context)
                 .data(coverImageModel)
+                .precision(Precision.INEXACT)
                 .apply {
                     if (!referer.isNullOrEmpty()) {
                         httpHeaders(
@@ -205,7 +219,10 @@ private fun HistoryItemCard(
                         )
                     }
                 }
-                .build(),
+                .build()
+        }
+        AsyncImage(
+            model = imageRequest,
             contentDescription = item.bookTitle,
             modifier = Modifier
                 .size(width = 48.dp, height = 72.dp)
@@ -270,7 +287,7 @@ private fun HistoryItemCard(
             Spacer(Modifier.height(2.dp))
 
             Text(
-                text = relativeTime(item.lastReadEpochTimeMilli),
+                text = relativeTime(item.lastReadEpochTimeMilli, nowMillis),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             )
@@ -279,9 +296,8 @@ private fun HistoryItemCard(
 }
 
 @Composable
-private fun relativeTime(epochMillis: Long): String {
-    val now = System.currentTimeMillis()
-    val diff = now - epochMillis
+private fun relativeTime(epochMillis: Long, nowMillis: Long): String {
+    val diff = nowMillis - epochMillis
     val minutes = TimeUnit.MILLISECONDS.toMinutes(diff)
     val hours = TimeUnit.MILLISECONDS.toHours(diff)
     val days = TimeUnit.MILLISECONDS.toDays(diff)
