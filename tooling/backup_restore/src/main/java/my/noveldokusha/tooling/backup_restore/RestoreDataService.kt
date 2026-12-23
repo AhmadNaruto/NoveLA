@@ -563,6 +563,31 @@ class RestoreDataService : Service() {
                         }
                     )
 
+                    // Restore book translations — chunked
+                    val totalBookTranslations = backupDatabase.newDatabase.bookTranslationDao().count()
+                    Timber.d("mergeToDatabase: Backup contains $totalBookTranslations total book translations")
+                    processInChunks(
+                        total = totalBookTranslations, initialChunkSize = 500, label = "book_translations",
+                        fetchChunk = { limit, offset ->
+                            backupDatabase.newDatabase.bookTranslationDao().getChunk(limit, offset)
+                        },
+                        processChunk = { chunk ->
+                            val valid = chunk.filter { it.bookUrl in restoredBookUrls }
+                            if (valid.isNotEmpty()) {
+                                try {
+                                    appDatabase.bookTranslationDao().insertReplace(valid)
+                                } catch (e: Exception) {
+                                    valid.forEach { bt ->
+                                        try { appDatabase.bookTranslationDao().insertReplace(bt) }
+                                        catch (btError: Exception) {
+                                            Timber.w(btError, "Failed to insert book translation")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    )
+
                     // Restore extensions (plugins)
                     notificationsCenter.modifyNotification(
                         notificationBuilder,
@@ -589,9 +614,19 @@ class RestoreDataService : Service() {
                             Timber.d("mergeToDatabase: No extensions in backup")
                         }
 
-                        // Restore reading history
-                        backupDatabase.newDatabase.readingHistoryDao().getAllFlow().first()
-                            .forEach { appDatabase.readingHistoryDao().upsert(it) }
+                        // Restore reading history — chunked
+                        val totalHistory = backupDatabase.newDatabase.readingHistoryDao().count()
+                        processInChunks(
+                            total = totalHistory, initialChunkSize = 500, label = "reading_history",
+                            fetchChunk = { limit, offset ->
+                                backupDatabase.newDatabase.readingHistoryDao().getChunk(limit, offset)
+                            },
+                            processChunk = { chunk ->
+                                if (chunk.isNotEmpty()) {
+                                    appDatabase.readingHistoryDao().upsert(chunk)
+                                }
+                            }
+                        )
 
                         backupDatabase.close()
                         backupDatabase.delete()

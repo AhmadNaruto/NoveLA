@@ -20,6 +20,9 @@ interface DownloadTaskDao {
     @Query("DELETE FROM DownloadTask WHERE bookUrl = :bookUrl")
     suspend fun delete(bookUrl: String)
 
+    @Query("DELETE FROM DownloadTask WHERE bookUrl IN (:bookUrls)")
+    suspend fun deleteByBookUrls(bookUrls: List<String>)
+
     @Query("DELETE FROM DownloadTask")
     suspend fun deleteAll()
 }

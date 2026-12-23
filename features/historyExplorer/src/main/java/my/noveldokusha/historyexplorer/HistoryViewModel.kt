@@ -60,25 +60,59 @@ class HistoryViewModel @Inject constructor(
         .getAllFlow()
         .combine(translationSettingsResolver.translationSettingsChangeSignal()) { items, _ -> items }
         .flatMapLatest { items ->
-            if (items.isEmpty()) flowOf(emptyMap())
-            else combine(items.map { item ->
+            if (items.isEmpty()) return@flatMapLatest flowOf(emptyMap())
+
+            val translationParams = mutableMapOf<String, Pair<String, String>>() // url -> (targetLang, sourceLang)
+            val noTranslationUrls = mutableListOf<String>()
+
+            for (item in items) {
                 val url = item.bookUrl
-                // Per-plugin hide: skip translation if the source plugin hides history titles.
                 val sourceId = scraper.getCompatibleSource(url)?.id
                 if (sourceId != null && appPreferences.TRANSLATION_PLUGIN_HIDE_HISTORY.value[sourceId] == true) {
-                    return@map flowOf(url to "")
+                    noTranslationUrls.add(url)
+                    continue
                 }
                 val targetLang = translationSettingsResolver.translationTargetForBook(url)
                 val enabled = translationSettingsResolver.translationEnabledForBook(url)
                 val scope = translationSettingsResolver.translationScopeForBook(url)
                 val sourceLang = translationSettingsResolver.translationPairForBook(url).source
-                if (targetLang.isBlank() || !enabled || scope != AppPreferences.TRANSLATION_SCOPE_FULL) flowOf(url to "")
-                else bookTranslationDao.getTranslatedBookFlow(url, targetLang)
-                    .map { rows ->
-                        val row = rows.firstOrNull { it.sourceLang == sourceLang }
-                        url to (row?.titleTranslation ?: "")
-                    }
-            }) { results -> results.toMap() }
+
+                if (targetLang.isBlank() || !enabled || scope != AppPreferences.TRANSLATION_SCOPE_FULL) {
+                    noTranslationUrls.add(url)
+                } else {
+                    translationParams[url] = targetLang to sourceLang
+                }
+            }
+
+            if (translationParams.isEmpty()) {
+                return@flatMapLatest flowOf(items.associate { it.bookUrl to "" })
+            }
+
+            val byTargetLang = translationParams.entries.groupBy({ it.value.first }, { it.key })
+            val chunkedFlows = byTargetLang.flatMap { (targetLang, urls) ->
+                urls.chunked(500).map { chunk ->
+                    bookTranslationDao.getTranslatedBooksBulkFlow(chunk, targetLang)
+                        .map { rows -> targetLang to rows }
+                }
+            }
+
+            combine(chunkedFlows) { langResults ->
+                val langRowsMap = mutableMapOf<String, MutableList<my.noveldokusha.feature.local_database.DAOs.BookTitleTranslation>>()
+                for ((lang, rows) in langResults) {
+                    langRowsMap.getOrPut(lang) { mutableListOf() }.addAll(rows)
+                }
+                val result = mutableMapOf<String, String>()
+                for (url in noTranslationUrls) result[url] = ""
+                for (item in items) {
+                    val url = item.bookUrl
+                    if (url in result) continue
+                    val (targetLang, sourceLang) = translationParams[url] ?: continue
+                    val rows = langRowsMap[targetLang] ?: continue
+                    val row = rows.firstOrNull { it.bookUrl == url && it.sourceLang == sourceLang }
+                    result[url] = row?.titleTranslation ?: ""
+                }
+                result
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 

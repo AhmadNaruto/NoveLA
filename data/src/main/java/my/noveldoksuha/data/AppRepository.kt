@@ -72,6 +72,7 @@ class AppRepository @Inject constructor(
     @Suppress("unused")
     fun delete() = context.deleteDatabase(db.name)
     suspend fun vacuum() = db.vacuum()
+    suspend fun performMaintenance() = db.performMaintenance()
 
     @Suppress("unused")
     suspend fun <T> withTransaction(fn: suspend () -> T) = db.transaction(fn)
@@ -90,11 +91,13 @@ class AppRepository @Inject constructor(
                 Timber.d("clearNonLibraryData: Removing ${nonLibraryBookUrls.size} non-library books")
                 db.transaction {
                     nonLibraryBookUrls.chunked(500).forEach { chunk ->
+                        db.bookTranslationDao().deleteByBookUrls(chunk)
                         db.chapterTranslationDao().deleteTranslationsByBookUrls(chunk)
                         db.chapterBodyDao().removeChapterBodiesByBookUrls(chunk)
                         db.chapterDao().removeAllFromBooks(chunk)
+                        db.downloadTaskDao().deleteByBookUrls(chunk)
+                        db.libraryDao().removeBooksByUrls(chunk)
                     }
-                    db.libraryDao().removeBooksByUrls(nonLibraryBookUrls)
                 }
 
                 libraryBooks.clearPerNovelData(nonLibraryBookUrls)

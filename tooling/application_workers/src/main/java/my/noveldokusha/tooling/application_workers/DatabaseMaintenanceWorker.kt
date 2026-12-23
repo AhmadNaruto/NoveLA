@@ -54,7 +54,7 @@ internal class DatabaseMaintenanceWorker(
             )
             val appRepository = entryPoint.appRepository()
             appRepository.settings.clearNonLibraryData()
-            appRepository.vacuum()
+            appRepository.performMaintenance()
             Timber.d("DatabaseMaintenanceWorker: completed successfully")
             Result.success()
         } catch (e: Exception) {

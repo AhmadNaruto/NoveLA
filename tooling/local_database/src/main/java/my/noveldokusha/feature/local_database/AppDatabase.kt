@@ -45,6 +45,7 @@ interface AppDatabase {
     fun clearDatabase()
     suspend fun vacuum()
     suspend fun vacuumInto(targetPath: String)
+    suspend fun performMaintenance()
     suspend fun integrityCheck(): String
 
     /**
@@ -59,18 +60,7 @@ interface AppDatabase {
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {
                     super.onOpen(db)
-                    // Stability: Enable foreign keys for referential integrity
-                    db.execSQL("PRAGMA foreign_keys = ON")
-                    // Speed: Use NORMAL synchronous mode, optimal and safe under WAL mode
-                    db.execSQL("PRAGMA synchronous = NORMAL")
-                    // Speed: Store temporary tables in memory instead of disk
-                    db.execSQL("PRAGMA temp_store = MEMORY")
-                    // Safe Storage: Limit journal size to 8MB. Must use db.query().close() because
-                    // SQLite PRAGMAs that return results (like journal_size_limit) throw SQLiteException when called via execSQL().
-                    db.query("PRAGMA journal_size_limit = 8388608").close()
-                    // Safe Memory: Bounded SQLite memory cache size. Must use db.query().close() because
-                    // SQLite PRAGMAs that return results (like cache_size) throw SQLiteException when called via execSQL().
-                    db.query("PRAGMA cache_size = -4000").close()
+                    configureDatabase(db)
                 }
             })
             .addMigrations(*databaseMigrations())
@@ -87,6 +77,22 @@ interface AppDatabase {
             }.also { db.close() }
         }
 
+        private fun configureDatabase(db: SupportSQLiteDatabase) {
+            // Stability: Enable foreign keys for referential integrity
+            db.execSQL("PRAGMA foreign_keys = ON")
+            // Concurrency: Wait up to 5s on lock contention instead of failing immediately
+            db.query("PRAGMA busy_timeout = 5000").close()
+            // Speed: Use NORMAL synchronous mode, optimal and safe under WAL mode
+            db.execSQL("PRAGMA synchronous = NORMAL")
+            // Speed: Store temporary tables in memory instead of disk
+            db.execSQL("PRAGMA temp_store = MEMORY")
+            // Safe Storage: Limit journal size to 8MB. Must use db.query().close() because
+            // SQLite PRAGMAs that return results throw SQLiteException when called via execSQL().
+            db.query("PRAGMA journal_size_limit = 8388608").close()
+            // Safe Memory: Bounded SQLite memory cache size.
+            db.query("PRAGMA cache_size = -4000").close()
+        }
+
         fun createRoomFromStream(
             ctx: Context,
             name: String,
@@ -99,11 +105,7 @@ interface AppDatabase {
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {
                     super.onOpen(db)
-                    db.execSQL("PRAGMA foreign_keys = ON")
-                    db.execSQL("PRAGMA synchronous = NORMAL")
-                    db.execSQL("PRAGMA temp_store = MEMORY")
-                    db.query("PRAGMA journal_size_limit = 8388608").close()
-                    db.query("PRAGMA cache_size = -4000").close()
+                    configureDatabase(db)
                 }
             })
             .build()
@@ -157,7 +159,25 @@ internal abstract class AppRoomDatabase : RoomDatabase(), AppDatabase {
 
     override suspend fun vacuumInto(targetPath: String) {
         withContext(Dispatchers.IO) {
-            openHelper.writableDatabase.execSQL("VACUUM INTO '$targetPath'")
+            val escapedPath = targetPath.replace("'", "''")
+            openHelper.writableDatabase.execSQL("VACUUM INTO '$escapedPath'")
+        }
+    }
+
+    override suspend fun performMaintenance() {
+        withContext(Dispatchers.IO) {
+            val db = openHelper.writableDatabase
+            db.query("PRAGMA wal_checkpoint(TRUNCATE)").close()
+            db.execSQL("PRAGMA optimize")
+            val pageCount = db.query("PRAGMA page_count").use { c ->
+                if (c.moveToFirst()) c.getLong(0) else 0L
+            }
+            val freelistCount = db.query("PRAGMA freelist_count").use { c ->
+                if (c.moveToFirst()) c.getLong(0) else 0L
+            }
+            if (pageCount > 0 && freelistCount.toDouble() / pageCount >= 0.15) {
+                db.execSQL("VACUUM")
+            }
         }
     }
 
