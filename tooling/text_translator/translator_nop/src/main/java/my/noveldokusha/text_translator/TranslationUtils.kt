@@ -203,6 +203,12 @@ internal fun resolveTemplatePrompt(
     return fallback
 }
 
+internal fun parseRetryAfterMs(response: Response, maxMs: Long = 15_000L): Long? {
+    val raw = response.header("Retry-After")?.trim() ?: return null
+    val seconds = raw.toLongOrNull() ?: return null
+    return (seconds * 1000L).coerceIn(250L, maxMs)
+}
+
 internal fun readBodyOrThrow(response: Response, context: String): String {
     val body = response.body.string()
     if (body.isBlank()) {

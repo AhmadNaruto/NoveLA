@@ -52,11 +52,13 @@ class TranslationManagerOpenAI(
     private val maxBatchItemsPerRequest: Int
         get() = appPreferences.TRANSLATION_BATCH_SIZE.value.coerceAtLeast(1)
 
-    private val client get() = networkClient.client.newBuilder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .writeTimeout(120, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        networkClient.client.newBuilder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
 
     // Round-robin counter shared across all calls
     private val keyIndex = AtomicInteger(0)
@@ -197,10 +199,11 @@ class TranslationManagerOpenAI(
                         continue
                     }
                     code == 429 -> {
-                        Timber.w( "sendWithKeyRotation: 429 on $keyLabel, trying next")
+                        val retryAfterMs = parseRetryAfterMs(response)
+                        Timber.w( "sendWithKeyRotation: 429 on $keyLabel, retryAfterMs=$retryAfterMs, trying next")
                         response.close()
                         lastException = IllegalStateException("OpenAI: Rate limit exceeded ($keyLabel).")
-                        retryPolicy.backoff(attempt)
+                        retryPolicy.backoff(attempt, retryAfterMs)
                         continue
                     }
                     code in 500..599 -> {

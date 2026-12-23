@@ -43,11 +43,13 @@ class TranslationManagerGemini(
     private val maxBatchItemsPerRequest: Int
         get() = appPreferences.TRANSLATION_BATCH_SIZE.value.coerceAtLeast(1)
 
-    private val client get() = networkClient.client.newBuilder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .writeTimeout(120, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        networkClient.client.newBuilder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val keyIndex = java.util.concurrent.atomic.AtomicInteger(0)
 
@@ -129,9 +131,9 @@ class TranslationManagerGemini(
                 when (response.code) {
                     200 -> {
                         val responseBody = readBodyOrThrow(response, "Gemini")
-                        val result = parseGeminiResponse(responseBody)
+                        val parsed = parseGeminiResponse(responseBody)
                         val totalTime = System.currentTimeMillis() - startTime
-                        if (result == BLOCKED_MARKER) {
+                        if (parsed.isBlocked) {
                             if (!usesFallback) {
                                 Timber.w( "translateWithGemini: blocked — switching to fallback prompt")
                                 usesFallback = true
@@ -141,8 +143,8 @@ class TranslationManagerGemini(
                             lastException = IOException("Gemini: Content blocked")
                             continue
                         }
-                        Timber.d( "✅ Success: total=${totalTime}ms, resultLen=${result.length}")
-                        if (result.isNotBlank()) return@withContext result
+                        Timber.d( "✅ Success: total=${totalTime}ms, resultLen=${parsed.text.length}")
+                        if (parsed.text.isNotBlank()) return@withContext parsed.text
                         Timber.w( "translateWithGemini: empty response after parsing, retrying...")
                         lastException = IOException("Gemini: Empty response after parsing")
                         continue
@@ -155,8 +157,13 @@ class TranslationManagerGemini(
                         continue
                     }
                     429 -> {
-                        Timber.w( "translateWithGemini: rate limit (429) on $keyLabel")
+                        val retryAfterMs = parseRetryAfterMs(response)
+                        Timber.w( "translateWithGemini: rate limit (429) on $keyLabel, retryAfterMs=$retryAfterMs")
                         lastException = IOException("Gemini: Rate limit exceeded")
+                        if (keys.size == 1 || attempt >= keys.size - 1) {
+                            RetryPolicy(totalAttempts, baseDelayMs = 1000L, maxDelayMs = 15_000L)
+                                .backoff(attempt / keys.size, retryAfterMs)
+                        }
                         continue
                     }
                     in 500..599 -> {
@@ -214,8 +221,17 @@ class TranslationManagerGemini(
         val systemPrompt = buildSystemPrompt(templatePrompt, sourceLanguage, targetLanguage, useEnglish)
         Timber.d( "translateBatch: systemPrompt='${systemPrompt.take(200)}'")
 
-        // Numbered input keeps Gemini aligned to the existing batch parser with minimal overhead.
-        val userText = normalizedTexts.mapIndexed { index, text -> "${index + 1}. $text" }.joinToString("\n")
+        // Structured JSON input/output avoids numbering drift; falls back to plain-text numbered mode on 400.
+        var useStructuredOutput = true
+        val jsonInput = JSONArray().apply {
+            normalizedTexts.forEachIndexed { index, text ->
+                put(JSONObject().apply {
+                    put("index", index + 1)
+                    put("text", text)
+                })
+            }
+        }.toString()
+        val numberedInput = normalizedTexts.mapIndexed { index, text -> "${index + 1}. $text" }.joinToString("\n")
 
         // Iterate keys sequentially. Switch to next key only on 429 (rate limit) or 401/403 (dead key).
         // Server errors (5xx) retry the same key. Content blocks fail immediately — no retry,
@@ -223,6 +239,7 @@ class TranslationManagerGemini(
         var keyIdx = Math.floorMod(keyIndex.getAndIncrement(), availableKeys.size)
         val retryCount = 3
         var lastException: Exception? = null
+        val rateLimitPolicy = RetryPolicy(maxAttempts = retryCount, baseDelayMs = 1500L, maxDelayMs = 15_000L)
 
         for (keyAttempt in 0 until availableKeys.size) {
             val currentApiKey = availableKeys[Math.floorMod(keyIdx + keyAttempt, availableKeys.size)]
@@ -231,16 +248,24 @@ class TranslationManagerGemini(
             for (retry in 0 until retryCount) {
                 try {
                     val startTime = System.currentTimeMillis()
-                    Timber.d( "🚀 Batch request: key=$keyLabel, retry=${retry + 1}, paragraphs=${normalizedTexts.size}")
+                    Timber.d( "🚀 Batch request: key=$keyLabel, retry=${retry + 1}, paragraphs=${normalizedTexts.size}, structured=$useStructuredOutput")
 
-                    val response = sendGeminiRequest(systemPrompt, userText, currentApiKey)
+                    val payload = if (useStructuredOutput) jsonInput else numberedInput
+                    val response = sendGeminiRequest(systemPrompt, payload, currentApiKey, structuredOutput = useStructuredOutput)
                     val code = response.code
 
                     when (code) {
                         429 -> {
-                            // Rate limit — move to next key immediately, no point retrying this one.
-                            Timber.w( "translateBatch: rate limit (429) on $keyLabel, switching key")
+                            val retryAfterMs = parseRetryAfterMs(response)
+                            Timber.w( "translateBatch: rate limit (429) on $keyLabel, retryAfterMs=$retryAfterMs")
                             lastException = IOException("Gemini: Rate limit exceeded on $keyLabel")
+                            if (availableKeys.size == 1) {
+                                rateLimitPolicy.backoff(retry, retryAfterMs)
+                                continue
+                            }
+                            if (keyAttempt == availableKeys.size - 1) {
+                                rateLimitPolicy.backoff(retry, retryAfterMs)
+                            }
                             break
                         }
                         401, 403 -> {
@@ -253,7 +278,7 @@ class TranslationManagerGemini(
                         in 500..599 -> {
                             // Server error — retry same key with backoff.
                             val errorBody = response.body.string()
-                            Timber.w( "translateBatch: server error ($code) on $keyLabel, retry ${retry + 1}")
+                            Timber.w( "translateBatch: server error (${code}) on $keyLabel, retry ${retry + 1}")
                             lastException = IOException("Gemini: Server error ($code)")
                             kotlinx.coroutines.delay(2000L * (retry + 1))
                             continue
@@ -261,6 +286,11 @@ class TranslationManagerGemini(
                         400 -> {
                             val errorBody = response.body.string()
                             Timber.w( "translateBatch: bad request (400) on $keyLabel: $errorBody")
+                            if (useStructuredOutput) {
+                                Timber.w( "translateBatch: falling back to plain-text numbered mode after 400")
+                                useStructuredOutput = false
+                                continue
+                            }
                             lastException = IOException("Gemini: Bad request (400): $errorBody")
                             kotlinx.coroutines.delay(1000L * (retry + 1))
                             continue
@@ -273,18 +303,36 @@ class TranslationManagerGemini(
                     }
 
                     val responseBody = readBodyOrThrow(response, "Gemini")
-                    val translatedText = parseGeminiResponse(responseBody)
+                    val parsed = parseGeminiResponse(responseBody)
                     val totalTime = System.currentTimeMillis() - startTime
 
-                    if (translatedText == BLOCKED_MARKER) {
+                    if (parsed.isBlocked) {
                         // Content itself is blocked — no retry, no key switch, fail the chapter cleanly.
                         Timber.w( "translateBatch: PROHIBITED_CONTENT — failing chapter immediately")
                         throw ContentBlockedException("Gemini: chapter blocked by content filter (PROHIBITED_CONTENT)")
                     }
 
-                    if (translatedText.isNotEmpty()) {
-                        Timber.d( "✅ Batch success: total=${totalTime}ms, resultLen=${translatedText.length}")
-                        val translations = parseNumberedTranslations(translatedText, normalizedTexts)
+                    if (parsed.finishReason == "MAX_TOKENS" && normalizedTexts.size > 1) {
+                        Timber.w( "translateBatch: MAX_TOKENS on ${normalizedTexts.size} items, splitting batch in half")
+                        return@withContext splitAndTranslateBatch(
+                            normalizedTexts, sourceLanguage, targetLanguage, systemPromptOverride
+                        )
+                    }
+
+                    if (parsed.text.isNotEmpty()) {
+                        Timber.d( "✅ Batch success: total=${totalTime}ms, resultLen=${parsed.text.length}")
+                        val translations = if (useStructuredOutput) {
+                            parseStructuredTranslations(parsed.text, normalizedTexts)
+                                ?: parseNumberedTranslations(parsed.text, normalizedTexts)
+                        } else {
+                            parseNumberedTranslations(parsed.text, normalizedTexts)
+                        }
+                        if (translations.size < normalizedTexts.size && normalizedTexts.size > 1) {
+                            Timber.w( "translateBatch: incomplete batch (${translations.size}/${normalizedTexts.size}), splitting")
+                            return@withContext splitAndTranslateBatch(
+                                normalizedTexts, sourceLanguage, targetLanguage, systemPromptOverride
+                            )
+                        }
                         Timber.d( "translateBatch: parsed ${translations.size}/${normalizedTexts.size} translations")
                         return@withContext translations
                     }
@@ -305,17 +353,81 @@ class TranslationManagerGemini(
         throw lastException ?: IOException("Gemini: Batch translation failed")
     }
 
+    private suspend fun splitAndTranslateBatch(
+        texts: List<String>,
+        sourceLanguage: String,
+        targetLanguage: String,
+        systemPromptOverride: String?,
+    ): Map<String, String> {
+        val mid = texts.size / 2
+        val merged = LinkedHashMap<String, String>(texts.size)
+        merged.putAll(translateBatch(texts.subList(0, mid), sourceLanguage, targetLanguage, systemPromptOverride))
+        merged.putAll(translateBatch(texts.subList(mid, texts.size), sourceLanguage, targetLanguage, systemPromptOverride))
+        return merged
+    }
+
+    private fun parseStructuredTranslations(
+        jsonText: String,
+        originalTexts: List<String>
+    ): Map<String, String>? {
+        return try {
+            val array = JSONArray(jsonText.trim())
+            val byIndex = HashMap<Int, String>(array.length())
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val idx = obj.optInt("index", -1) - 1
+                val text = obj.optString("text", "").trim()
+                if (idx in originalTexts.indices && text.isNotEmpty()) {
+                    byIndex[idx] = text
+                }
+            }
+            if (byIndex.isEmpty()) return null
+            val result = LinkedHashMap<String, String>(originalTexts.size)
+            originalTexts.forEachIndexed { index, original ->
+                result[original] = byIndex[index] ?: return null
+            }
+            result
+        } catch (e: Exception) {
+            Timber.w("parseStructuredTranslations: failed, falling back to numbered parser: ${e.message}")
+            null
+        }
+    }
+
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
     private fun sendGeminiRequest(
         systemPrompt: String,
         userText: String,
-        apiKey: String
+        apiKey: String,
+        structuredOutput: Boolean = false,
     ): okhttp3.Response {
+        val model = appPreferences.TRANSLATION_GEMINI_MODEL.value.ifBlank { "gemini-2.5-flash" }
         val generationConfig = JSONObject().apply {
             put("temperature", defaultTemperature)
             put("topP", defaultTopP)
-            put("responseMimeType", "text/plain")
+            if (structuredOutput) {
+                put("responseMimeType", "application/json")
+                put("responseSchema", JSONObject().apply {
+                    put("type", "ARRAY")
+                    put("items", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject().apply {
+                            put("index", JSONObject().put("type", "INTEGER"))
+                            put("text", JSONObject().put("type", "STRING"))
+                        })
+                        put("required", JSONArray().apply {
+                            put("index")
+                            put("text")
+                        })
+                    })
+                })
+            } else {
+                put("responseMimeType", "text/plain")
+            }
+            // Disable thinking overhead on Gemini 2.5 models for faster, token-efficient translation.
+            if (model.startsWith("gemini-2.5")) {
+                put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            }
             // 0 = let the model decide; only send the field when the user set a cap.
             val cap = maxOutputTokens
             if (cap > 0) put("maxOutputTokens", cap)
@@ -374,7 +486,13 @@ class TranslationManagerGemini(
         return response.newBuilder().body(newBody).build()
     }
 
-    private fun parseGeminiResponse(responseBody: String): String {
+    private data class GeminiParseResult(
+        val text: String,
+        val finishReason: String = "STOP",
+        val isBlocked: Boolean = false,
+    )
+
+    private fun parseGeminiResponse(responseBody: String): GeminiParseResult {
         val trimmed = responseBody.trim()
         // Gemini usually returns JSON, but the parser keeps a plain-text fallback for resilience.
         Timber.d( "parseGeminiResponse: start length=${responseBody.length}")
@@ -384,19 +502,22 @@ class TranslationManagerGemini(
             try {
                 Timber.d( "parseGeminiResponse: trying array format")
                 val jsonArray = JSONArray(trimmed)
-                return buildString {
+                var lastFinishReason = "STOP"
+                val text = buildString {
                     for (i in 0 until jsonArray.length()) {
                         val chunk = jsonArray.getJSONObject(i)
                         val candidates = chunk.getJSONArray("candidates")
                         if (candidates.length() > 0) {
                             val candidate = candidates.getJSONObject(0)
-                            if (candidate.optString("finishReason") == "SAFETY" ||
-                                candidate.optString("finishReason") == "PROHIBITED_CONTENT") continue
+                            val finish = candidate.optString("finishReason", "STOP")
+                            lastFinishReason = finish
+                            if (finish == "SAFETY" || finish == "PROHIBITED_CONTENT") continue
                             val parts = candidate.getJSONObject("content").getJSONArray("parts")
                             if (parts.length() > 0) append(parts.getJSONObject(0).getString("text"))
                         }
                     }
                 }.trim()
+                return GeminiParseResult(text = text, finishReason = lastFinishReason)
             } catch (e: Exception) {
                 Timber.w( "parseGeminiResponse: array parse failed", e)
             }
@@ -413,17 +534,17 @@ class TranslationManagerGemini(
                 val blockReason = promptFeedback?.optString("blockReason")
                 if (!blockReason.isNullOrEmpty() && blockReason != "BLOCK_REASON_UNSPECIFIED") {
                     Timber.w( "Prompt blocked: $blockReason")
-                    return BLOCKED_MARKER
+                    return GeminiParseResult(text = "", finishReason = blockReason, isBlocked = true)
                 }
 
                 val candidates = jsonResponse.optJSONArray("candidates")
                 if (candidates == null) {
                     Timber.w( "parseGeminiResponse: no candidates array in response")
-                    return ""
+                    return GeminiParseResult(text = "")
                 }
                 if (candidates.length() == 0) {
                     Timber.w( "parseGeminiResponse: candidates array is empty")
-                    return ""
+                    return GeminiParseResult(text = "")
                 }
 
                 val candidate = candidates.getJSONObject(0)
@@ -432,23 +553,23 @@ class TranslationManagerGemini(
                 if (finishReason == "SAFETY" || finishReason == "PROHIBITED_CONTENT") {
                     val finishMessage = candidate.optString("finishMessage", "")
                     Timber.w( "Response blocked by content filter: $finishReason — $finishMessage")
-                    return BLOCKED_MARKER
+                    return GeminiParseResult(text = "", finishReason = finishReason, isBlocked = true)
                 }
 
                 val content = candidate.optJSONObject("content")
                 if (content == null) {
                     Timber.w( "parseGeminiResponse: no content in candidate")
-                    return ""
+                    return GeminiParseResult(text = "", finishReason = finishReason)
                 }
                 val parts = content.optJSONArray("parts")
                 if (parts == null || parts.length() == 0) {
                     Timber.w( "parseGeminiResponse: no parts in content")
-                    return ""
+                    return GeminiParseResult(text = "", finishReason = finishReason)
                 }
 
                 val resultText = parts.getJSONObject(0).getString("text").trim()
                 Timber.d( "parseGeminiResponse: parsed from JSON, len=${resultText.length}")
-                return resultText
+                return GeminiParseResult(text = resultText, finishReason = finishReason)
 
             } catch (e: Exception) {
                 Timber.w( "parseGeminiResponse: object parse failed", e)
@@ -457,13 +578,12 @@ class TranslationManagerGemini(
 
         // Fall back to the raw body if the API returned plain text.
         Timber.d( "parseGeminiResponse: returning raw trimmed, length=${trimmed.length}, preview=${trimmed.take(200)}")
-        return trimmed
+        return GeminiParseResult(text = trimmed)
     }
 
     class ContentBlockedException(message: String) : IOException(message)
 
     companion object {
         private const val TAG = "TranslationGemini"
-        private const val BLOCKED_MARKER = "__GEMINI_BLOCKED__"
     }
 }
