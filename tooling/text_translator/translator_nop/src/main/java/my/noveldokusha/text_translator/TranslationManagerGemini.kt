@@ -198,6 +198,20 @@ class TranslationManagerGemini(
         targetLanguage: String,
         systemPromptOverride: String?,
         provider: String?,
+    ): Map<String, String> = translateBatchInternal(
+        texts = texts,
+        sourceLanguage = sourceLanguage,
+        targetLanguage = targetLanguage,
+        systemPromptOverride = systemPromptOverride,
+        allowStructured = true,
+    )
+
+    private suspend fun translateBatchInternal(
+        texts: List<String>,
+        sourceLanguage: String,
+        targetLanguage: String,
+        systemPromptOverride: String?,
+        allowStructured: Boolean,
     ): Map<String, String> = withContext(Dispatchers.IO) {
         if (texts.isEmpty()) return@withContext emptyMap()
 
@@ -205,9 +219,11 @@ class TranslationManagerGemini(
         val normalizedTexts = texts.filter { it.isNotBlank() }
         if (normalizedTexts.isEmpty()) return@withContext emptyMap()
         if (normalizedTexts.size > maxBatchItemsPerRequest) {
-            val merged = mutableMapOf<String, String>()
+            val merged = LinkedHashMap<String, String>(normalizedTexts.size)
             normalizedTexts.chunked(maxBatchItemsPerRequest).forEach { chunk ->
-                    merged.putAll(translateBatch(chunk, sourceLanguage, targetLanguage, systemPromptOverride))
+                merged.putAll(
+                    translateBatchInternal(chunk, sourceLanguage, targetLanguage, systemPromptOverride, allowStructured)
+                )
             }
             return@withContext merged
         }
@@ -222,7 +238,7 @@ class TranslationManagerGemini(
         Timber.d( "translateBatch: systemPrompt='${systemPrompt.take(200)}'")
 
         // Structured JSON input/output avoids numbering drift; falls back to plain-text numbered mode on 400.
-        var useStructuredOutput = true
+        var useStructuredOutput = allowStructured
         val jsonInput = JSONArray().apply {
             normalizedTexts.forEachIndexed { index, text ->
                 put(JSONObject().apply {
@@ -315,26 +331,33 @@ class TranslationManagerGemini(
                     if (parsed.finishReason == "MAX_TOKENS" && normalizedTexts.size > 1) {
                         Timber.w( "translateBatch: MAX_TOKENS on ${normalizedTexts.size} items, splitting batch in half")
                         return@withContext splitAndTranslateBatch(
-                            normalizedTexts, sourceLanguage, targetLanguage, systemPromptOverride
+                            normalizedTexts, sourceLanguage, targetLanguage, systemPromptOverride, useStructuredOutput
                         )
                     }
 
                     if (parsed.text.isNotEmpty()) {
                         Timber.d( "✅ Batch success: total=${totalTime}ms, resultLen=${parsed.text.length}")
-                        val translations = if (useStructuredOutput) {
-                            parseStructuredTranslations(parsed.text, normalizedTexts)
-                                ?: parseNumberedTranslations(parsed.text, normalizedTexts)
+                        if (useStructuredOutput) {
+                            val structured = parseStructuredTranslations(parsed.text, normalizedTexts)
+                            if (structured != null) {
+                                Timber.d( "translateBatch: parsed ${structured.size}/${normalizedTexts.size} structured translations")
+                                return@withContext structured
+                            }
+                            if (normalizedTexts.size > 1) {
+                                Timber.w( "translateBatch: incomplete/invalid structured JSON on ${normalizedTexts.size} items, splitting")
+                                return@withContext splitAndTranslateBatch(
+                                    normalizedTexts, sourceLanguage, targetLanguage, systemPromptOverride, allowStructured = true
+                                )
+                            }
+                            Timber.w( "translateBatch: structured JSON parse failed on single item, retrying...")
+                            lastException = IOException("Gemini: Invalid structured JSON response")
+                            kotlinx.coroutines.delay(500L * (retry + 1))
+                            continue
                         } else {
-                            parseNumberedTranslations(parsed.text, normalizedTexts)
+                            val translations = parseNumberedTranslations(parsed.text, normalizedTexts)
+                            Timber.d( "translateBatch: parsed ${translations.size}/${normalizedTexts.size} numbered translations")
+                            return@withContext translations
                         }
-                        if (translations.size < normalizedTexts.size && normalizedTexts.size > 1) {
-                            Timber.w( "translateBatch: incomplete batch (${translations.size}/${normalizedTexts.size}), splitting")
-                            return@withContext splitAndTranslateBatch(
-                                normalizedTexts, sourceLanguage, targetLanguage, systemPromptOverride
-                            )
-                        }
-                        Timber.d( "translateBatch: parsed ${translations.size}/${normalizedTexts.size} translations")
-                        return@withContext translations
                     }
 
                     Timber.w( "translateBatch: empty response, retry ${retry + 1}")
@@ -358,13 +381,20 @@ class TranslationManagerGemini(
         sourceLanguage: String,
         targetLanguage: String,
         systemPromptOverride: String?,
+        allowStructured: Boolean,
     ): Map<String, String> {
         val mid = texts.size / 2
         val merged = LinkedHashMap<String, String>(texts.size)
-        merged.putAll(translateBatch(texts.subList(0, mid), sourceLanguage, targetLanguage, systemPromptOverride))
-        merged.putAll(translateBatch(texts.subList(mid, texts.size), sourceLanguage, targetLanguage, systemPromptOverride))
+        merged.putAll(
+            translateBatchInternal(texts.subList(0, mid), sourceLanguage, targetLanguage, systemPromptOverride, allowStructured)
+        )
+        merged.putAll(
+            translateBatchInternal(texts.subList(mid, texts.size), sourceLanguage, targetLanguage, systemPromptOverride, allowStructured)
+        )
         return merged
     }
+
+    private val leadingIndexPrefixRegex = Regex("""^\*{0,2}[№#]?\s*(\d+)\s*[.)]\*{0,2}\s+""")
 
     private fun parseStructuredTranslations(
         jsonText: String,
@@ -376,19 +406,26 @@ class TranslationManagerGemini(
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
                 val idx = obj.optInt("index", -1) - 1
-                val text = obj.optString("text", "").trim()
+                var text = obj.optString("text", "").trim()
                 if (idx in originalTexts.indices && text.isNotEmpty()) {
-                    byIndex[idx] = text
+                    // Strip accidental "N. " prefix added by prompts that mention numbered output
+                    val match = leadingIndexPrefixRegex.find(text)
+                    if (match != null && match.groupValues[1].toIntOrNull() == idx + 1 &&
+                        !leadingIndexPrefixRegex.containsMatchIn(originalTexts[idx])
+                    ) {
+                        text = text.substring(match.value.length).trimStart()
+                    }
+                    if (text.isNotEmpty()) byIndex[idx] = text
                 }
             }
-            if (byIndex.isEmpty()) return null
+            if (byIndex.size < originalTexts.size) return null
             val result = LinkedHashMap<String, String>(originalTexts.size)
             originalTexts.forEachIndexed { index, original ->
                 result[original] = byIndex[index] ?: return null
             }
             result
         } catch (e: Exception) {
-            Timber.w("parseStructuredTranslations: failed, falling back to numbered parser: ${e.message}")
+            Timber.w("parseStructuredTranslations: parse failed: ${e.message}")
             null
         }
     }
@@ -424,8 +461,8 @@ class TranslationManagerGemini(
             } else {
                 put("responseMimeType", "text/plain")
             }
-            // Disable thinking overhead on Gemini 2.5 models for faster, token-efficient translation.
-            if (model.startsWith("gemini-2.5")) {
+            // Disable thinking overhead on Gemini 2.5 Flash models (2.5 Pro does not support budget 0).
+            if (model.startsWith("gemini-2.5-flash")) {
                 put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
             }
             // 0 = let the model decide; only send the field when the user set a cap.
@@ -512,8 +549,10 @@ class TranslationManagerGemini(
                             val finish = candidate.optString("finishReason", "STOP")
                             lastFinishReason = finish
                             if (finish == "SAFETY" || finish == "PROHIBITED_CONTENT") continue
-                            val parts = candidate.getJSONObject("content").getJSONArray("parts")
-                            if (parts.length() > 0) append(parts.getJSONObject(0).getString("text"))
+                            val parts = candidate.getJSONObject("content").optJSONArray("parts")
+                            if (parts != null) {
+                                append(extractNonThoughtText(parts))
+                            }
                         }
                     }
                 }.trim()
@@ -567,7 +606,7 @@ class TranslationManagerGemini(
                     return GeminiParseResult(text = "", finishReason = finishReason)
                 }
 
-                val resultText = parts.getJSONObject(0).getString("text").trim()
+                val resultText = extractNonThoughtText(parts).trim()
                 Timber.d( "parseGeminiResponse: parsed from JSON, len=${resultText.length}")
                 return GeminiParseResult(text = resultText, finishReason = finishReason)
 
@@ -579,6 +618,17 @@ class TranslationManagerGemini(
         // Fall back to the raw body if the API returned plain text.
         Timber.d( "parseGeminiResponse: returning raw trimmed, length=${trimmed.length}, preview=${trimmed.take(200)}")
         return GeminiParseResult(text = trimmed)
+    }
+
+    private fun extractNonThoughtText(parts: JSONArray): String {
+        return buildString {
+            for (i in 0 until parts.length()) {
+                val part = parts.optJSONObject(i) ?: continue
+                if (part.optBoolean("thought", false)) continue
+                val text = part.optString("text", "")
+                if (text.isNotEmpty()) append(text)
+            }
+        }
     }
 
     class ContentBlockedException(message: String) : IOException(message)
