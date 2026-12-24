@@ -133,6 +133,19 @@ class TranslationManagerOpenAI(
         targetLanguage: String,
         systemPromptOverride: String?,
         provider: String?,
+    ): Map<String, String> = translateBatchInternal(
+        texts = texts,
+        sourceLanguage = sourceLanguage,
+        targetLanguage = targetLanguage,
+        systemPromptOverride = systemPromptOverride,
+    )
+
+    private suspend fun translateBatchInternal(
+        texts: List<String>,
+        sourceLanguage: String,
+        targetLanguage: String,
+        systemPromptOverride: String?,
+        contextTail: List<Pair<String, String>> = emptyList(),
     ): Map<String, String> = withContext(Dispatchers.IO) {
         if (texts.isEmpty()) return@withContext emptyMap()
 
@@ -140,16 +153,28 @@ class TranslationManagerOpenAI(
         val normalizedTexts = texts.filter { it.isNotBlank() }
         if (normalizedTexts.isEmpty()) return@withContext emptyMap()
         if (normalizedTexts.size > maxBatchItemsPerRequest) {
-            val merged = mutableMapOf<String, String>()
+            val merged = LinkedHashMap<String, String>(normalizedTexts.size)
+            var currentContext = contextTail
             normalizedTexts.chunked(maxBatchItemsPerRequest).forEach { chunk ->
-                merged.putAll(translateBatch(chunk, sourceLanguage, targetLanguage, systemPromptOverride))
+                val chunkResult = translateBatchInternal(
+                    texts = chunk,
+                    sourceLanguage = sourceLanguage,
+                    targetLanguage = targetLanguage,
+                    systemPromptOverride = systemPromptOverride,
+                    contextTail = currentContext,
+                )
+                merged.putAll(chunkResult)
+                currentContext = extractContextTail(chunk, chunkResult)
             }
             return@withContext merged
         }
 
-        Timber.d( "translateBatch: ${normalizedTexts.size} paragraphs, $sourceLanguage→$targetLanguage, override='${systemPromptOverride?.take(200)}'")
+        Timber.d( "translateBatch: ${normalizedTexts.size} paragraphs, context=${contextTail.size}, $sourceLanguage→$targetLanguage, override='${systemPromptOverride?.take(200)}'")
 
-        val systemPrompt = buildPrompt(sourceLanguage, targetLanguage, systemPromptOverride)
+        val systemPrompt = appendSlidingContext(
+            buildPrompt(sourceLanguage, targetLanguage, systemPromptOverride),
+            contextTail,
+        )
         Timber.d( "translateBatch: systemPrompt='${systemPrompt.take(200)}'")
 
         // All format instructions are in the system prompt.

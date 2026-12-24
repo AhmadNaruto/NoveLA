@@ -212,6 +212,7 @@ class TranslationManagerGemini(
         targetLanguage: String,
         systemPromptOverride: String?,
         allowStructured: Boolean,
+        contextTail: List<Pair<String, String>> = emptyList(),
     ): Map<String, String> = withContext(Dispatchers.IO) {
         if (texts.isEmpty()) return@withContext emptyMap()
 
@@ -220,21 +221,32 @@ class TranslationManagerGemini(
         if (normalizedTexts.isEmpty()) return@withContext emptyMap()
         if (normalizedTexts.size > maxBatchItemsPerRequest) {
             val merged = LinkedHashMap<String, String>(normalizedTexts.size)
+            var currentContext = contextTail
             normalizedTexts.chunked(maxBatchItemsPerRequest).forEach { chunk ->
-                merged.putAll(
-                    translateBatchInternal(chunk, sourceLanguage, targetLanguage, systemPromptOverride, allowStructured)
+                val chunkResult = translateBatchInternal(
+                    texts = chunk,
+                    sourceLanguage = sourceLanguage,
+                    targetLanguage = targetLanguage,
+                    systemPromptOverride = systemPromptOverride,
+                    allowStructured = allowStructured,
+                    contextTail = currentContext,
                 )
+                merged.putAll(chunkResult)
+                currentContext = extractContextTail(chunk, chunkResult)
             }
             return@withContext merged
         }
 
-        Timber.d( "translateBatch: translating ${normalizedTexts.size} paragraphs, override='${systemPromptOverride?.take(200)}'")
+        Timber.d( "translateBatch: translating ${normalizedTexts.size} paragraphs, context=${contextTail.size}, override='${systemPromptOverride?.take(200)}'")
         val availableKeys = apiKeys
         if (availableKeys.isEmpty()) throw IllegalStateException("Gemini: No API keys configured.")
 
         val useEnglish = appPreferences.TRANSLATION_PROMPT_USE_ENGLISH_LOCALE.value
         val templatePrompt = resolveTemplatePrompt(appPreferences, systemPromptOverride)
-        val systemPrompt = buildSystemPrompt(templatePrompt, sourceLanguage, targetLanguage, useEnglish)
+        val systemPrompt = appendSlidingContext(
+            buildSystemPrompt(templatePrompt, sourceLanguage, targetLanguage, useEnglish),
+            contextTail,
+        )
         Timber.d( "translateBatch: systemPrompt='${systemPrompt.take(200)}'")
 
         // Structured JSON input/output avoids numbering drift; falls back to plain-text numbered mode on 400.
@@ -331,7 +343,7 @@ class TranslationManagerGemini(
                     if (parsed.finishReason == "MAX_TOKENS" && normalizedTexts.size > 1) {
                         Timber.w( "translateBatch: MAX_TOKENS on ${normalizedTexts.size} items, splitting batch in half")
                         return@withContext splitAndTranslateBatch(
-                            normalizedTexts, sourceLanguage, targetLanguage, systemPromptOverride, useStructuredOutput
+                            normalizedTexts, sourceLanguage, targetLanguage, systemPromptOverride, useStructuredOutput, contextTail
                         )
                     }
 
@@ -346,7 +358,7 @@ class TranslationManagerGemini(
                             if (normalizedTexts.size > 1) {
                                 Timber.w( "translateBatch: incomplete/invalid structured JSON on ${normalizedTexts.size} items, splitting")
                                 return@withContext splitAndTranslateBatch(
-                                    normalizedTexts, sourceLanguage, targetLanguage, systemPromptOverride, allowStructured = true
+                                    normalizedTexts, sourceLanguage, targetLanguage, systemPromptOverride, allowStructured = true, contextTail = contextTail
                                 )
                             }
                             Timber.w( "translateBatch: structured JSON parse failed on single item, retrying...")
@@ -382,14 +394,21 @@ class TranslationManagerGemini(
         targetLanguage: String,
         systemPromptOverride: String?,
         allowStructured: Boolean,
+        contextTail: List<Pair<String, String>> = emptyList(),
     ): Map<String, String> {
         val mid = texts.size / 2
+        val firstHalf = texts.subList(0, mid)
+        val secondHalf = texts.subList(mid, texts.size)
         val merged = LinkedHashMap<String, String>(texts.size)
-        merged.putAll(
-            translateBatchInternal(texts.subList(0, mid), sourceLanguage, targetLanguage, systemPromptOverride, allowStructured)
+        val firstResult = translateBatchInternal(
+            firstHalf, sourceLanguage, targetLanguage, systemPromptOverride, allowStructured, contextTail
         )
+        merged.putAll(firstResult)
+        val nextContext = extractContextTail(firstHalf, firstResult).ifEmpty { contextTail }
         merged.putAll(
-            translateBatchInternal(texts.subList(mid, texts.size), sourceLanguage, targetLanguage, systemPromptOverride, allowStructured)
+            translateBatchInternal(
+                secondHalf, sourceLanguage, targetLanguage, systemPromptOverride, allowStructured, nextContext
+            )
         )
         return merged
     }

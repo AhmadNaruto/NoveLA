@@ -209,6 +209,36 @@ internal fun parseRetryAfterMs(response: Response, maxMs: Long = 15_000L): Long?
     return (seconds * 1000L).coerceIn(250L, maxMs)
 }
 
+internal fun extractContextTail(
+    chunk: List<String>,
+    translations: Map<String, String>,
+    maxItems: Int = 2,
+    maxCharsPerSide: Int = 250,
+): List<Pair<String, String>> {
+    if (chunk.isEmpty() || maxItems <= 0) return emptyList()
+    return chunk.takeLast(maxItems).mapNotNull { src ->
+        val tr = translations[src]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val clippedSrc = if (src.length > maxCharsPerSide) "…" + src.takeLast(maxCharsPerSide) else src
+        val clippedTr = if (tr.length > maxCharsPerSide) "…" + tr.takeLast(maxCharsPerSide) else tr
+        clippedSrc to clippedTr
+    }
+}
+
+internal fun appendSlidingContext(
+    systemPrompt: String,
+    contextTail: List<Pair<String, String>>,
+): String {
+    if (contextTail.isEmpty()) return systemPrompt
+    return buildString(systemPrompt.length + 256) {
+        append(systemPrompt)
+        append("\n\n[PREVIOUS CONTEXT — FOR PRONOUN & TERM CONSISTENCY ONLY. DO NOT TRANSLATE OR INCLUDE IN OUTPUT]")
+        for ((src, tr) in contextTail) {
+            append("\n- Source: ").append(src)
+            append("\n  Translation: ").append(tr)
+        }
+    }
+}
+
 internal fun readBodyOrThrow(response: Response, context: String): String {
     val body = response.body.string()
     if (body.isBlank()) {
