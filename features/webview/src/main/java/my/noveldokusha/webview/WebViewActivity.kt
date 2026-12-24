@@ -48,6 +48,8 @@ class WebViewActivity : ComponentActivity() {
     private var bookUrl: String = ""
     private var isBypassMode: Boolean = false
     private var oldCfClearance: String = ""
+    private var requestedUserAgent: String = ""
+    private var lastSignaledClearance: String = ""
     private var hasAutoClosed: Boolean = false  // ponytail: dedup guard for auto-close paths
     private var isTranslatedState by mutableStateOf(false)
     private lateinit var webView: WebView
@@ -69,7 +71,13 @@ class WebViewActivity : ComponentActivity() {
                 loadWithOverviewMode = true
                 javaScriptCanOpenWindowsAutomatically = true
                 setSupportMultipleWindows(true)
-                userAgentString = presetUA ?: resolveUserAgent(appPreferences, this@WebViewActivity)
+                if (isBypassMode) {
+                    cacheMode = WebSettings.LOAD_NO_CACHE
+                    allowContentAccess = false
+                }
+                userAgentString = requestedUserAgent.takeIf { it.isNotBlank() }
+                    ?: presetUA
+                    ?: resolveUserAgent(appPreferences, this@WebViewActivity)
                 setAllowFileAccess(false)
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             }
@@ -292,7 +300,8 @@ class WebViewActivity : ComponentActivity() {
                     onDoneClicked = {
                         if (!isFinishing) {
                             CookieManager.getInstance().flush()
-                            CloudflareBypassSignal.channel.trySend(Unit)
+                            val host = Uri.parse(currentTargetUrl).host ?: ""
+                            CloudflareBypassSignal.markDone(host)
                             hasAutoClosed = true
                             finish()
                         }
@@ -346,6 +355,7 @@ class WebViewActivity : ComponentActivity() {
         bookUrl = intent.getStringExtra("bookUrl").orEmpty()
         isBypassMode = intent.getBooleanExtra("isBypassMode", false)
         oldCfClearance = intent.getStringExtra("oldCfClearance") ?: ""
+        requestedUserAgent = intent.getStringExtra("userAgent") ?: ""
     }
 
     private fun hardResetSession() {
@@ -373,7 +383,9 @@ class WebViewActivity : ComponentActivity() {
             ?: ""
     }
 
-    // ponytail: safe auto-close — correct order (flush → signal → finish), dedup, guard
+    // Notify the interceptor when a new clearance appears or page loads, but do NOT
+    // close WebViewActivity here — wait for probeIsClear() to confirm and emit bypassFinished
+    // (mirrors MiruTime's CfChallengeActivity + CfChallengeCoordinator).
     private fun autoCloseOnClearance() {
         if (isFinishing || hasAutoClosed || !isBypassMode) return
         val activeUrl = webView.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
@@ -383,14 +395,13 @@ class WebViewActivity : ComponentActivity() {
             ?: cm.getCookie(currentTargetUrl)
             ?: ""
         val newCf = extractCfClearance(cookies)
-        if (newCf.isEmpty() || newCf == oldCfClearance) return
-        hasAutoClosed = true
-        val host = Uri.parse(activeUrl).host ?: Uri.parse(currentTargetUrl).host ?: ""
-        Timber.d("CF: cf_clearance detected in bypass WebView, auto-closing (host=$host)")
-        cm.flush()
-        CloudflareBypassSignal.notifyBypassFinished(host)
-        CloudflareBypassSignal.channel.trySend(Unit)
-        finish()
+        if (newCf.isNotEmpty() && newCf != oldCfClearance && newCf != lastSignaledClearance) {
+            lastSignaledClearance = newCf
+            val host = Uri.parse(activeUrl).host ?: Uri.parse(currentTargetUrl).host ?: ""
+            Timber.d("CF: new cf_clearance observed in bypass WebView, waking probe (host=$host)")
+            cm.flush()
+            CloudflareBypassSignal.channel.trySend(Unit)
+        }
     }
 
     // Пользователь закрыл обход, не решив челлендж: будим интерцептор сразу,
@@ -400,7 +411,7 @@ class WebViewActivity : ComponentActivity() {
         val host = Uri.parse(currentTargetUrl).host ?: ""
         CookieManager.getInstance().flush()
         CloudflareBypassSignal.notifyBypassFinished(host)
-        CloudflareBypassSignal.channel.trySend(Unit)
+        CloudflareBypassSignal.dismiss(host)
         hasAutoClosed = true
         finish()
     }

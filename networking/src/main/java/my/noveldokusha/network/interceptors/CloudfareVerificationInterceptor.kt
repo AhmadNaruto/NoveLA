@@ -149,6 +149,34 @@ object CloudflareBypassSignal {
         _bypassCompleted.tryEmit(host)
     }
 
+    // Sent when user manually dismisses/cancels WebViewActivity in bypass mode.
+    private val dismissedHosts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    fun dismiss(host: String) {
+        dismissedHosts.add(host)
+        channel.trySend(Unit)
+    }
+
+    fun clearDismiss(host: String) {
+        dismissedHosts.remove(host)
+    }
+
+    fun consumeDismiss(host: String): Boolean = dismissedHosts.remove(host)
+
+    // Sent when WebViewActivity user explicitly taps Done.
+    private val manualDoneHosts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    fun markDone(host: String) {
+        manualDoneHosts.add(host)
+        channel.trySend(Unit)
+    }
+
+    fun clearDone(host: String) {
+        manualDoneHosts.remove(host)
+    }
+
+    fun consumeDone(host: String): Boolean = manualDoneHosts.remove(host)
+
     // Эмитится на любом терминальном исходе попытки обхода (успех, give-up, таймаут)
     // и служит только для авто-закрытия WebViewActivity. replay=0 специально:
     // реплей-кэш отравил бы будущую сессию обхода того же хоста устаревшей эмиссией,
@@ -380,8 +408,10 @@ internal class CloudFareVerificationInterceptor(
             }
 
             val manualHost = webViewUrl.toHttpUrlOrNull()?.host ?: host
-            if (CloudflareBypassSignal.consumeAbort(manualHost)) {
-                Timber.e("CF: Bypass aborted by WebView fatal error for $manualHost")
+            if (CloudflareBypassSignal.consumeAbort(manualHost) ||
+                CloudflareBypassSignal.consumeDismiss(manualHost)
+            ) {
+                Timber.e("CF: Bypass aborted/dismissed by WebView for $manualHost")
                 throw CloudfareVerificationBypassFailedException()
             }
         }
@@ -504,6 +534,9 @@ internal class CloudFareVerificationInterceptor(
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            cacheMode = WebSettings.LOAD_NO_CACHE
+            allowFileAccess = false
+            allowContentAccess = false
             useWideViewPort = true
             loadWithOverviewMode = true
             javaScriptCanOpenWindowsAutomatically = true
@@ -579,7 +612,12 @@ internal class CloudFareVerificationInterceptor(
         userAgent: String
     ) {
         while (CloudflareBypassSignal.channel.tryReceive().isSuccess) {}
-        webViewUrl.toHttpUrlOrNull()?.host?.let(CloudflareBypassSignal::clearAbort)
+        val manualHost = webViewUrl.toHttpUrlOrNull()?.host
+        manualHost?.let {
+            CloudflareBypassSignal.clearAbort(it)
+            CloudflareBypassSignal.clearDismiss(it)
+            CloudflareBypassSignal.clearDone(it)
+        }
 
         val oldCfClearance = extractCfClearance(cm.getCookie(siteUrl))
 
@@ -589,41 +627,54 @@ internal class CloudFareVerificationInterceptor(
                 putExtra("url", webViewUrl)
                 putExtra("isBypassMode", true)
                 putExtra("oldCfClearance", oldCfClearance)
+                putExtra("userAgent", userAgent)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             appContext.startActivity(intent)
         }
 
+        var lastProbedCookies = ""
         val probeConfirmed = withTimeoutOrNull(MANUAL_TIMEOUT) {
             coroutineScope {
-                val signalJob = launch { CloudflareBypassSignal.channel.receive() }
-                val cookieJob = launch {
-                    while (isActive) {
-                        delay(1500)
-                        cm.flush()
-                        val cookies = cm.getCookie(siteUrl) ?: ""
-                        if (cookies.contains("cf_clearance") &&
-                            probeIsClear(siteUrl, cookies, userAgent)
-                        ) {
+                while (isActive) {
+                    // Wait for a wake-up signal from WebViewActivity (page finish / cookie change / user action)
+                    // or poll every 1.2s in case Turnstile sets cookies asynchronously.
+                    withTimeoutOrNull(1200) {
+                        CloudflareBypassSignal.channel.receive()
+                    }
+                    if (manualHost != null) {
+                        if (CloudflareBypassSignal.consumeAbort(manualHost)) {
+                            // Re-record abort so outer caller sees it
+                            CloudflareBypassSignal.abort(manualHost)
+                            break
+                        }
+                        if (CloudflareBypassSignal.consumeDismiss(manualHost)) {
+                            CloudflareBypassSignal.dismiss(manualHost)
+                            break
+                        }
+                        if (CloudflareBypassSignal.consumeDone(manualHost)) {
+                            Timber.d("CF: Manual bypass Done tapped by user")
+                            break
+                        }
+                    }
+
+                    cm.flush()
+                    val cookies = cm.getCookie(siteUrl) ?: ""
+                    if (cookies.isNotBlank() && cookies != lastProbedCookies) {
+                        lastProbedCookies = cookies
+                        if (probeIsClear(siteUrl, cookies, userAgent)) {
                             Timber.d("CF: Manual bypass confirmed by probe")
                             break
                         }
                     }
                 }
-                select<Unit> {
-                    signalJob.onJoin {}
-                    cookieJob.onJoin {}
-                }
-                signalJob.cancel()
-                cookieJob.cancel()
             }
         } != null
 
         if (!probeConfirmed) {
             Timber.d( "CF: Manual bypass timed out after ${MANUAL_TIMEOUT.inWholeSeconds}s")
-            webViewUrl.toHttpUrlOrNull()?.host
-                ?.let { CloudflareBypassSignal.notifyBypassFinished(it) }
         }
+        manualHost?.let { CloudflareBypassSignal.notifyBypassFinished(it) }
     }
 
     private fun extractCfClearance(cookies: String?): String {
