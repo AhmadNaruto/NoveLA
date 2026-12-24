@@ -504,7 +504,6 @@ internal class CloudFareVerificationInterceptor(
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            databaseEnabled = true
             useWideViewPort = true
             loadWithOverviewMode = true
             javaScriptCanOpenWindowsAutomatically = true
