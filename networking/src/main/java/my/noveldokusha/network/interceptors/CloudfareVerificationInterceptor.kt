@@ -17,31 +17,27 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.selects.select
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.domain.CloudfareVerificationBypassFailedException
 import my.noveldokusha.core.domain.WebViewCookieManagerInitializationFailedException
-import okhttp3.Call
-import okhttp3.Callback
+import kotlin.time.Duration.Companion.seconds
 import okhttp3.ConnectionPool
-import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.Response
 import okio.Buffer
 import okio.BufferedSink
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import timber.log.Timber
 import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.withLock
-import kotlin.coroutines.resume
-import kotlin.time.Duration.Companion.seconds
 
 private val ERROR_CODES = listOf(HttpsURLConnection.HTTP_FORBIDDEN, HttpsURLConnection.HTTP_UNAVAILABLE, 429)
 private const val TAG = "CloudflareInterceptor"
@@ -204,7 +200,6 @@ internal class CloudFareVerificationInterceptor(
     @ApplicationContext private val appContext: Context,
     private val appPreferences: AppPreferences,
     private val connectionPool: ConnectionPool,
-    private val dns: Dns = Dns.SYSTEM,
 ) : Interceptor {
 
     private val hostLocks = ConcurrentHashMap<String, ReentrantLock>()
@@ -392,7 +387,11 @@ internal class CloudFareVerificationInterceptor(
                 .build()
 
             connectionPool.evictAll()
-            val firstRetryResponse = chain.proceed(firstRetryRequest)
+            val retryChain = chain
+                .withConnectTimeout(15_000, TimeUnit.MILLISECONDS)
+                .withReadTimeout(15_000, TimeUnit.MILLISECONDS)
+                .withWriteTimeout(15_000, TimeUnit.MILLISECONDS)
+            val firstRetryResponse = retryChain.proceed(firstRetryRequest)
 
             if (isNotCloudflare(firstRetryResponse, peekBodySafe(firstRetryResponse))) {
                 resolvedDomains[host] = true
@@ -422,7 +421,11 @@ internal class CloudFareVerificationInterceptor(
                 Timber.w("CF: Skipping manual WebView for $host (app not in foreground)")
                 throw CloudfareVerificationBypassFailedException()
             }
-            clearCookiesForDomain(siteUrl, cookieManager)
+            // Preserve intermediate CF cookies on the first manual attempt (MiruTime parity);
+            // only clear stale cf_clearance when retrying after a failed attempt.
+            if (attempts > 0) {
+                clearCookiesForDomain(siteUrl, cookieManager)
+            }
 
             runBlocking(Dispatchers.IO) {
                 resolveWithWebViewManual(webViewUrl, siteUrl, cookieManager, userAgent)
@@ -447,7 +450,11 @@ internal class CloudFareVerificationInterceptor(
             .build()
 
         connectionPool.evictAll()
-        val finalResponse = chain.proceed(finalRetryRequest)
+        val finalChain = chain
+            .withConnectTimeout(15_000, TimeUnit.MILLISECONDS)
+            .withReadTimeout(15_000, TimeUnit.MILLISECONDS)
+            .withWriteTimeout(15_000, TimeUnit.MILLISECONDS)
+        val finalResponse = finalChain.proceed(finalRetryRequest)
 
         if (!isNotCloudflare(finalResponse, peekBodySafe(finalResponse))) {
             finalResponse.close()
@@ -526,20 +533,16 @@ internal class CloudFareVerificationInterceptor(
     private fun clearCookiesForDomain(url: String, cm: CookieManager) {
         val httpUrl = url.toHttpUrlOrNull() ?: return
         val host = httpUrl.host
-        val cfCookieNames = listOf("cf_clearance", "__cf_bm", "cf_chl_2", "cf_chl_rc_ni", "__cflb")
 
-        for (name in cfCookieNames) {
-            cm.setCookie(url, "$name=; Max-Age=0; Path=/")
-        }
+        // Only expire cf_clearance so other session/Cloudflare helper cookies survive (MiruTime parity).
+        cm.setCookie(url, "cf_clearance=; Max-Age=0; Path=/")
 
         val parts = host.split('.')
         for (i in 0 until parts.size - 1) {
             val domain = parts.subList(i, parts.size).joinToString(".")
             if (domain.contains('.')) {
-                for (name in cfCookieNames) {
-                    cm.setCookie("${httpUrl.scheme}://$domain", "$name=; Max-Age=0; Domain=.$domain; Path=/")
-                    cm.setCookie("${httpUrl.scheme}://$domain", "$name=; Max-Age=0; Domain=$domain; Path=/")
-                }
+                cm.setCookie("${httpUrl.scheme}://$domain", "cf_clearance=; Max-Age=0; Domain=.$domain; Path=/")
+                cm.setCookie("${httpUrl.scheme}://$domain", "cf_clearance=; Max-Age=0; Domain=$domain; Path=/")
             }
         }
         cm.flush()
@@ -649,7 +652,7 @@ internal class CloudFareVerificationInterceptor(
                 putExtra("isBypassMode", true)
                 putExtra("oldCfClearance", oldCfClearance)
                 putExtra("userAgent", userAgent)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             appContext.startActivity(intent)
         }
@@ -680,10 +683,10 @@ internal class CloudFareVerificationInterceptor(
                     }
 
                     cm.flush()
-                    val cookies = cm.getCookie(siteUrl) ?: ""
+                    val cookies = cm.getCookie(webViewUrl) ?: cm.getCookie(siteUrl) ?: ""
                     if (cookies.isNotBlank() && cookies != lastProbedCookies) {
                         lastProbedCookies = cookies
-                        if (probeIsClear(siteUrl, cookies, userAgent)) {
+                        if (probeIsClear(webViewUrl, cookies, userAgent)) {
                             Timber.d("CF: Manual bypass confirmed by probe")
                             break
                         }
@@ -730,71 +733,114 @@ internal class CloudFareVerificationInterceptor(
         }
     }
 
-    private val probeClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .addInterceptor(DecodeResponseInterceptor())
-            .addNetworkInterceptor(ChromeHeadersInterceptor())
-            .dns(dns)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .build()
-    }
-
     /**
-     * Валидирует cf_clearance: только если прямой запрос с кукой и UA
-     * возвращает не-челлендж ответ — обход считается успешным.
-     * Наличие куки само по себе не гарантирует прохождение Turnstile.
+     * Verifies cf_clearance over a clean HttpURLConnection probe (matching MiruTime's
+     * UrlConnectionProbeHttp) so synthetic Sec-CH-UA headers or HTTP/2 stream state do
+     * not falsely reject a valid clearance cookie.
      */
-    private suspend fun probeIsClear(url: String, cookies: String, userAgent: String): Boolean {
-        var currentUrl = url
-        var currentCookies = cookies
-        val originalHost = url.toHttpUrlOrNull()?.host
-        repeat(MAX_PROBE_REDIRECTS) {
-            val request = Request.Builder()
-                .url(currentUrl)
-                .header("User-Agent", userAgent)
-                .apply { if (currentCookies.isNotBlank()) header("Cookie", currentCookies) }
-                .build()
-            val hopResult = suspendCancellableCoroutine<Pair<Boolean, String?>> { cont ->
-                val call = probeClient.newCall(request)
-                cont.invokeOnCancellation { call.cancel() }
-                call.enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: IOException) {
-                        Timber.d("CF: probe failed for $currentUrl: ${e.message}")
-                        cont.resume(false to null)
+    private suspend fun probeIsClear(url: String, cookies: String, userAgent: String): Boolean =
+        withContext(Dispatchers.IO) {
+            var currentUrl = url
+            var currentCookies = cookies
+            val originalHost = url.toHttpUrlOrNull()?.host
+            repeat(MAX_PROBE_REDIRECTS) {
+                val parsed = currentUrl.toHttpUrlOrNull() ?: return@withContext false
+                if (parsed.scheme != "http" && parsed.scheme != "https") return@withContext false
+                val connection = try {
+                    (URI(currentUrl).toURL().openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 10_000
+                        readTimeout = 10_000
+                        requestMethod = "GET"
+                        if (currentCookies.isNotBlank()) setRequestProperty("Cookie", currentCookies)
+                        if (userAgent.isNotBlank()) setRequestProperty("User-Agent", userAgent)
+                        setRequestProperty(
+                            "Accept",
+                            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+                        )
                     }
-                    override fun onResponse(call: Call, response: Response) {
-                        response.use {
-                            val location = response.header("Location")
-                            if (response.code in PROBE_REDIRECT_CODES && !location.isNullOrBlank()) {
-                                val next = response.request.url.resolve(location)?.toString()
-                                cont.resume(false to next)
-                            } else {
-                                val clear = isNotCloudflare(response, peekBodySafe(response), skipStatic = false)
-                                cont.resume(clear to null)
-                            }
-                        }
-                    }
-                })
-            }
-            val nextUrl = hopResult.second
-            if (nextUrl != null) {
-                val nextHost = nextUrl.toHttpUrlOrNull()?.host
-                if (nextHost != null && originalHost != null && !nextHost.equals(originalHost, ignoreCase = true)) {
-                    currentCookies = ""
+                } catch (e: Exception) {
+                    Timber.d("CF: probe openConnection failed for $currentUrl: ${e.message}")
+                    return@withContext false
                 }
-                currentUrl = nextUrl
-                return@repeat
+                try {
+                    val status = connection.responseCode
+                    val location = connection.getHeaderField("Location")
+                    if (status in PROBE_REDIRECT_CODES && !location.isNullOrBlank()) {
+                        val nextUrl = try {
+                            URI(currentUrl).resolve(location).toString()
+                        } catch (_: Exception) {
+                            return@withContext false
+                        }
+                        val nextHost = nextUrl.toHttpUrlOrNull()?.host
+                        if (nextHost != null && originalHost != null &&
+                            !nextHost.equals(originalHost, ignoreCase = true)
+                        ) {
+                            currentCookies = ""
+                        }
+                        currentUrl = nextUrl
+                        return@repeat
+                    }
+                    val stream = if (status >= 400) connection.errorStream else connection.inputStream
+                    val body = stream?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        var total = 0
+                        while (total < MAX_PROBE_BODY_BYTES) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            out.write(buffer, 0, read)
+                        }
+                        out.toByteArray().decodeToString()
+                    }.orEmpty()
+                    val serverHeader = connection.getHeaderField("Server")
+                    val cfMitigated = connection.getHeaderField("cf-mitigated")
+                    return@withContext !isProbeChallenge(
+                        host = parsed.host,
+                        status = status,
+                        body = body,
+                        serverHeader = serverHeader,
+                        cfMitigated = cfMitigated,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.d("CF: probe failed for $currentUrl: ${e.message}")
+                    return@withContext false
+                } finally {
+                    connection.disconnect()
+                }
             }
-            return hopResult.first
+            false
         }
+
+    private fun isProbeChallenge(
+        host: String,
+        status: Int,
+        body: String,
+        serverHeader: String?,
+        cfMitigated: String?,
+    ): Boolean {
+        if (CLOUDFLARE_WHITELIST.any { host.contains(it) }) return false
+        val domainOptions = LuaCfOptionsRegistry.getForHost(host)
+        if (domainOptions?.whitelist == true) return false
+        if (cfMitigated.equals("challenge", ignoreCase = true)) return true
+        val ignoredMarkers = domainOptions?.ignoreMarkers ?: emptySet()
+        val activeMarkers = ALL_CF_MARKERS.filter { it !in ignoredMarkers }
+        val hasMarkers = activeMarkers.any { body.contains(it, ignoreCase = true) }
+        val isCfServer = serverHeader?.let {
+            it.contains("cloudflare", true) || it.contains("ddos-guard", true)
+        } == true
+        if ((status == 200 || status in ERROR_CODES) && hasMarkers && isCfServer) return true
+        val triggerMarkers = domainOptions?.triggerMarkers ?: emptySet()
+        if (triggerMarkers.any { body.contains(it, ignoreCase = true) }) return true
         return false
     }
 
     private companion object {
         const val MAX_PROBE_REDIRECTS = 4
+        const val MAX_PROBE_BODY_BYTES = 512 * 1024
         val PROBE_REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     }
 }

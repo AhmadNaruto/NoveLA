@@ -68,19 +68,20 @@ class WebViewActivity : ComponentActivity() {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                useWideViewPort = true
-                loadWithOverviewMode = true
-                javaScriptCanOpenWindowsAutomatically = true
-                setSupportMultipleWindows(true)
                 if (isBypassMode) {
                     cacheMode = WebSettings.LOAD_NO_CACHE
                     allowContentAccess = false
+                } else {
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
+                    javaScriptCanOpenWindowsAutomatically = true
+                    setSupportMultipleWindows(true)
+                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 }
                 userAgentString = requestedUserAgent.takeIf { it.isNotBlank() }
                     ?: presetUA
                     ?: resolveUserAgent(appPreferences, this@WebViewActivity)
                 setAllowFileAccess(false)
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             }
         }
 
@@ -89,41 +90,43 @@ class WebViewActivity : ComponentActivity() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
-        translateBridge = NovelaTranslateBridge(
-            webView,
-            translationManager,
-            lifecycleScope,
-            onError = { toasty.show("Translation failed") }
-        )
-        webView.addJavascriptInterface(translateBridge, "NovelaTranslate")
+        if (!isBypassMode) {
+            translateBridge = NovelaTranslateBridge(
+                webView,
+                translationManager,
+                lifecycleScope,
+                onError = { toasty.show("Translation failed") }
+            )
+            webView.addJavascriptInterface(translateBridge, "NovelaTranslate")
 
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onCreateWindow(
-                view: WebView?,
-                isDialog: Boolean,
-                isUserGesture: Boolean,
-                resultMsg: android.os.Message?
-            ): Boolean {
-                val targetUrl = view?.hitTestResult?.extra
-                if (!targetUrl.isNullOrBlank() && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://"))) {
-                    view.loadUrl(targetUrl)
-                    return true
-                }
-                val newWebView = WebView(this@WebViewActivity)
-                newWebView.webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
-                        val url = req?.url?.toString()
-                        if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
-                            webView.loadUrl(url)
-                        }
-                        newWebView.destroy()
+            webView.webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: android.os.Message?
+                ): Boolean {
+                    val targetUrl = view?.hitTestResult?.extra
+                    if (!targetUrl.isNullOrBlank() && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://"))) {
+                        view.loadUrl(targetUrl)
                         return true
                     }
+                    val newWebView = WebView(this@WebViewActivity)
+                    newWebView.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                            val url = req?.url?.toString()
+                            if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
+                                webView.loadUrl(url)
+                            }
+                            newWebView.destroy()
+                            return true
+                        }
+                    }
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    transport.webView = newWebView
+                    resultMsg.sendToTarget()
+                    return true
                 }
-                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                transport.webView = newWebView
-                resultMsg.sendToTarget()
-                return true
             }
         }
 
@@ -290,7 +293,7 @@ class WebViewActivity : ComponentActivity() {
                             webView.url?.let { extractLocalStorage(it) }
                         }
                     }
-                    webView.url?.let { currentUrl = it }
+                    webView.url?.let { if (it != currentUrl) currentUrl = it }
                     delay(500)
                 }
             }
@@ -359,7 +362,11 @@ class WebViewActivity : ComponentActivity() {
             }
         }
 
-        webView.loadUrl(currentTargetUrl)
+        if (isBypassMode) {
+            webView.loadUrl(currentTargetUrl, mapOf("Cache-Control" to "no-store"))
+        } else {
+            webView.loadUrl(currentTargetUrl)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

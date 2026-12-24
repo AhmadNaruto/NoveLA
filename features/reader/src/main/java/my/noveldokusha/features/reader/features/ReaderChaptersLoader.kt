@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import my.noveldokusha.core.Response
 import my.noveldokusha.core.chapterContentIssue
+import my.noveldokusha.core.domain.CloudfareVerificationBypassFailedException
 import my.noveldokusha.features.reader.ReaderRepository
 import my.noveldokusha.features.reader.domain.ChapterState
 import my.noveldokusha.features.reader.domain.ChapterStats
@@ -107,6 +108,12 @@ internal class ReaderChaptersLoader(
                 loaderQueue.remove(LoadChapter.Type.Next)
             }
         }
+
+    private fun blockOnCloudflareFailure() {
+        autoResetJob?.cancel()
+        autoResetJob = null
+        _hasLoadingError = true
+    }
 
     init {
         startChapterLoaderWatcher()
@@ -864,13 +871,15 @@ internal class ReaderChaptersLoader(
             is Response.Error -> {
                 Timber.w("ReaderLoad: chapter body ERROR idx=$chapterIndex msg=${res.message}")
                 failedChapterIndex = chapterIndex
+                val isCfBypassFailure = res.exception is CloudfareVerificationBypassFailedException ||
+                    res.exception.cause is CloudfareVerificationBypassFailedException
                 withContext(Dispatchers.Main.immediate) {
                     chaptersStats[chapter.url] = ChapterStats(
                         chapter = chapter,
                         itemsCount = 1,
                         orderedChaptersIndex = chapterIndex
                     )
-                    hasLoadingError = true
+                    if (isCfBypassFailure) blockOnCloudflareFailure() else hasLoadingError = true
                 }
                 maintainPosition {
                     remove(itemProgressBar)
