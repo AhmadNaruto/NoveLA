@@ -1,6 +1,7 @@
 package my.noveldokusha.network.interceptors
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.net.http.SslError
@@ -187,6 +188,16 @@ object CloudflareBypassSignal {
     fun notifyBypassFinished(host: String) {
         _bypassFinished.tryEmit(host)
     }
+
+    // Requested when user manually opens WebView and obtains/refreshes cookies so
+    // the interceptor immediately drops any active cooldown for that host.
+    private val cooldownResetHosts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    fun requestCooldownReset(host: String) {
+        if (host.isNotBlank()) cooldownResetHosts.add(host)
+    }
+
+    fun consumeCooldownReset(host: String): Boolean = cooldownResetHosts.remove(host)
 }
 
 internal class CloudFareVerificationInterceptor(
@@ -207,8 +218,14 @@ internal class CloudFareVerificationInterceptor(
     // разбудить флоу B. Очередь оставляет в канале единственного вейтера.
     private val manualBypassLock = ReentrantLock()
 
-    private fun isOnCooldown(host: String): Boolean =
-        cooldownUntil[host]?.let { System.currentTimeMillis() < it } ?: false
+    private fun isOnCooldown(host: String): Boolean {
+        if (CloudflareBypassSignal.consumeCooldownReset(host)) {
+            cooldownUntil.remove(host)
+            manualAttempts.remove(host)
+            return false
+        }
+        return cooldownUntil[host]?.let { System.currentTimeMillis() < it } ?: false
+    }
 
     private val ALL_CF_MARKERS = listOf(
         "cf-challenge",
@@ -401,6 +418,10 @@ internal class CloudFareVerificationInterceptor(
         Timber.d( "CF: Step 2 - manual attempt ${attempts + 1}/$MAX_MANUAL_ATTEMPTS for $host, webViewUrl=$webViewUrl")
 
         manualBypassLock.withLock {
+            if (!isProcessForeground()) {
+                Timber.w("CF: Skipping manual WebView for $host (app not in foreground)")
+                throw CloudfareVerificationBypassFailedException()
+            }
             clearCookiesForDomain(siteUrl, cookieManager)
 
             runBlocking(Dispatchers.IO) {
@@ -698,11 +719,24 @@ internal class CloudFareVerificationInterceptor(
         return try { response.peekBody(65536).string() } catch (e: Exception) { "" }
     }
 
+    private fun isProcessForeground(): Boolean {
+        return try {
+            val state = ActivityManager.RunningAppProcessInfo()
+            ActivityManager.getMyMemoryState(state)
+            state.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        } catch (e: Exception) {
+            Timber.w(e, "CF: Failed to check foreground state")
+            true
+        }
+    }
+
     private val probeClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .addInterceptor(DecodeResponseInterceptor())
             .addNetworkInterceptor(ChromeHeadersInterceptor())
             .dns(dns)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
@@ -714,28 +748,53 @@ internal class CloudFareVerificationInterceptor(
      * Наличие куки само по себе не гарантирует прохождение Turnstile.
      */
     private suspend fun probeIsClear(url: String, cookies: String, userAgent: String): Boolean {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", userAgent)
-            .apply { if (cookies.isNotBlank()) header("Cookie", cookies) }
-            .build()
-        return suspendCancellableCoroutine { cont ->
-            val call = probeClient.newCall(request)
-            // Канселим активный probe при отмене корутины (withTimeoutOrNull/select),
-            // иначе blocking-execute затягивал удержание hostLock до ~30с.
-            cont.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    Timber.d( "CF: probe failed for $url: ${e.message}")
-                    cont.resume(false)
-                }
-                override fun onResponse(call: Call, response: Response) {
-                    response.use {
-                        // skipStatic=false: probe обязан проверять маркеры и на .json/.txt
-                        cont.resume(isNotCloudflare(response, peekBodySafe(response), skipStatic = false))
+        var currentUrl = url
+        var currentCookies = cookies
+        val originalHost = url.toHttpUrlOrNull()?.host
+        repeat(MAX_PROBE_REDIRECTS) {
+            val request = Request.Builder()
+                .url(currentUrl)
+                .header("User-Agent", userAgent)
+                .apply { if (currentCookies.isNotBlank()) header("Cookie", currentCookies) }
+                .build()
+            val hopResult = suspendCancellableCoroutine<Pair<Boolean, String?>> { cont ->
+                val call = probeClient.newCall(request)
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        Timber.d("CF: probe failed for $currentUrl: ${e.message}")
+                        cont.resume(false to null)
                     }
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use {
+                            val location = response.header("Location")
+                            if (response.code in PROBE_REDIRECT_CODES && !location.isNullOrBlank()) {
+                                val next = response.request.url.resolve(location)?.toString()
+                                cont.resume(false to next)
+                            } else {
+                                val clear = isNotCloudflare(response, peekBodySafe(response), skipStatic = false)
+                                cont.resume(clear to null)
+                            }
+                        }
+                    }
+                })
+            }
+            val nextUrl = hopResult.second
+            if (nextUrl != null) {
+                val nextHost = nextUrl.toHttpUrlOrNull()?.host
+                if (nextHost != null && originalHost != null && !nextHost.equals(originalHost, ignoreCase = true)) {
+                    currentCookies = ""
                 }
-            })
+                currentUrl = nextUrl
+                return@repeat
+            }
+            return hopResult.first
         }
+        return false
+    }
+
+    private companion object {
+        const val MAX_PROBE_REDIRECTS = 4
+        val PROBE_REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     }
 }

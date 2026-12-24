@@ -52,6 +52,7 @@ class WebViewActivity : ComponentActivity() {
     private var lastSignaledClearance: String = ""
     private var hasAutoClosed: Boolean = false  // ponytail: dedup guard for auto-close paths
     private var isTranslatedState by mutableStateOf(false)
+    private var bypassStatusTextState by mutableStateOf<String?>(null)
     private lateinit var webView: WebView
     private lateinit var translateBridge: NovelaTranslateBridge
 
@@ -128,6 +129,13 @@ class WebViewActivity : ComponentActivity() {
 
         webView.webViewClient = object : WebViewClient() {
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (isBypassMode) {
+                    bypassStatusTextState = "Loading verification page..."
+                }
+            }
+
             override fun onReceivedSslError(
                 view: WebView?,
                 handler: SslErrorHandler?,
@@ -184,7 +192,15 @@ class WebViewActivity : ComponentActivity() {
                 // ponytail: auto-close on cf_clearance in bypass mode — server-set cookies
                 // are already in CookieManager by onPageFinished; Turnstile JS cookies
                 // are caught by the polling fallback below.
-                if (isBypassMode) autoCloseOnClearance()
+                if (isBypassMode) {
+                    val cookies = CookieManager.getInstance().getCookie(url ?: currentTargetUrl) ?: ""
+                    bypassStatusTextState = if (extractCfClearance(cookies).isNotEmpty()) {
+                        "Verifying clearance..."
+                    } else {
+                        "Waiting for Cloudflare verification..."
+                    }
+                    autoCloseOnClearance()
+                }
                 // Извлечение localStorage для плагинов (Bearer Token и т.д.)
                 if (!isBypassMode && url != null) {
                     extractLocalStorage(url)
@@ -212,6 +228,9 @@ class WebViewActivity : ComponentActivity() {
             ) {
                 super.onReceivedError(view, request, error)
                 Timber.e("Network error: code=${error?.errorCode}, desc=${error?.description}, url=${request?.url}")
+                if (isBypassMode && request?.isForMainFrame == true) {
+                    bypassStatusTextState = "Connection error — tap Reload or Close"
+                }
                 abortBypassIfFatal(
                     url = request?.url?.toString(),
                     isMainFrame = request?.isForMainFrame == true,
@@ -283,9 +302,13 @@ class WebViewActivity : ComponentActivity() {
             }
 
             Theme(themeProvider = themeProvider) {
+                if (isBypassMode && bypassStatusTextState == null) {
+                    bypassStatusTextState = "Loading verification page..."
+                }
                 WebViewScreen(
                     toolbarTitle = currentUrl,
                     isReady = isReady,
+                    bypassStatusText = if (isBypassMode) bypassStatusTextState else null,
                     webViewFactory = { webView },
                     onNavigateToUrl = { url -> webView.loadUrl(url) },
                     onBackClicked = {
@@ -294,6 +317,7 @@ class WebViewActivity : ComponentActivity() {
                             // Без flush куки сессии (логин) остаются только в памяти
                             // WebView и теряются при убийстве процесса системой.
                             CookieManager.getInstance().flush()
+                            notifyManualSolveIfCleared()
                             finish()
                         }
                     },
@@ -397,10 +421,23 @@ class WebViewActivity : ComponentActivity() {
         val newCf = extractCfClearance(cookies)
         if (newCf.isNotEmpty() && newCf != oldCfClearance && newCf != lastSignaledClearance) {
             lastSignaledClearance = newCf
+            bypassStatusTextState = "Verifying clearance..."
             val host = Uri.parse(activeUrl).host ?: Uri.parse(currentTargetUrl).host ?: ""
             Timber.d("CF: new cf_clearance observed in bypass WebView, waking probe (host=$host)")
             cm.flush()
             CloudflareBypassSignal.channel.trySend(Unit)
+        }
+    }
+
+    private fun notifyManualSolveIfCleared() {
+        val activeUrl = webView.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?: currentTargetUrl
+        val host = Uri.parse(activeUrl).host ?: Uri.parse(currentTargetUrl).host ?: return
+        val cookies = CookieManager.getInstance().getCookie(activeUrl)
+            ?: CookieManager.getInstance().getCookie(currentTargetUrl)
+            ?: ""
+        if (extractCfClearance(cookies).isNotEmpty()) {
+            CloudflareBypassSignal.requestCooldownReset(host)
         }
     }
 
@@ -465,7 +502,10 @@ class WebViewActivity : ComponentActivity() {
     override fun onPause() {
         // Каждый уход в фон может быть последним перед убийством процесса:
         // сбрасываем куки на диск, иначе залогиненная сессия теряется.
-        if (::webView.isInitialized) CookieManager.getInstance().flush()
+        if (::webView.isInitialized) {
+            CookieManager.getInstance().flush()
+            if (!isBypassMode) notifyManualSolveIfCleared()
+        }
         super.onPause()
     }
 

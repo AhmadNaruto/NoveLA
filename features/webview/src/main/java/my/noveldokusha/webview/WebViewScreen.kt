@@ -85,6 +85,7 @@ internal fun <T : View> WebViewScreen(
     translationEnabled: Boolean = false,
     isTranslated: Boolean = false,
     onTranslateClicked: () -> Unit = {},
+    bypassStatusText: String? = null,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -203,6 +204,21 @@ internal fun <T : View> WebViewScreen(
                             icon = Icons.Default.Delete,
                             label = "Clear",
                             onClick = onClearCookiesClicked
+                        )
+                    }
+
+                    if (!bypassStatusText.isNullOrBlank()) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                        )
+                        Text(
+                            text = bypassStatusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
                     }
                 }
