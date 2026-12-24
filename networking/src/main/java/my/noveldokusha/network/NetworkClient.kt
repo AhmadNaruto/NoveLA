@@ -111,10 +111,10 @@ class ScraperNetworkClient @Inject constructor(
                 if (appInternalState.isDebugMode) {
                     okhttpLoggingInterceptor?.let { addInterceptor(it) }
                 }
-                addInterceptor(UserAgentInterceptor(appPreferences))
+                addInterceptor(UserAgentInterceptor(appPreferences, appContext))
                 addInterceptor(DecodeResponseInterceptor())
                 addInterceptor(ServerErrorRetryInterceptor())
-                addInterceptor(CloudFareVerificationInterceptor(appContext, appPreferences, cfConnectionPool))
+                addInterceptor(CloudFareVerificationInterceptor(appContext, appPreferences, cfConnectionPool, fallbackDns))
                 // Chrome-like header set/order on the wire (runs after BridgeInterceptor)
                 addNetworkInterceptor(ChromeHeadersInterceptor())
                 // Enforce SSRF protection on every redirect hop and post-DNS connection for Lua plugins

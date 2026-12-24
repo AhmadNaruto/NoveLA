@@ -49,6 +49,7 @@ class WebViewActivity : ComponentActivity() {
     private var isBypassMode: Boolean = false
     private var oldCfClearance: String = ""
     private var hasAutoClosed: Boolean = false  // ponytail: dedup guard for auto-close paths
+    private var isTranslatedState by mutableStateOf(false)
     private lateinit var webView: WebView
     private lateinit var translateBridge: NovelaTranslateBridge
 
@@ -64,7 +65,12 @@ class WebViewActivity : ComponentActivity() {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                userAgentString = presetUA ?: resolveUserAgent(appPreferences)
+                databaseEnabled = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                javaScriptCanOpenWindowsAutomatically = true
+                setSupportMultipleWindows(true)
+                userAgentString = presetUA ?: resolveUserAgent(appPreferences, this@WebViewActivity)
                 setAllowFileAccess(false)
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             }
@@ -75,10 +81,141 @@ class WebViewActivity : ComponentActivity() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
+        translateBridge = NovelaTranslateBridge(
+            webView,
+            translationManager,
+            lifecycleScope,
+            onError = { toasty.show("Translation failed") }
+        )
+        webView.addJavascriptInterface(translateBridge, "NovelaTranslate")
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: android.os.Message?
+            ): Boolean {
+                val targetUrl = view?.hitTestResult?.extra
+                if (!targetUrl.isNullOrBlank() && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://"))) {
+                    view.loadUrl(targetUrl)
+                    return true
+                }
+                val newWebView = WebView(this@WebViewActivity)
+                newWebView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                        val url = req?.url?.toString()
+                        if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
+                            webView.loadUrl(url)
+                        }
+                        newWebView.destroy()
+                        return true
+                    }
+                }
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                transport.webView = newWebView
+                resultMsg.sendToTarget()
+                return true
+            }
+        }
+
+        webView.webViewClient = object : WebViewClient() {
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: SslErrorHandler?,
+                error: SslError?
+            ) {
+                val errorUrl = error?.url
+                Timber.e("SSL error: ${error?.primaryError} url=$errorUrl, cancelling request")
+                handler?.cancel()
+                val mainHost = try { Uri.parse(view?.url ?: currentTargetUrl).host } catch (_: Exception) { null }
+                val errorHost = try { errorUrl?.let { Uri.parse(it).host } } catch (_: Exception) { null }
+                val isMainOrChallengeHost = errorHost == null || mainHost == null ||
+                    errorHost.equals(mainHost, ignoreCase = true) ||
+                    errorHost.endsWith(".$mainHost", ignoreCase = true) ||
+                    isChallengePlatformUrl(errorUrl)
+                if (isMainOrChallengeHost) {
+                    toasty.show("Secure connection failed")
+                    abortBypassIfFatal(
+                        url = errorUrl,
+                        isMainFrame = true,
+                        errorCode = WebViewClient.ERROR_FAILED_SSL_HANDSHAKE
+                    )
+                }
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val url = request?.url?.toString() ?: return false
+                val scheme = request.url.scheme?.lowercase()
+                return when {
+                    scheme == "http" || scheme == "https" -> false
+                    // Cloudflare Turnstile рендерит свой iframe как about:blank /
+                    // about:srcdoc — эти URL обязательны для мобильного обхода.
+                    scheme == "about" && (
+                        url.startsWith("about:blank", ignoreCase = true) ||
+                            url.startsWith("about:srcdoc", ignoreCase = true)
+                        ) -> false
+                    else -> {
+                        Timber.d("Ignoring unsupported scheme: $url")
+                        true
+                    }
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                // Инъекция JS-обвязки перевода только вне bypass-режима и только на http(s)-документы.
+                if (!isBypassMode && url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                    webView.evaluateJavascript(PAGE_TRANSLATOR_JS, null)
+                    isTranslatedState = false
+                    translateBridge.setActive(false)
+                }
+                // ponytail: auto-close on cf_clearance in bypass mode — server-set cookies
+                // are already in CookieManager by onPageFinished; Turnstile JS cookies
+                // are caught by the polling fallback below.
+                if (isBypassMode) autoCloseOnClearance()
+                // Извлечение localStorage для плагинов (Bearer Token и т.д.)
+                if (!isBypassMode && url != null) {
+                    extractLocalStorage(url)
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?
+            ) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                Timber.w("HTTP error ${errorResponse?.statusCode} for ${request?.url} isForMainFrame=${request?.isForMainFrame}")
+                abortBypassIfFatal(
+                    url = request?.url?.toString(),
+                    isMainFrame = request?.isForMainFrame == true,
+                    errorCode = null
+                )
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                Timber.e("Network error: code=${error?.errorCode}, desc=${error?.description}, url=${request?.url}")
+                abortBypassIfFatal(
+                    url = request?.url?.toString(),
+                    isMainFrame = request?.isForMainFrame == true,
+                    errorCode = error?.errorCode
+                )
+            }
+        }
+
         setContent {
-            var isReady by remember { mutableStateOf(isBypassMode) }
+            val isReady by remember { mutableStateOf(isBypassMode) }
             var currentUrl by remember { mutableStateOf(currentTargetUrl) }
-            var isTranslated by remember { mutableStateOf(false) }
 
             // Резолв target: сначала по bookUrl (если передан), затем по URL WebView.
             // scraper.getCompatibleSource ищет sourceId по baseUrl плагина.
@@ -92,92 +229,6 @@ class WebViewActivity : ComponentActivity() {
                 }
             }
             val translationEnabled = !isBypassMode && resolvedTarget.isNotBlank()
-
-            webView.webViewClient = object : WebViewClient() {
-
-                // ✅ ИСПРАВЛЕНИЕ: обработка SSL-ошибок (handshake failed, net_error -100)
-                // Без этого WebView молча отменяет запрос при любой проблеме с сертификатом,
-                // что особенно актуально при обходе Cloudflare.
-                override fun onReceivedSslError(
-                    view: WebView?,
-                    handler: SslErrorHandler?,
-                    error: SslError?
-                ) {
-                    Timber.e("SSL error: ${error?.primaryError}, cancelling request")
-                    handler?.cancel()
-                    toasty.show("Secure connection failed")
-                }
-
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?
-                ): Boolean {
-                    val url = request?.url?.toString() ?: return false
-                    val scheme = request.url.scheme?.lowercase()
-                    return when {
-                        scheme == "http" || scheme == "https" -> false
-                        // Cloudflare Turnstile рендерит свой iframe как about:blank /
-                        // about:srcdoc — эти URL обязательны для мобильного обхода.
-                        scheme == "about" && (
-                            url.startsWith("about:blank", ignoreCase = true) ||
-                                url.startsWith("about:srcdoc", ignoreCase = true)
-                            ) -> false
-                        else -> {
-                            Timber.d("Ignoring unsupported scheme: $url")
-                            true
-                        }
-                    }
-                }
-
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    // Инъекция JS-обвязки перевода только вне bypass-режима и только на http(s)-документы.
-                    if (!isBypassMode && url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
-                        webView.evaluateJavascript(PAGE_TRANSLATOR_JS, null)
-                        isTranslated = false
-                        translateBridge.setActive(false)
-                    }
-                    // ponytail: auto-close on cf_clearance in bypass mode — server-set cookies
-                    // are already in CookieManager by onPageFinished; Turnstile JS cookies
-                    // are caught by the polling fallback below.
-                    if (isBypassMode) autoCloseOnClearance()
-                    // Извлечение localStorage для плагинов (Bearer Token и т.д.)
-                    if (!isBypassMode && url != null) {
-                        extractLocalStorage(url)
-                    }
-                }
-
-                // ✅ ИСПРАВЛЕНИЕ: логируем HTTP ошибки для диагностики
-                override fun onReceivedHttpError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    errorResponse: WebResourceResponse?
-                ) {
-                    super.onReceivedHttpError(view, request, errorResponse)
-                    // isForMainFrame различает навигацию от subresource/fetch.
-                    Timber.w("HTTP error ${errorResponse?.statusCode} for ${request?.url} isForMainFrame=${request?.isForMainFrame}")
-                    abortBypassIfFatal(
-                        url = request?.url?.toString(),
-                        isMainFrame = request?.isForMainFrame == true,
-                        errorCode = null
-                    )
-                }
-
-                // ✅ ИСПРАВЛЕНИЕ: логируем сетевые ошибки для диагностики
-                override fun onReceivedError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    error: WebResourceError?
-                ) {
-                    super.onReceivedError(view, request, error)
-                    Timber.e("Network error: code=${error?.errorCode}, desc=${error?.description}, url=${request?.url}")
-                    abortBypassIfFatal(
-                        url = request?.url?.toString(),
-                        isMainFrame = request?.isForMainFrame == true,
-                        errorCode = error?.errorCode
-                    )
-                }
-            }
 
             // ponytail: fallback — close on interceptor's terminal signal (success/give-up/timeout).
             // This catches cases where autoCloseOnClearance didn't fire (e.g., signal arrived
@@ -251,9 +302,9 @@ class WebViewActivity : ComponentActivity() {
                     onClearCookiesClicked = { hardResetSession() },
                     onCopyUrlClicked = { copyToClipboard(webView.url ?: currentUrl) },
                     translationEnabled = translationEnabled,
-                    isTranslated = isTranslated,
+                    isTranslated = isTranslatedState,
                     onTranslateClicked = {
-                        if (isTranslated) {
+                        if (isTranslatedState) {
                             // Закрываем гейт моста до restore(): отказ летящего батча
                             // (устаревшей генерации) не должен показывать toast.
                             translateBridge.setActive(false)
@@ -270,21 +321,12 @@ class WebViewActivity : ComponentActivity() {
                             translateBridge.setActive(true)
                             webView.evaluateJavascript("window.__novelaPageTranslator.start('$target')", null)
                         }
-                        isTranslated = !isTranslated
+                        isTranslatedState = !isTranslatedState
                     }
                 )
             }
         }
 
-        // Мост JS→Kotlin→JS регистрируется безусловно (в bypass-режиме он просто
-        // не используется — JS-обвязка в onPageFinished не инъецируется, кнопка скрыта).
-        translateBridge = NovelaTranslateBridge(
-            webView,
-            translationManager,
-            lifecycleScope,
-            onError = { toasty.show("Translation failed") }
-        )
-        webView.addJavascriptInterface(translateBridge, "NovelaTranslate")
         webView.loadUrl(currentTargetUrl)
     }
 
@@ -335,13 +377,18 @@ class WebViewActivity : ComponentActivity() {
     // ponytail: safe auto-close — correct order (flush → signal → finish), dedup, guard
     private fun autoCloseOnClearance() {
         if (isFinishing || hasAutoClosed || !isBypassMode) return
-        val cookies = CookieManager.getInstance().getCookie(currentTargetUrl) ?: ""
+        val activeUrl = webView.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?: currentTargetUrl
+        val cm = CookieManager.getInstance()
+        val cookies = cm.getCookie(activeUrl)
+            ?: cm.getCookie(currentTargetUrl)
+            ?: ""
         val newCf = extractCfClearance(cookies)
         if (newCf.isEmpty() || newCf == oldCfClearance) return
         hasAutoClosed = true
-        val host = Uri.parse(currentTargetUrl).host ?: ""
+        val host = Uri.parse(activeUrl).host ?: Uri.parse(currentTargetUrl).host ?: ""
         Timber.d("CF: cf_clearance detected in bypass WebView, auto-closing (host=$host)")
-        CookieManager.getInstance().flush()
+        cm.flush()
         CloudflareBypassSignal.notifyBypassFinished(host)
         CloudflareBypassSignal.channel.trySend(Unit)
         finish()
@@ -365,6 +412,7 @@ class WebViewActivity : ComponentActivity() {
             WebViewClient.ERROR_HOST_LOOKUP,
             WebViewClient.ERROR_CONNECT,
             WebViewClient.ERROR_TIMEOUT,
+            WebViewClient.ERROR_FAILED_SSL_HANDSHAKE,
         )
     }
 

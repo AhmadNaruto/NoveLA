@@ -23,6 +23,7 @@ import my.noveldokusha.core.domain.WebViewCookieManagerInitializationFailedExcep
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -163,7 +164,8 @@ object CloudflareBypassSignal {
 internal class CloudFareVerificationInterceptor(
     @ApplicationContext private val appContext: Context,
     private val appPreferences: AppPreferences,
-    private val connectionPool: ConnectionPool
+    private val connectionPool: ConnectionPool,
+    private val dns: Dns = Dns.SYSTEM,
 ) : Interceptor {
 
     private val hostLocks = ConcurrentHashMap<String, ReentrantLock>()
@@ -260,7 +262,7 @@ internal class CloudFareVerificationInterceptor(
             hostLock.withLock {
                 val cookieManager = CookieManager.getInstance()
                     ?: throw WebViewCookieManagerInitializationFailedException()
-                val userAgent = originalRequest.header("User-Agent") ?: resolveUserAgent(appPreferences)
+                val userAgent = originalRequest.header("User-Agent") ?: resolveUserAgent(appPreferences, appContext)
 
                 val existingCookie = cookieManager.getCookie(siteUrl) ?: ""
                 if (resolvedDomains.containsKey(host) || existingCookie.contains("cf_clearance")) {
@@ -473,15 +475,20 @@ internal class CloudFareVerificationInterceptor(
     private fun clearCookiesForDomain(url: String, cm: CookieManager) {
         val httpUrl = url.toHttpUrlOrNull() ?: return
         val host = httpUrl.host
+        val cfCookieNames = listOf("cf_clearance", "__cf_bm", "cf_chl_2", "cf_chl_rc_ni", "__cflb")
 
-        cm.setCookie(url, "cf_clearance=; Max-Age=0; Path=/")
+        for (name in cfCookieNames) {
+            cm.setCookie(url, "$name=; Max-Age=0; Path=/")
+        }
 
         val parts = host.split('.')
         for (i in 0 until parts.size - 1) {
             val domain = parts.subList(i, parts.size).joinToString(".")
             if (domain.contains('.')) {
-                cm.setCookie("${httpUrl.scheme}://$domain", "cf_clearance=; Max-Age=0; Domain=.$domain; Path=/")
-                cm.setCookie("${httpUrl.scheme}://$domain", "cf_clearance=; Max-Age=0; Domain=$domain; Path=/")
+                for (name in cfCookieNames) {
+                    cm.setCookie("${httpUrl.scheme}://$domain", "$name=; Max-Age=0; Domain=.$domain; Path=/")
+                    cm.setCookie("${httpUrl.scheme}://$domain", "$name=; Max-Age=0; Domain=$domain; Path=/")
+                }
             }
         }
         cm.flush()
@@ -497,17 +504,32 @@ internal class CloudFareVerificationInterceptor(
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            databaseEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            javaScriptCanOpenWindowsAutomatically = true
             userAgentString = userAgent
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         }
+        // Provide a non-zero viewport so Turnstile JS checks (innerWidth/innerHeight) do not stall
+        webView.layout(0, 0, 1080, 1920)
         var probeConfirmed = false
+        var mainSslFailed = false
+        val targetHost = webViewUrl.toHttpUrlOrNull()?.host
         try {
             webView.webViewClient = object : WebViewClient() {
                 override fun onReceivedSslError(
                     view: WebView?, handler: SslErrorHandler?, error: SslError?
                 ) {
-                    Timber.e("CF WebView SSL error: ${error?.primaryError}")
+                    val errorHost = error?.url?.toHttpUrlOrNull()?.host
+                    Timber.e("CF WebView SSL error: ${error?.primaryError} url=${error?.url}")
                     handler?.cancel()
+                    if (errorHost == null || targetHost == null ||
+                        errorHost.equals(targetHost, ignoreCase = true) ||
+                        errorHost.endsWith(".$targetHost", ignoreCase = true)
+                    ) {
+                        mainSslFailed = true
+                    }
                 }
                 override fun onReceivedError(
                     view: WebView?, request: WebResourceRequest?, error: WebResourceError?
@@ -519,6 +541,10 @@ internal class CloudFareVerificationInterceptor(
             webView.loadUrl(webViewUrl)
             for (i in 1..30) {
                 delay(500)
+                if (mainSslFailed) {
+                    Timber.w("CF: Aborting auto WebView due to main host SSL error")
+                    break
+                }
                 val currentUrl = webView.url
                 if (currentUrl != null && IP_BLOCKED_URL_MARKERS.any {
                         currentUrl.contains(it, ignoreCase = true)
@@ -622,10 +648,15 @@ internal class CloudFareVerificationInterceptor(
         return try { response.peekBody(65536).string() } catch (e: Exception) { "" }
     }
 
-    private val probeClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val probeClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .addInterceptor(DecodeResponseInterceptor())
+            .addNetworkInterceptor(ChromeHeadersInterceptor())
+            .dns(dns)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
 
     /**
      * Валидирует cf_clearance: только если прямой запрос с кукой и UA

@@ -1,28 +1,52 @@
 package my.noveldokusha.network.interceptors
 
+import android.content.Context
+import android.webkit.WebSettings
 import my.noveldokusha.core.appPreferences.AppPreferences
 import okhttp3.Interceptor
 import okhttp3.Response
 import timber.log.Timber
 
-// Выносим константу ВНЕ класса.
-// Теперь это топовая переменная уровня пакета.
-//const val GLOBAL_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-//const val GLOBAL_USER_AGENT = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.6167.164 Mobile Safari/537.36"
-const val GLOBAL_USER_AGENT = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36"
+// Fallback UA when WebSettings.getDefaultUserAgent is unavailable (e.g. unit tests or broken WebView).
+const val GLOBAL_USER_AGENT = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36"
+
+@Volatile
+private var cachedDeviceUserAgent: String? = null
+
+private fun resolveDeviceWebViewUserAgent(context: Context): String? {
+    cachedDeviceUserAgent?.let { return it }
+    return try {
+        // Strip "; wv" so the UA matches mobile Chrome while keeping the exact Chromium
+        // major version of the installed System WebView (matching navigator.userAgentData / TLS).
+        WebSettings.getDefaultUserAgent(context)
+            .replace("; wv", "")
+            .takeIf { it.isNotBlank() && it.isAscii() }
+            ?.also { cachedDeviceUserAgent = it }
+    } catch (e: Exception) {
+        Timber.w(e, "Failed to read default WebView User-Agent")
+        null
+    }
+}
 
 /**
  * Возвращает эффективный User-Agent: кастомный из настроек, если задан и валиден,
- * иначе — [GLOBAL_USER_AGENT] по умолчанию.
+ * иначе — реальный User-Agent системного WebView (без `; wv`), или [GLOBAL_USER_AGENT].
  */
-fun resolveUserAgent(appPreferences: AppPreferences): String {
+fun resolveUserAgent(appPreferences: AppPreferences, context: Context? = null): String {
     val custom = appPreferences.SCRAPER_USER_AGENT.value
-    return if (custom.isNotBlank() && custom.isAscii()) custom else GLOBAL_USER_AGENT
+    if (custom.isNotBlank() && custom.isAscii()) return custom
+    if (context != null) {
+        resolveDeviceWebViewUserAgent(context)?.let { return it }
+    }
+    return cachedDeviceUserAgent ?: GLOBAL_USER_AGENT
 }
 
 private fun String.isAscii(): Boolean = all { it.code in 0..127 }
 
-class UserAgentInterceptor(private val appPreferences: AppPreferences) : Interceptor {
+class UserAgentInterceptor(
+    private val appPreferences: AppPreferences,
+    private val appContext: Context? = null,
+) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
@@ -60,7 +84,7 @@ class UserAgentInterceptor(private val appPreferences: AppPreferences) : Interce
         }
 
         Timber.d("intercept: no tag or no preset, fallback to default UA")
-        val userAgent = resolveUserAgent(appPreferences)
+        val userAgent = resolveUserAgent(appPreferences, appContext)
         return chain.proceed(
             request.newBuilder()
                 .header("User-Agent", userAgent)
