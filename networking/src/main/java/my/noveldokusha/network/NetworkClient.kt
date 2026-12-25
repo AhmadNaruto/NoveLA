@@ -90,15 +90,15 @@ class ScraperNetworkClient @Inject constructor(
     // успеха одной попытки — только сглаживает нагрузку во времени.
     private val retryJitterMs = 400L
 
-    // DoH-резолвер с фолбэком на системный DNS: если DoH-эндпоинт
-    // недоступен (заблокирован сетью/провайдером/файрволом), запросы не
-    // падают массово с DNS-ошибкой, а резолвятся системным резолвером.
+    // DoH-резолвер с фолбэком на системный DNS (строго IPv4-only, чтобы IP OkHttp
+    // не расходился с IPv6 при проверке cf_clearance).
     private val dnsOverHttps = DnsOverHttps()
     private val fallbackDns = Dns { hostname ->
         try {
             dnsOverHttps.lookup(hostname)
         } catch (e: Exception) {
-            Dns.SYSTEM.lookup(hostname)
+            DnsOverHttps.filterIpv4Only(Dns.SYSTEM.lookup(hostname))
+                .ifEmpty { throw UnknownHostException("No IPv4 address found for $hostname") }
         }
     }
 

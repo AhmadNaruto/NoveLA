@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import my.noveldokusha.coreui.icons.filled.ContentCopy
 import my.noveldokusha.coreui.icons.filled.ContentPaste
+import my.noveldokusha.coreui.icons.filled.Public
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import my.noveldokusha.coreui.icons.filled.Translate
@@ -81,6 +82,7 @@ internal fun <T : View> WebViewScreen(
     onReloadClicked: () -> Unit,
     onClearCookiesClicked: () -> Unit,
     onCopyUrlClicked: () -> Unit,
+    onOpenInCustomTabClicked: () -> Unit = {},
     // Дефолты до подключения состояния: WebViewActivity передаёт значения после инициализации.
     translationEnabled: Boolean = false,
     isTranslated: Boolean = false,
@@ -138,6 +140,12 @@ internal fun <T : View> WebViewScreen(
                                 unfocusedContainerColor = Color.Transparent,
                             ),
                         )
+                        IconButton(onClick = onOpenInCustomTabClicked) {
+                            Icon(
+                                Icons.Filled.Public,
+                                contentDescription = "Open in browser"
+                            )
+                        }
                     }
 
                     // Строка 2: кнопки действий с подписями

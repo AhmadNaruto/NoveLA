@@ -5,6 +5,7 @@ import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import timber.log.Timber
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
@@ -106,6 +107,9 @@ class DnsOverHttps : Dns {
         private const val CACHE_TTL_MS = AppCacheConfig.DNS_CACHE_TTL_MS
         private const val NEGATIVE_TTL_MS = AppCacheConfig.DNS_NEGATIVE_TTL_MS
         private const val NEGATIVE_MAX_SIZE = AppCacheConfig.DNS_NEGATIVE_MAX_SIZE
+
+        fun filterIpv4Only(addresses: List<InetAddress>): List<InetAddress> =
+            addresses.filterIsInstance<Inet4Address>()
     }
 
     override fun lookup(hostname: String): List<InetAddress> {
@@ -126,8 +130,9 @@ class DnsOverHttps : Dns {
         }
 
         // 2. Пробуем системный DNS (работает когда экран включён)
+        // Фильтруем строго IPv4, чтобы IP OkHttp не расходился с IPv6 при проверке cf_clearance.
         try {
-            val systemResult = Dns.SYSTEM.lookup(hostname)
+            val systemResult = filterIpv4Only(Dns.SYSTEM.lookup(hostname))
             if (systemResult.isNotEmpty()) {
                 Timber.tag(TAG).d("SYSTEM: %s -> %s", hostname, systemResult.firstOrNull()?.hostAddress)
                 cache[hostname] = CacheEntry(systemResult, System.currentTimeMillis())

@@ -18,6 +18,8 @@ testing-mockito-kotlin = "5.4.0"
 androidTools = "31.13.2"
 
 androidx-core-ktx = "1.19.1"
+androidx-webkit = "1.18.0"
+androidx-browser = "1.10.0"
 androidx-core-splashscreen = "1.2.0"
 androidx-activity-ktx = "1.13.0"
 
@@ -116,6 +118,8 @@ kotlin-metadata-jvm = { module = "org.jetbrains.kotlin:kotlin-metadata-jvm", ver
 # Android
 androidx-activity-ktx = { module = "androidx.activity:activity-ktx", version.ref = "androidx-activity-ktx" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidx-core-ktx" }
+androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "androidx-webkit" }
+androidx-browser = { module = "androidx.browser:browser", version.ref = "androidx-browser" }
 androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "androidx-core-splashscreen" }
 androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "androidx-appcompat" }
 androidx-recyclerview = { module = "androidx.recyclerview:recyclerview", version.ref = "androidx-recyclerview" }

@@ -10,6 +10,7 @@ android {
 dependencies {
 
     implementation(projects.core)
+    implementation(libs.androidx.webkit)
 
     // Networking
     implementation(libs.okhttp)

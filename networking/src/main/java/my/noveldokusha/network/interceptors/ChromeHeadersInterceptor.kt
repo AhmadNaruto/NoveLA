@@ -48,6 +48,7 @@ internal class ChromeHeadersInterceptor(
             else -> "Windows"
         }
         val edge = ua.contains("Edg/") || ua.contains("EdgA/")
+        val isWebView = ua.contains("; wv")
 
         fun site(otherUrl: String?): String {
             if (otherUrl == null) return if (kind == Kind.NAVIGATE) "none" else "same-origin"
@@ -60,7 +61,7 @@ internal class ChromeHeadersInterceptor(
         }
 
         val want = LinkedHashMap<String, String?>()
-        want["sec-ch-ua"] = secChUa(major, edge)
+        want["sec-ch-ua"] = secChUa(major, edge, isWebView)
         want["sec-ch-ua-mobile"] = if (isMobile) "?1" else "?0"
         want["sec-ch-ua-platform"] = "\"$platform\""
         if (kind == Kind.NAVIGATE) want["upgrade-insecure-requests"] = "1"
@@ -132,13 +133,18 @@ internal class ChromeHeadersInterceptor(
         )
 
         /** Same algorithm as Chromium's GenerateBrandVersionList (seed = major version). */
-        fun secChUa(major: Int, edge: Boolean): String {
+        fun secChUa(major: Int, edge: Boolean, isWebView: Boolean = false): String {
             val grease = "Not${GREASE_CHARS[major % 11]}A${GREASE_CHARS[(major + 1) % 11]}Brand"
             val list = arrayOfNulls<String>(3)
             val order = ORDERS[major % 6]
+            val brand = when {
+                isWebView -> "Android WebView"
+                edge -> "Microsoft Edge"
+                else -> "Google Chrome"
+            }
             list[order[0]] = "\"$grease\";v=\"${GREASE_VERSIONS[major % 3]}\""
             list[order[1]] = "\"Chromium\";v=\"$major\""
-            list[order[2]] = "\"${if (edge) "Microsoft Edge" else "Google Chrome"}\";v=\"$major\""
+            list[order[2]] = "\"$brand\";v=\"$major\""
             return list.joinToString(", ")
         }
 

@@ -21,6 +21,9 @@ import my.noveldokusha.coreui.AppThemeProvider
 import my.noveldokusha.core.Toasty
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.TranslationSettingsResolver
+import my.noveldokusha.coreui.CustomTabsHelper
+import my.noveldokusha.network.cloudflare.CloudflareCookieHelper
+import my.noveldokusha.network.cloudflare.WebViewUserAgentHelper
 import my.noveldokusha.network.interceptors.CloudflareBypassSignal
 import my.noveldokusha.network.interceptors.PluginUARegistry
 import my.noveldokusha.network.interceptors.resolveUserAgent
@@ -64,12 +67,15 @@ class WebViewActivity : ComponentActivity() {
         val host = Uri.parse(currentTargetUrl).host ?: ""
         val presetUA = PluginUARegistry.getPresetForHost(host)
             ?.let { PluginUARegistry.resolveUAString(it) }
+        val rawUserAgent = requestedUserAgent.takeIf { it.isNotBlank() }
+            ?: presetUA
+            ?: resolveUserAgent(appPreferences, this@WebViewActivity)
         webView = WebView(this).apply {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                cacheMode = WebSettings.LOAD_DEFAULT
                 if (isBypassMode) {
-                    cacheMode = WebSettings.LOAD_NO_CACHE
                     allowContentAccess = false
                 } else {
                     useWideViewPort = true
@@ -78,9 +84,7 @@ class WebViewActivity : ComponentActivity() {
                     setSupportMultipleWindows(true)
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 }
-                userAgentString = requestedUserAgent.takeIf { it.isNotBlank() }
-                    ?: presetUA
-                    ?: resolveUserAgent(appPreferences, this@WebViewActivity)
+                WebViewUserAgentHelper.applyToWebView(this, rawUserAgent, isBypassMode = isBypassMode)
                 setAllowFileAccess(false)
             }
         }
@@ -186,8 +190,12 @@ class WebViewActivity : ComponentActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                // Инъекция JS-обвязки перевода только вне bypass-режима и только на http(s)-документы.
-                if (!isBypassMode && url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                val isChallenge = isChallengePage(view, url)
+                // Инъекция JS-обвязки перевода только вне bypass-режима, на http(s)-документы,
+                // и не на страницах Cloudflare-челленджа (иначе модификация DOM ломает Turnstile).
+                if (!isBypassMode && !isChallenge && url != null &&
+                    (url.startsWith("http://") || url.startsWith("https://"))
+                ) {
                     webView.evaluateJavascript(PAGE_TRANSLATOR_JS, null)
                     isTranslatedState = false
                     translateBridge.setActive(false)
@@ -196,16 +204,21 @@ class WebViewActivity : ComponentActivity() {
                 // are already in CookieManager by onPageFinished; Turnstile JS cookies
                 // are caught by the polling fallback below.
                 if (isBypassMode) {
-                    val cookies = CookieManager.getInstance().getCookie(url ?: currentTargetUrl) ?: ""
-                    bypassStatusTextState = if (extractCfClearance(cookies).isNotEmpty()) {
+                    val activeUrl = url ?: currentTargetUrl
+                    val cookies = CloudflareCookieHelper.getNormalizedCookieHeader(activeUrl)
+                    bypassStatusTextState = if (CloudflareCookieHelper.hasCfClearance(cookies)) {
                         "Verifying clearance..."
                     } else {
                         "Waiting for Cloudflare verification..."
                     }
-                    autoCloseOnClearance()
+                    if (!isChallenge && CloudflareCookieHelper.hasCfClearance(cookies)) {
+                        captureSolvedHtmlAndSignal(activeUrl)
+                    } else {
+                        autoCloseOnClearance()
+                    }
                 }
                 // Извлечение localStorage для плагинов (Bearer Token и т.д.)
-                if (!isBypassMode && url != null) {
+                if (!isBypassMode && !isChallenge && url != null) {
                     extractLocalStorage(url)
                 }
             }
@@ -217,11 +230,8 @@ class WebViewActivity : ComponentActivity() {
             ) {
                 super.onReceivedHttpError(view, request, errorResponse)
                 Timber.w("HTTP error ${errorResponse?.statusCode} for ${request?.url} isForMainFrame=${request?.isForMainFrame}")
-                abortBypassIfFatal(
-                    url = request?.url?.toString(),
-                    isMainFrame = request?.isForMainFrame == true,
-                    errorCode = null
-                )
+                // HTTP 403/401 on Cloudflare challenge endpoints is expected before Turnstile completes;
+                // never abort bypass on HTTP status codes.
             }
 
             override fun onReceivedError(
@@ -336,6 +346,12 @@ class WebViewActivity : ComponentActivity() {
                     onReloadClicked = { webView.reload() },
                     onClearCookiesClicked = { hardResetSession() },
                     onCopyUrlClicked = { copyToClipboard(webView.url ?: currentUrl) },
+                    onOpenInCustomTabClicked = {
+                        val target = (webView.url ?: currentUrl).trim()
+                        if (!CustomTabsHelper.openUrl(this@WebViewActivity, target)) {
+                            toasty.show("Unable to open browser")
+                        }
+                    },
                     translationEnabled = translationEnabled,
                     isTranslated = isTranslatedState,
                     onTranslateClicked = {
@@ -362,11 +378,7 @@ class WebViewActivity : ComponentActivity() {
             }
         }
 
-        if (isBypassMode) {
-            webView.loadUrl(currentTargetUrl, mapOf("Cache-Control" to "no-store"))
-        } else {
-            webView.loadUrl(currentTargetUrl)
-        }
+        webView.loadUrl(currentTargetUrl)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -406,13 +418,8 @@ class WebViewActivity : ComponentActivity() {
     }
 
     // ponytail: extract cf_clearance value from cookie string, return empty if absent
-    private fun extractCfClearance(cookies: String): String {
-        return cookies.split(";")
-            .map { it.trim() }
-            .firstOrNull { it.startsWith("cf_clearance=") }
-            ?.removePrefix("cf_clearance=")
-            ?: ""
-    }
+    private fun extractCfClearance(cookies: String): String =
+        CloudflareCookieHelper.extractCfClearance(cookies)
 
     // Notify the interceptor when a new clearance appears or page loads, but do NOT
     // close WebViewActivity here — wait for probeIsClear() to confirm and emit bypassFinished
@@ -421,29 +428,69 @@ class WebViewActivity : ComponentActivity() {
         if (isFinishing || hasAutoClosed || !isBypassMode) return
         val activeUrl = webView.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             ?: currentTargetUrl
-        val cm = CookieManager.getInstance()
-        val cookies = cm.getCookie(activeUrl)
-            ?: cm.getCookie(currentTargetUrl)
-            ?: ""
-        val newCf = extractCfClearance(cookies)
+        val normalized = CloudflareCookieHelper.normalizeAndStoreCookies(activeUrl)
+        val newCf = extractCfClearance(normalized)
         if (newCf.isNotEmpty() && newCf != oldCfClearance && newCf != lastSignaledClearance) {
             lastSignaledClearance = newCf
             bypassStatusTextState = "Verifying clearance..."
             val host = Uri.parse(activeUrl).host ?: Uri.parse(currentTargetUrl).host ?: ""
             Timber.d("CF: new cf_clearance observed in bypass WebView, waking probe (host=$host)")
-            cm.flush()
             CloudflareBypassSignal.channel.trySend(Unit)
         }
+    }
+
+    private fun captureSolvedHtmlAndSignal(activeUrl: String) {
+        if (isFinishing || hasAutoClosed || !isBypassMode) return
+        CloudflareCookieHelper.normalizeAndStoreCookies(activeUrl)
+        val script = """
+            (function(){
+                var ct = (document.contentType || 'text/html').toLowerCase();
+                return (ct.indexOf('json') !== -1 || ct === 'text/plain')
+                    ? (document.body ? document.body.innerText : '')
+                    : (document.documentElement ? document.documentElement.outerHTML : '');
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script) { raw ->
+            val content = runCatching {
+                if (raw.isNullOrBlank() || raw == "null") null
+                else JSONTokener(raw).nextValue() as? String
+            }.getOrNull()
+            if (!content.isNullOrBlank() && !isChallengeHtml(content)) {
+                CloudflareBypassSignal.storeSolvedHtml(activeUrl, content)
+                if (currentTargetUrl.isNotBlank() && currentTargetUrl != activeUrl) {
+                    CloudflareBypassSignal.storeSolvedHtml(currentTargetUrl, content)
+                }
+            }
+            autoCloseOnClearance()
+            CloudflareBypassSignal.channel.trySend(Unit)
+        }
+    }
+
+    private fun isChallengePage(view: WebView?, url: String?): Boolean {
+        if (isChallengePlatformUrl(url)) return true
+        if (url != null && (url.contains("/cdn-cgi/", ignoreCase = true) ||
+                url.contains("__cf_chl_", ignoreCase = true))
+        ) {
+            return true
+        }
+        val title = view?.title.orEmpty()
+        return title.contains("Just a moment", ignoreCase = true) ||
+            title.contains("Attention Required", ignoreCase = true)
+    }
+
+    private fun isChallengeHtml(html: String): Boolean {
+        return html.contains("cf-challenge", ignoreCase = true) ||
+            html.contains("/cdn-cgi/challenge-platform/", ignoreCase = true) ||
+            html.contains("cf-browser-verification", ignoreCase = true) ||
+            html.contains("Attention Required! | Cloudflare", ignoreCase = true)
     }
 
     private fun notifyManualSolveIfCleared() {
         val activeUrl = webView.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             ?: currentTargetUrl
         val host = Uri.parse(activeUrl).host ?: Uri.parse(currentTargetUrl).host ?: return
-        val cookies = CookieManager.getInstance().getCookie(activeUrl)
-            ?: CookieManager.getInstance().getCookie(currentTargetUrl)
-            ?: ""
-        if (extractCfClearance(cookies).isNotEmpty()) {
+        val normalized = CloudflareCookieHelper.normalizeAndStoreCookies(activeUrl)
+        if (CloudflareCookieHelper.hasCfClearance(normalized)) {
             CloudflareBypassSignal.requestCooldownReset(host)
         }
     }
