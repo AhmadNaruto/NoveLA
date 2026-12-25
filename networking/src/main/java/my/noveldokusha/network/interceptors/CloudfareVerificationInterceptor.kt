@@ -348,7 +348,7 @@ internal class CloudFareVerificationInterceptor(
 
         val siteUrl = challengedRequest.url.toString()
         val host = challengedRequest.url.host
-        val lockKey = challengedRequest.url.topPrivateDomain() ?: host
+        val lockKey = CloudflareCookieHelper.safeSiteDomain(challengedRequest.url)
 
         val hostLock = hostLocks.getOrPut(lockKey) { ReentrantLock() }
         // Счётчик живёт в рамках одной операции; терминальный отказ или отмена

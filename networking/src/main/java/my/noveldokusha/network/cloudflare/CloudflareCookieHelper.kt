@@ -66,6 +66,12 @@ object CloudflareCookieHelper {
     fun hasCfClearance(rawCookieHeader: String?): Boolean =
         extractCfClearance(rawCookieHeader).isNotEmpty()
 
+    fun safeSiteDomain(url: HttpUrl): String {
+        runCatching { url.topPrivateDomain() }.getOrNull()?.let { return it }
+        val labels = url.host.split('.').filter { it.isNotEmpty() }
+        return if (labels.size >= 2) "${labels[labels.size - 2]}.${labels.last()}" else url.host
+    }
+
     fun normalizeAndStoreCookies(
         targetUrl: String,
         resultCookies: String? = null,
@@ -75,7 +81,7 @@ object CloudflareCookieHelper {
         val httpUrl = targetUrl.toHttpUrlOrNull() ?: return ""
         val rootUrl = "${httpUrl.scheme}://${httpUrl.host}/"
         val cdnCgiUrl = "${httpUrl.scheme}://${httpUrl.host}/cdn-cgi/"
-        val bareDomain = httpUrl.topPrivateDomain() ?: httpUrl.host.removePrefix("www.")
+        val bareDomain = safeSiteDomain(httpUrl)
 
         val mergedPairs = LinkedHashMap<String, String>()
         mergedPairs.putAll(parseCookiePairs(store.getCookie(rootUrl)))
@@ -167,7 +173,7 @@ object CloudflareCookieHelper {
         }
 
         val secureAttr = if (targetUrl.isHttps) "; Secure" else ""
-        val siteDomain = targetUrl.topPrivateDomain()
+        val siteDomain = safeSiteDomain(targetUrl)
 
         matching.forEach { name ->
             store.setCookie(urlString, "$name=; Max-Age=$maxAge")
