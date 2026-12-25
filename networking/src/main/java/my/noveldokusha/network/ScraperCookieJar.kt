@@ -1,6 +1,8 @@
 package my.noveldokusha.network
 
 import android.webkit.CookieManager
+import my.noveldokusha.network.cloudflare.CloudflareCookieHelper
+import my.noveldokusha.network.cloudflare.CloudflareCookieStore
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -22,6 +24,7 @@ class ScraperCookieJar : CookieJar {
     private fun manager(): CookieManager? {
         cachedManager?.let { return it }
         return try {
+            // Process-wide cookie acceptance is always enabled for scraping/bypass.
             CookieManager.getInstance().apply {
                 setAcceptCookie(true)
             }.also { cachedManager = it }
@@ -89,5 +92,27 @@ class ScraperCookieJar : CookieJar {
         }
         // flush() один раз после батча
         cm.flush()
+    }
+
+    /**
+     * Removes all matching cookies (or all cookies for [url] if [cookieNames] is null) across
+     * the exact path, root path `/`, parent domains up to the registrable domain, and partitioned
+     * CHIPS variants, then flushes immediately so deletions persist to disk.
+     */
+    fun remove(url: HttpUrl, cookieNames: List<String>? = null, maxAge: Int = 0): Int {
+        val cm = manager() ?: return 0
+        val store = object : CloudflareCookieStore {
+            override fun getCookie(url: String): String? = cm.getCookie(url)
+            override fun setCookie(url: String, setCookieValue: String) {
+                cm.setCookie(url, setCookieValue)
+            }
+            override fun flush() = cm.flush()
+        }
+        return CloudflareCookieHelper.removeCookies(url, cookieNames, maxAge, store)
+    }
+
+    fun removeAll() {
+        val cm = manager() ?: return
+        cm.removeAllCookies { cm.flush() }
     }
 }

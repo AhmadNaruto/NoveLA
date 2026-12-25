@@ -6,6 +6,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import my.noveldokusha.core.AppCacheConfig
 import my.noveldokusha.core.AppInternalState
 import my.noveldokusha.core.appPreferences.AppPreferences
+import my.noveldokusha.network.cloudflare.WebViewProxy
 import my.noveldokusha.network.interceptors.ChromeHeadersInterceptor
 import my.noveldokusha.network.interceptors.CloudFareVerificationInterceptor
 import my.noveldokusha.network.interceptors.BudgetedCall
@@ -65,6 +66,10 @@ class ScraperNetworkClient @Inject constructor(
 
     override val cookieJar = ScraperCookieJar()
 
+    init {
+        WebViewProxy.configure(appContext) { fallbackDns }
+    }
+
     private val okhttpLoggingInterceptor = createLoggingInterceptor()
 
     // Общий пул: CloudFareVerificationInterceptor эвиктит его (evictAll) перед
@@ -118,6 +123,8 @@ class ScraperNetworkClient @Inject constructor(
                 addInterceptor(CloudFareVerificationInterceptor(appContext, appPreferences, cfConnectionPool))
                 // Chrome-like header set/order on the wire (runs after BridgeInterceptor)
                 addNetworkInterceptor(ChromeHeadersInterceptor())
+                // Record direct socket address family so WebViewProxy matches OkHttp on dual-stack networks
+                addNetworkInterceptor(WebViewProxy.okHttpAddressRecorder)
                 // Enforce SSRF protection on every redirect hop and post-DNS connection for Lua plugins
                 addNetworkInterceptor { chain ->
                     val req = chain.request()

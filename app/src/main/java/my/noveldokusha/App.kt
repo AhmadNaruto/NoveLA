@@ -34,6 +34,7 @@ import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.di.HiltAppEntryPoint
 import my.noveldokusha.network.NetworkClient
 import my.noveldokusha.network.ScraperNetworkClient
+import my.noveldokusha.network.cloudflare.WebViewUserAgentHelper
 import my.noveldokusha.debug.MemoryDiagnostics
 import my.noveldokusha.logging.FileTree
 import timber.log.Timber
@@ -131,6 +132,18 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
 
     @Inject
     lateinit var networkClient: NetworkClient
+
+    override fun getPackageName(): String {
+        try {
+            // Scope X-Requested-With spoofing strictly to Chromium WebView BuildInfo/ApkInfo lookups
+            // on the current thread so unrelated app callers receive the real package name.
+            if (WebViewUserAgentHelper.isChromiumXRequestedWithCall(Thread.currentThread().stackTrace)) {
+                return WebViewUserAgentHelper.spoofedPackageName(applicationContext, super.getPackageName())
+            }
+        } catch (_: Exception) {
+        }
+        return super.getPackageName()
+    }
 
     override fun attachBaseContext(newBase: Context?) {
         appContext = newBase

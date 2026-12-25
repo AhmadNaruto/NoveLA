@@ -1,6 +1,7 @@
 package my.noveldokusha.network.cloudflare
 
 import android.webkit.CookieManager
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import timber.log.Timber
 import java.text.SimpleDateFormat
@@ -31,13 +32,13 @@ object WebKitCookieStore : CloudflareCookieStore {
 }
 
 /**
- * Normalizes and persists Cloudflare cookies (especially `cf_clearance`) with `Path=/`
- * so cookies obtained on `/cdn-cgi/` challenge endpoints are always sent on regular paths.
+ * Normalizes, expires, and persists Cloudflare cookies (especially `cf_clearance`) with `Path=/`
+ * and full domain/path/partitioned cleanup so stale clearances cannot linger across retries.
  */
 object CloudflareCookieHelper {
 
     private val CF_COOKIE_NAMES = setOf("cf_clearance", "__cf_bm", "__cfruid", "cf_chl_rc_m")
-    private val COOKIE_METADATA_KEYS = setOf("path", "domain", "expires", "max-age", "secure", "httponly", "samesite")
+    private val COOKIE_METADATA_KEYS = setOf("path", "domain", "expires", "max-age", "secure", "httponly", "samesite", "partitioned")
     private const val DEFAULT_CLEARANCE_TTL_MS = 30 * 60 * 1000L
 
     fun extractHost(url: String): String? = url.toHttpUrlOrNull()?.host
@@ -74,12 +75,12 @@ object CloudflareCookieHelper {
         val httpUrl = targetUrl.toHttpUrlOrNull() ?: return ""
         val rootUrl = "${httpUrl.scheme}://${httpUrl.host}/"
         val cdnCgiUrl = "${httpUrl.scheme}://${httpUrl.host}/cdn-cgi/"
-        val bareDomain = httpUrl.host.removePrefix("www.")
+        val bareDomain = httpUrl.topPrivateDomain() ?: httpUrl.host.removePrefix("www.")
 
         val mergedPairs = LinkedHashMap<String, String>()
+        mergedPairs.putAll(parseCookiePairs(store.getCookie(rootUrl)))
         mergedPairs.putAll(parseCookiePairs(store.getCookie(cdnCgiUrl)))
         mergedPairs.putAll(parseCookiePairs(store.getCookie(targetUrl)))
-        mergedPairs.putAll(parseCookiePairs(store.getCookie(rootUrl)))
         mergedPairs.putAll(parseCookiePairs(resultCookies))
 
         val expiresHeader = formatGmtDate(nowMs + DEFAULT_CLEARANCE_TTL_MS)
@@ -128,10 +129,74 @@ object CloudflareCookieHelper {
         val cdnCgiUrl = "${httpUrl.scheme}://${httpUrl.host}/cdn-cgi/"
 
         val pairs = LinkedHashMap<String, String>()
-        pairs.putAll(parseCookiePairs(store.getCookie(cdnCgiUrl)))
         pairs.putAll(parseCookiePairs(store.getCookie(rootUrl)))
+        pairs.putAll(parseCookiePairs(store.getCookie(cdnCgiUrl)))
         pairs.putAll(parseCookiePairs(store.getCookie(targetUrl)))
         return buildCookieHeader(pairs)
+    }
+
+    /**
+     * Removes all cookies matching [cookieNames] (or all present cookies if null) from [targetUrl],
+     * expiring host-only cookies, `Path=/`, `/cdn-cgi/`, all parent domains up to `topPrivateDomain`,
+     * and HTTPS `SameSite=None; Partitioned` variants, then flushes.
+     */
+    fun removeCookies(
+        targetUrl: HttpUrl,
+        cookieNames: List<String>? = null,
+        maxAge: Int = 0,
+        store: CloudflareCookieStore = WebKitCookieStore,
+    ): Int {
+        val urlString = targetUrl.toString()
+        val rootUrl = "${targetUrl.scheme}://${targetUrl.host}/"
+        val cdnCgiUrl = "${targetUrl.scheme}://${targetUrl.host}/cdn-cgi/"
+        val rawNames = linkedSetOf<String>()
+        listOf(urlString, rootUrl, cdnCgiUrl).forEach { probeUrl ->
+            store.getCookie(probeUrl)
+                ?.split(";")
+                ?.mapNotNull { it.substringBefore("=").trim().takeIf(String::isNotEmpty) }
+                ?.let(rawNames::addAll)
+        }
+        if (rawNames.isEmpty() && cookieNames == null) return 0
+
+        val matching = if (cookieNames != null) {
+            val wanted = cookieNames.toSet()
+            // Ensure requested CF cookies are expired even if getCookie didn't list a path-scoped entry
+            (rawNames.filter { it in wanted } + wanted).distinct()
+        } else {
+            rawNames.toList()
+        }
+
+        val secureAttr = if (targetUrl.isHttps) "; Secure" else ""
+        val siteDomain = targetUrl.topPrivateDomain()
+
+        matching.forEach { name ->
+            store.setCookie(urlString, "$name=; Max-Age=$maxAge")
+            store.setCookie(cdnCgiUrl, "$name=; Max-Age=$maxAge; Path=/cdn-cgi/")
+
+            if (maxAge <= 0) {
+                fun expireAllVariants(domainAttr: String) {
+                    val base = "$name=; Max-Age=$maxAge; Path=/$secureAttr$domainAttr"
+                    store.setCookie(urlString, base)
+                    store.setCookie(rootUrl, base)
+                    if (targetUrl.isHttps) {
+                        val partitioned = "$base; SameSite=None; Partitioned"
+                        store.setCookie(urlString, partitioned)
+                        store.setCookie(rootUrl, partitioned)
+                    }
+                }
+
+                expireAllVariants(domainAttr = "")
+                var domain = targetUrl.host
+                while (true) {
+                    expireAllVariants(domainAttr = "; Domain=$domain")
+                    expireAllVariants(domainAttr = "; Domain=.$domain")
+                    if (domain == siteDomain || '.' !in domain) break
+                    domain = domain.substringAfter('.')
+                }
+            }
+        }
+        store.flush()
+        return matching.size
     }
 
     fun clearClearanceCookies(
@@ -139,21 +204,12 @@ object CloudflareCookieHelper {
         store: CloudflareCookieStore = WebKitCookieStore,
     ) {
         val httpUrl = targetUrl.toHttpUrlOrNull() ?: return
-        val host = httpUrl.host
-        val rootUrl = "${httpUrl.scheme}://$host/"
-
-        store.setCookie(rootUrl, "cf_clearance=; Max-Age=0; Path=/")
-        store.setCookie("${httpUrl.scheme}://$host/cdn-cgi/", "cf_clearance=; Max-Age=0; Path=/cdn-cgi/")
-
-        val parts = host.split('.')
-        for (i in 0 until parts.size - 1) {
-            val domain = parts.subList(i, parts.size).joinToString(".")
-            if (domain.contains('.')) {
-                store.setCookie("${httpUrl.scheme}://$domain/", "cf_clearance=; Max-Age=0; Domain=.$domain; Path=/")
-                store.setCookie("${httpUrl.scheme}://$domain/", "cf_clearance=; Max-Age=0; Domain=$domain; Path=/")
-            }
-        }
-        store.flush()
+        removeCookies(
+            targetUrl = httpUrl,
+            cookieNames = listOf("cf_clearance"),
+            maxAge = 0,
+            store = store,
+        )
     }
 
     fun isCloudflareCookie(name: String): Boolean =

@@ -23,6 +23,7 @@ import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.TranslationSettingsResolver
 import my.noveldokusha.coreui.CustomTabsHelper
 import my.noveldokusha.network.cloudflare.CloudflareCookieHelper
+import my.noveldokusha.network.cloudflare.WebViewProxy
 import my.noveldokusha.network.cloudflare.WebViewUserAgentHelper
 import my.noveldokusha.network.interceptors.CloudflareBypassSignal
 import my.noveldokusha.network.interceptors.PluginUARegistry
@@ -30,6 +31,7 @@ import my.noveldokusha.network.interceptors.resolveUserAgent
 import my.noveldokusha.text_translator.domain.TranslationManager
 import org.json.JSONTokener
 import timber.log.Timber
+import java.io.Closeable
 import java.util.Locale
 import javax.inject.Inject
 
@@ -56,6 +58,8 @@ class WebViewActivity : ComponentActivity() {
     private var hasAutoClosed: Boolean = false  // ponytail: dedup guard for auto-close paths
     private var isTranslatedState by mutableStateOf(false)
     private var bypassStatusTextState by mutableStateOf<String?>(null)
+    private var proxyHolder: Closeable? = null
+    private var isProxyReady: Boolean = false
     private lateinit var webView: WebView
     private lateinit var translateBridge: NovelaTranslateBridge
 
@@ -78,19 +82,19 @@ class WebViewActivity : ComponentActivity() {
                 if (isBypassMode) {
                     allowContentAccess = false
                 } else {
-                    useWideViewPort = true
-                    loadWithOverviewMode = true
                     javaScriptCanOpenWindowsAutomatically = true
                     setSupportMultipleWindows(true)
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 }
+                // Normalizes UA, aligns UserAgentMetadata, and enables useWideViewPort /
+                // loadWithOverviewMode ONLY in desktop mode (disabled in mobile mode).
                 WebViewUserAgentHelper.applyToWebView(this, rawUserAgent, isBypassMode = isBypassMode)
                 setAllowFileAccess(false)
             }
         }
 
-        // Cloudflare commonly relies on cookies set during challenge flows, so we must
-        // explicitly accept them in this WebView instance.
+        // CookieManager.setAcceptCookie is process-wide: keep enabled globally and never
+        // toggle it off per tab/mode so challenge cookies always persist across requests.
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
@@ -190,6 +194,9 @@ class WebViewActivity : ComponentActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                // Flush cookies immediately after every page load (especially challenges)
+                // so cf_clearance and session cookies persist across requests and restarts.
+                CookieManager.getInstance().flush()
                 val isChallenge = isChallengePage(view, url)
                 // Инъекция JS-обвязки перевода только вне bypass-режима, на http(s)-документы,
                 // и не на страницах Cloudflare-челленджа (иначе модификация DOM ломает Turnstile).
@@ -249,6 +256,19 @@ class WebViewActivity : ComponentActivity() {
                     isMainFrame = request?.isForMainFrame == true,
                     errorCode = error?.errorCode
                 )
+            }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                Timber.e("WebView renderer gone: url=${view?.url} crashed=${detail?.didCrash()}")
+                if (isBypassMode) {
+                    val host = Uri.parse(currentTargetUrl).host
+                    if (!host.isNullOrBlank()) CloudflareBypassSignal.abort(host)
+                }
+                if (!isFinishing) {
+                    hasAutoClosed = true
+                    finish()
+                }
+                return true
             }
         }
 
@@ -378,7 +398,19 @@ class WebViewActivity : ComponentActivity() {
             }
         }
 
-        webView.loadUrl(currentTargetUrl)
+        // Route WebView HTTPS through WebViewProxy so IP family matches OkHttp and QUIC is avoided
+        proxyHolder = WebViewProxy.acquire {
+            isProxyReady = true
+            if (!isFinishing && currentTargetUrl.isNotBlank()) {
+                webView.loadUrl(currentTargetUrl)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        proxyHolder?.close()
+        proxyHolder = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -390,7 +422,9 @@ class WebViewActivity : ComponentActivity() {
             ?: return
         Timber.d("onNewIntent: loading $url")
         currentTargetUrl = url
-        webView.loadUrl(url)
+        if (isProxyReady) {
+            webView.loadUrl(url)
+        }
     }
 
     private fun readIntentExtras(intent: Intent) {

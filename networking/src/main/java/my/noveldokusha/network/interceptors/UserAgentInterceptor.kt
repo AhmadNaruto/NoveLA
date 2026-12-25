@@ -3,12 +3,13 @@ package my.noveldokusha.network.interceptors
 import android.content.Context
 import android.webkit.WebSettings
 import my.noveldokusha.core.appPreferences.AppPreferences
+import my.noveldokusha.network.cloudflare.WebViewUserAgentHelper
 import okhttp3.Interceptor
 import okhttp3.Response
 import timber.log.Timber
 
 // Fallback UA when WebSettings.getDefaultUserAgent is unavailable (e.g. unit tests or broken WebView).
-const val GLOBAL_USER_AGENT = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36"
+const val GLOBAL_USER_AGENT = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Mobile Safari/537.36"
 
 @Volatile
 private var cachedDeviceUserAgent: String? = null
@@ -16,10 +17,9 @@ private var cachedDeviceUserAgent: String? = null
 private fun resolveDeviceWebViewUserAgent(context: Context): String? {
     cachedDeviceUserAgent?.let { return it }
     return try {
-        // Strip "; wv" so the UA matches mobile Chrome while keeping the exact Chromium
-        // major version of the installed System WebView (matching navigator.userAgentData / TLS).
-        WebSettings.getDefaultUserAgent(context)
-            .replace("; wv", "")
+        // Normalize WebView default UA (strip "; wv)" and "Version/4.0 ") while keeping
+        // the exact Chromium engine version, platform, and Mobile marker.
+        WebViewUserAgentHelper.normalize(WebSettings.getDefaultUserAgent(context))
             .takeIf { it.isNotBlank() && it.isAscii() }
             ?.also { cachedDeviceUserAgent = it }
     } catch (e: Exception) {
