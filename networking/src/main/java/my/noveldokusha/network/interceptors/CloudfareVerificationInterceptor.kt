@@ -43,6 +43,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 import timber.log.Timber
 import javax.net.ssl.HttpsURLConnection
@@ -730,8 +731,8 @@ internal class CloudFareVerificationInterceptor(
             effectiveUa = WebViewUserAgentHelper.applyToWebView(this, userAgent, isBypassMode = true)
         }
         webView.layout(0, 0, 1080, 1920)
-        @Volatile var pageFinished = false
-        @Volatile var fatalSslError = false
+        val pageFinished = AtomicBoolean(false)
+        val fatalSslError = AtomicBoolean(false)
         try {
             webView.webViewClient = object : WebViewClient() {
                 override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
@@ -740,31 +741,31 @@ internal class CloudFareVerificationInterceptor(
                     if (errorHost == null || errorHost.equals(targetHost, ignoreCase = true) ||
                         errorHost.endsWith(".$targetHost", ignoreCase = true)
                     ) {
-                        fatalSslError = true
+                        fatalSslError.set(true)
                     }
                 }
 
                 override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                     cm.flush()
-                    pageFinished = true
+                    pageFinished.set(true)
                 }
             }
             webView.loadUrl(url)
             val deadline = System.currentTimeMillis() + timeoutMs
-            while (System.currentTimeMillis() < deadline && !fatalSslError) {
+            while (System.currentTimeMillis() < deadline && !fatalSslError.get()) {
                 delay(350)
                 val currentUrl = webView.url
                 if (currentUrl != null && IP_BLOCKED_URL_MARKERS.any { currentUrl.contains(it, ignoreCase = true) }) {
                     break
                 }
-                if (pageFinished && !isChallengeUrl(currentUrl)) {
+                if (pageFinished.get() && !isChallengeUrl(currentUrl)) {
                     val extracted = extractWebViewContent(webView)
                     if (extracted != null && !isChallengeBody(extracted.content, targetHost)) {
                         CloudflareCookieHelper.normalizeAndStoreCookies(url)
                         Timber.d("CF: fetchContentViaWebView succeeded for $url (ua=${effectiveUa.take(40)})")
                         return@withContext extracted
                     }
-                    pageFinished = false
+                    pageFinished.set(false)
                 }
             }
             null
@@ -798,8 +799,8 @@ internal class CloudFareVerificationInterceptor(
         // Provide a non-zero viewport so Turnstile JS checks (innerWidth/innerHeight) do not stall
         webView.layout(0, 0, 1080, 1920)
         var result = AutoBypassResult(confirmed = false)
-        var mainSslFailed = false
-        @Volatile var pageFinished = false
+        val mainSslFailed = AtomicBoolean(false)
+        val pageFinished = AtomicBoolean(false)
         val targetHost = webViewUrl.toHttpUrlOrNull()?.host
         try {
             webView.webViewClient = object : WebViewClient() {
@@ -813,7 +814,7 @@ internal class CloudFareVerificationInterceptor(
                         errorHost.equals(targetHost, ignoreCase = true) ||
                         errorHost.endsWith(".$targetHost", ignoreCase = true)
                     ) {
-                        mainSslFailed = true
+                        mainSslFailed.set(true)
                     }
                 }
                 override fun onReceivedError(
@@ -823,13 +824,13 @@ internal class CloudFareVerificationInterceptor(
                 }
                 override fun onPageFinished(view: WebView?, url: String?) {
                     cm.flush()
-                    pageFinished = true
+                    pageFinished.set(true)
                 }
             }
             webView.loadUrl(webViewUrl)
             for (i in 1..30) {
                 delay(500)
-                if (mainSslFailed) {
+                if (mainSslFailed.get()) {
                     Timber.w("CF: Aborting auto WebView due to main host SSL error")
                     break
                 }
@@ -851,7 +852,7 @@ internal class CloudFareVerificationInterceptor(
                         result = AutoBypassResult(confirmed = true)
                         break
                     }
-                    if (pageFinished && !isChallengeUrl(currentUrl) && targetHost != null) {
+                    if (pageFinished.get() && !isChallengeUrl(currentUrl) && targetHost != null) {
                         val extracted = extractWebViewContent(webView)
                         if (extracted != null && !isChallengeBody(extracted.content, targetHost)) {
                             Timber.d("CF: Auto WebView success (DOM) on iteration $i")
