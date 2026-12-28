@@ -4,7 +4,7 @@ kotlin = "2.5.0"
 
 plugin-agp = "9.4.1"
 
-hilt = "2.60.1"
+hilt = "2.61"
 hilt-androidx = "1.4.0"
 
 ksp = "2.3.15"
