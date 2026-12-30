@@ -13,7 +13,7 @@ import my.noveldokusha.navigation.NavigationRoutes
 import my.noveldokusha.sourceexplorer.SourceCatalogActivity
 import my.noveldokusha.feature.local_database.BookMetadata
 import my.noveldokusha.tooling.novel_migration.MigrationActivity
-import my.noveldokusha.webview.WebViewActivity
+import my.noveldokusha.webview.GeckoBrowserActivity
 import my.noveldokusha.settings.RegexRulesActivity
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -79,7 +79,7 @@ class AppNavigationRoutes @Inject constructor() : NavigationRoutes {
     }
 
     override fun webView(context: Context, url: String, bookUrl: String?): Intent {
-        return Intent(context, WebViewActivity::class.java).apply {
+        return Intent(context, GeckoBrowserActivity::class.java).apply {
             putExtra("url", url)
             if (bookUrl != null) putExtra("bookUrl", bookUrl)
         }

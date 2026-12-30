@@ -24,4 +24,5 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.test.junit)
+    testImplementation("org.json:json:20240303")
 }

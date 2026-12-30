@@ -56,13 +56,13 @@ interface NetworkClient {
 class ScraperNetworkClient @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val appInternalState: AppInternalState,
-    private val appPreferences: AppPreferences
+    private val appPreferences: AppPreferences,
+    override val cookieJar: GeckoCookieJar,
+    private val browserChallengeHandler: BrowserChallengeHandler,
 ) : NetworkClient {
 
     private val cacheDir = File(appContext.cacheDir, AppCacheConfig.NETWORK_CACHE_DIR)
     private val cacheSize = AppCacheConfig.NETWORK_CACHE_BYTES
-
-    override val cookieJar = ScraperCookieJar()
 
     private val okhttpLoggingInterceptor = createLoggingInterceptor()
 
@@ -111,10 +111,26 @@ class ScraperNetworkClient @Inject constructor(
                 if (appInternalState.isDebugMode) {
                     okhttpLoggingInterceptor?.let { addInterceptor(it) }
                 }
-                addInterceptor(UserAgentInterceptor(appPreferences))
+                // WAJIB memakai GeckoSession.getDefaultUserAgent() agar sama dengan GeckoView.
+                // Cloudflare mengikat cookie cf_clearance ke User-Agent + IP address; jika UA
+                // atau IP berubah antara GeckoView dan OkHttp, cf_clearance menjadi tidak valid.
+                addInterceptor(
+                    UserAgentInterceptor(
+                        appPreferences = appPreferences,
+                        defaultUserAgentProvider = { browserChallengeHandler.defaultUserAgent() },
+                        hasCfClearanceForUrl = { url -> cookieJar.hasCfClearance(url) },
+                    )
+                )
                 addInterceptor(DecodeResponseInterceptor())
                 addInterceptor(ServerErrorRetryInterceptor())
-                addInterceptor(CloudFareVerificationInterceptor(appContext, appPreferences, cfConnectionPool))
+                addInterceptor(
+                    CloudFareVerificationInterceptor(
+                        appPreferences = appPreferences,
+                        connectionPool = cfConnectionPool,
+                        cookieJar = cookieJar,
+                        browserChallengeHandler = browserChallengeHandler,
+                    )
+                )
                 // Chrome-like header set/order on the wire (runs after BridgeInterceptor)
                 addNetworkInterceptor(ChromeHeadersInterceptor())
                 // Enforce SSRF protection on every redirect hop and post-DNS connection for Lua plugins

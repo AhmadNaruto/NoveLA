@@ -1,0 +1,20 @@
+{
+  "manifest_version": 2,
+  "name": "NoveLA Cookie Bridge",
+  "version": "1.0.0",
+  "description": "Synchronizes GeckoView cookies (including cf_clearance and login sessions) to OkHttp GeckoCookieJar.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "cookie-bridge@novela.app"
+    }
+  },
+  "permissions": [
+    "cookies",
+    "<all_urls>",
+    "nativeMessaging",
+    "geckoViewAddons"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  }
+}

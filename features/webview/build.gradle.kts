@@ -13,8 +13,10 @@ dependencies {
     implementation(projects.strings)
     implementation(projects.networking)
     implementation(projects.navigation)
-    implementation(projects.tooling.textTranslator.domain)
 
+    implementation(libs.geckoview)
+    implementation(libs.okhttp)
+    implementation(libs.kotlinx.coroutines.core)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.core.ktx)
     implementation(libs.timber)

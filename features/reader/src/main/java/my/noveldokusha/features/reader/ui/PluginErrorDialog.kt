@@ -39,7 +39,7 @@ fun PluginErrorDialog(
                     val intent = Intent().apply {
                         setClassName(
                             context.packageName,
-                            "my.noveldokusha.webview.WebViewActivity"
+                            "my.noveldokusha.webview.GeckoBrowserActivity"
                         )
                         putExtra("url", authUrl)
                         addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)

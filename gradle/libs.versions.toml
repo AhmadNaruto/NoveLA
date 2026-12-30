@@ -54,6 +54,7 @@ readability4j = "1.0.8"
 timber = "5.0.1"
 kotlin-metadata-jvm = "2.4.21"
 sora-editor = "0.24.7"
+geckoview = "162.0.20261218144139"
 [libraries]
 
 # Compose
@@ -132,6 +133,9 @@ sora-editor-core = { module = "io.github.rosemoe:editor" }
 
 # Logging
 timber = { module = "com.jakewharton.timber:timber", version.ref = "timber" }
+
+# GeckoView
+geckoview = { module = "org.mozilla.geckoview:geckoview", version.ref = "geckoview" }
 
 #build-confing deps
 android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", version.ref = "plugin-agp" }
