@@ -15,6 +15,7 @@ async function pushAllCookies(reason) {
   try {
     const cookies = await browser.cookies.getAll({});
     await browser.runtime.sendNativeMessage(NATIVE_APP, {
+      type: "cookies_snapshot",
       reason: reason,
       cookies: cookies
     });
@@ -43,6 +44,21 @@ function schedulePush(reason) {
 browser.cookies.onChanged.addListener((changeInfo) => {
   const cookieName = changeInfo && changeInfo.cookie ? changeInfo.cookie.name : "unknown";
   schedulePush("onChanged:" + cookieName);
+});
+
+// Forward passive DOM challenge signals from isolated content script (read-only, no page JS bridge).
+browser.runtime.onMessage.addListener((msg) => {
+  if (!msg || msg.type !== "dom_challenge_probe") {
+    return;
+  }
+  browser.runtime.sendNativeMessage(NATIVE_APP, {
+    type: "dom_challenge_probe",
+    detected: Boolean(msg.detected),
+    markers: Array.isArray(msg.markers) ? msg.markers.slice(0, 8) : [],
+    host: typeof msg.host === "string" ? msg.host : ""
+  }).catch((err) => {
+    console.error("[novelaCookieBridge] Failed to forward dom_challenge_probe:", err);
+  });
 });
 
 // Initial push when background script initializes

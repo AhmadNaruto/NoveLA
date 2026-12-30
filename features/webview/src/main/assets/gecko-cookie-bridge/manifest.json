@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "NoveLA Cookie Bridge",
-  "version": "1.0.0",
-  "description": "Synchronizes GeckoView cookies (including cf_clearance and login sessions) to OkHttp GeckoCookieJar.",
+  "version": "1.1.0",
+  "description": "Synchronizes GeckoView cookies to OkHttp GeckoCookieJar and performs passive, read-only Turnstile DOM detection in an isolated world.",
   "browser_specific_settings": {
     "gecko": {
       "id": "cookie-bridge@novela.app"
@@ -16,5 +16,13 @@
   ],
   "background": {
     "scripts": ["background.js"]
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["challenge_probe.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
 }

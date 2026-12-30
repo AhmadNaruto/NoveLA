@@ -6,6 +6,10 @@
 			android:name=".GeckoBrowserActivity"
 			android:configChanges="orientation|screenSize|keyboardHidden"
 			android:exported="false" />
+		<activity
+			android:name=".challenge.HeadlessChallengeActivity"
+			android:configChanges="orientation|screenSize|keyboardHidden"
+			android:exported="false" />
 	</application>
 
 </manifest>

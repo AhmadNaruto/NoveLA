@@ -27,4 +27,14 @@ dependencies {
     implementation(libs.compose.foundation.layout)
 
     testImplementation(libs.test.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.test.mockito.kotlin)
+    testImplementation(libs.robolectric)
+    testImplementation("org.json:json:20240303")
+
+    androidTestImplementation(libs.test.androidx.core.ktx)
+    androidTestImplementation(libs.test.androidx.junit.ktx)
+    androidTestImplementation(libs.test.androidx.runner)
+    androidTestImplementation(libs.test.androidx.rules)
+    androidTestImplementation(libs.compose.androidx.ui.test.junit4)
 }

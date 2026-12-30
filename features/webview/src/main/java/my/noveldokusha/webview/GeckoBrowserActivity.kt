@@ -66,6 +66,7 @@ class GeckoBrowserActivity : ComponentActivity() {
                 GeckoBrowserScreen(
                     startUrl = targetUrl,
                     cookieJar = cookieJar,
+                    isBypassMode = isBypassMode,
                     onChallengeSolved = { cookiesSnapshot ->
                         if (isBypassMode) {
                             val hasClearance = targetUrl.toHttpUrlOrNull()?.let { url ->

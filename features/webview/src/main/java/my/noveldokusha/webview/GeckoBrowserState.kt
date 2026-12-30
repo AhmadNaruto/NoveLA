@@ -7,6 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import my.noveldokusha.network.GeckoCookieJar
+import my.noveldokusha.webview.challenge.ChallengeHeuristics
+import my.noveldokusha.webview.challenge.ChallengePromptDelegate
+import my.noveldokusha.webview.challenge.ChallengePromptRequest
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.AllowOrDeny
@@ -78,19 +81,27 @@ class GeckoBrowserState(
     var isCloudflareChallenge: Boolean by mutableStateOf(false)
         private set
 
+    var activePrompt: ChallengePromptRequest? by mutableStateOf(null)
+        private set
+
     private var sawChallengeInSession: Boolean = false
     private var challengeSolvedNotified: Boolean = false
+    private var currentPromptDelegate: ChallengePromptDelegate? = null
 
     fun open() {
+        if (!ChallengeHeuristics.isAllowedWebUrl(startUrl)) {
+            error = "Invalid or unsupported URL"
+            return
+        }
         if (!session.isOpen) {
             session.open(runtime)
         }
-        if (startUrl.isNotBlank()) {
-            session.loadUri(startUrl)
-        }
+        session.loadUri(startUrl)
     }
 
     fun close() {
+        currentPromptDelegate?.dismissActivePrompt()
+        activePrompt = null
         if (session.isOpen) {
             session.stop()
             session.close()
@@ -206,9 +217,22 @@ class GeckoBrowserState(
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(false)
             .allowJavascript(true)
+            .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
             .build()
 
+        currentPromptDelegate?.dismissActivePrompt()
+        val promptDelegateImpl = ChallengePromptDelegate(
+            isSessionHidden = { false },
+            onPromptRequested = { req -> activePrompt = req },
+            onPromptFinished = { id ->
+                if (activePrompt?.id == id) {
+                    activePrompt = null
+                }
+            },
+        ).also { currentPromptDelegate = it }
+
         return GeckoSession(settings).apply {
+            promptDelegate = promptDelegateImpl
             navigationDelegate = object : GeckoSession.NavigationDelegate {
                 override fun onLocationChange(
                     session: GeckoSession,
@@ -230,6 +254,13 @@ class GeckoBrowserState(
                     session: GeckoSession,
                     request: GeckoSession.NavigationDelegate.LoadRequest,
                 ): GeckoResult<AllowOrDeny> {
+                    if (!ChallengeHeuristics.isAllowedWebUrl(request.uri)) {
+                        Timber.w(
+                            "GeckoBrowserState: blocked unsafe URI %s",
+                            ChallengeHeuristics.redactUrlForLog(request.uri),
+                        )
+                        return GeckoResult.deny()
+                    }
                     if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
                         session.loadUri(request.uri)
                         return GeckoResult.deny()

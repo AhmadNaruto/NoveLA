@@ -1,0 +1,34 @@
+name: Feature CI Tests
+
+on:
+  push:
+    branches:
+      - 'feat/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: WebView & Networking Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone repo
+        uses: actions/checkout@v7
+
+      - name: Set up JDK environment
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6.3.0
+
+      - name: Run unit tests & androidTest compilation
+        run: ./gradlew :features:webview:testDebugUnitTest :features:webview:compileDebugAndroidTestKotlin :networking:testDebugUnitTest --stacktrace

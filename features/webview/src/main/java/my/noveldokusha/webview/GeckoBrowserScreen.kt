@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.launch
 import my.noveldokusha.network.GeckoCookieJar
+import my.noveldokusha.webview.challenge.ChallengePromptDialog
 import okhttp3.Cookie
 import org.mozilla.geckoview.GeckoView
 
@@ -47,6 +48,7 @@ fun GeckoBrowserScreen(
     startUrl: String,
     onClose: () -> Unit,
     cookieJar: GeckoCookieJar? = null,
+    isBypassMode: Boolean = false,
     onChallengeSolved: (List<Cookie>) -> Unit = {},
     onStateReady: ((GeckoBrowserState) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -107,7 +109,7 @@ fun GeckoBrowserScreen(
                     TopAppBar(
                         title = {
                             Text(
-                                text = state.title,
+                                text = if (isBypassMode) "Selesaikan verifikasi keamanan" else state.title,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.titleMedium,
@@ -208,6 +210,10 @@ fun GeckoBrowserScreen(
                     )
                 }
             }
+        }
+
+        state.activePrompt?.let { prompt ->
+            ChallengePromptDialog(prompt = prompt)
         }
     }
 }
