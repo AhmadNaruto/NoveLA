@@ -12,7 +12,7 @@ dependencies {
     implementation(projects.core)
 
     // Networking
-    implementation(libs.okhttp)
+    implementation("com.github.zhkl0228:impersonator-okhttp:1.12.0")
     implementation(libs.okhttp.interceptor.brotli)
     debugImplementation(libs.okhttp.interceptor.logging)
 

@@ -53,3 +53,16 @@ include(":tooling:application_workers")
 include(":features:webview")
 include(":tooling:novel_migration")
 
+includeBuild("feature/impersonator") {
+    dependencySubstitution {
+        substitute(module("com.github.zhkl0228:impersonator-okhttp"))
+            .using(project(":impersonator-okhttp"))
+        substitute(module("com.github.zhkl0228:impersonator-bctls"))
+            .using(project(":impersonator-bctls"))
+        substitute(module("com.squareup.okhttp3:okhttp"))
+            .using(project(":impersonator-okhttp"))
+        substitute(module("com.squareup.okhttp3:okhttp-jvm"))
+            .using(project(":impersonator-okhttp"))
+    }
+}
+

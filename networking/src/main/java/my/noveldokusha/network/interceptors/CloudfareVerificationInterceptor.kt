@@ -1,5 +1,6 @@
 package my.noveldokusha.network.interceptors
 
+import com.github.zhkl0228.impersonator.ImpersonatorFactory
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -26,6 +27,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
+import okhttp3.OkHttpClientFactory
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -614,7 +616,10 @@ internal class CloudFareVerificationInterceptor(
         return try { response.peekBody(65536).string() } catch (e: Exception) { "" }
     }
 
-    private val probeClient = OkHttpClient.Builder()
+    private val probeClient = OkHttpClientFactory
+        .create(ImpersonatorFactory.firefoxAndroid())
+        .newHttpClient()
+        .newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

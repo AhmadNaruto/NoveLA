@@ -3,16 +3,16 @@ package my.noveldokusha.network
 import android.content.Context
 import android.net.Uri
 import dagger.hilt.android.qualifiers.ApplicationContext
+import com.github.zhkl0228.impersonator.ImpersonatorFactory
 import my.noveldokusha.core.AppCacheConfig
 import my.noveldokusha.core.AppInternalState
 import my.noveldokusha.core.appPreferences.AppPreferences
-import my.noveldokusha.network.interceptors.ChromeHeadersInterceptor
 import my.noveldokusha.network.interceptors.CloudFareVerificationInterceptor
 import my.noveldokusha.network.interceptors.BudgetedCall
 import my.noveldokusha.network.interceptors.DecodeResponseInterceptor
 import my.noveldokusha.network.interceptors.ServerErrorRetryInterceptor
-import my.noveldokusha.network.interceptors.UserAgentInterceptor
 import okhttp3.Cache
+import okhttp3.OkHttpClientFactory
 import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.Dispatcher
@@ -106,21 +106,14 @@ class ScraperNetworkClient @Inject constructor(
     // Без per-host пулов и без форса HTTP/1.1 — они ломали evictAll CF-интерцептора
     // (evictAll чистил не тот пул) и возвращали Socket is closed на h1.
     private fun baseBuilder(): OkHttpClient.Builder {
-        return OkHttpClient.Builder()
+        return OkHttpClientFactory
+            .create(ImpersonatorFactory.firefoxAndroid())
+            .newHttpClient()
+            .newBuilder()
             .apply {
                 if (appInternalState.isDebugMode) {
                     okhttpLoggingInterceptor?.let { addInterceptor(it) }
                 }
-                // WAJIB memakai GeckoSession.getDefaultUserAgent() agar sama dengan GeckoView.
-                // Cloudflare mengikat cookie cf_clearance ke User-Agent + IP address; jika UA
-                // atau IP berubah antara GeckoView dan OkHttp, cf_clearance menjadi tidak valid.
-                addInterceptor(
-                    UserAgentInterceptor(
-                        appPreferences = appPreferences,
-                        defaultUserAgentProvider = { browserChallengeHandler.defaultUserAgent() },
-                        hasCfClearanceForUrl = { url -> cookieJar.hasCfClearance(url) },
-                    )
-                )
                 addInterceptor(DecodeResponseInterceptor())
                 addInterceptor(ServerErrorRetryInterceptor())
                 addInterceptor(
@@ -131,8 +124,6 @@ class ScraperNetworkClient @Inject constructor(
                         browserChallengeHandler = browserChallengeHandler,
                     )
                 )
-                // Chrome-like header set/order on the wire (runs after BridgeInterceptor)
-                addNetworkInterceptor(ChromeHeadersInterceptor())
                 // Enforce SSRF protection on every redirect hop and post-DNS connection for Lua plugins
                 addNetworkInterceptor { chain ->
                     val req = chain.request()

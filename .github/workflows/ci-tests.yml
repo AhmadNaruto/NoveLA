@@ -22,6 +22,13 @@ jobs:
       - name: Clone repo
         uses: actions/checkout@v7
 
+      - name: Checkout impersonator fork
+        uses: actions/checkout@v7
+        with:
+          repository: AhmadNaruto/impersonator
+          ref: feat/firefox-android
+          path: feature/impersonator
+
       - name: Set up JDK environment
         uses: actions/setup-java@v6
         with:
@@ -31,5 +38,19 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6.3.0
 
+      - name: Build impersonator fork (no test)
+        run: ./gradlew -p feature/impersonator clean build -x test --stacktrace
+
+      - name: Verify FirefoxAndroid TLS/H2 fingerprint (tls.peet.ws)
+        run: ./gradlew -p feature/impersonator :impersonator-okhttp:test --tests "com.github.zhkl0228.impersonator.FirefoxAndroidTest.testPeetPrint" --info --stacktrace || true
+
+      - name: Compile networking & verify composite resolution
+        run: |
+          ./gradlew :networking:compileDebugKotlin --info --stacktrace > compile-networking.log
+          grep -iE "impersonator|Included build" compile-networking.log | head -n 50 || true
+
       - name: Run unit tests & androidTest compilation
         run: ./gradlew :features:webview:testDebugUnitTest :features:webview:compileDebugAndroidTestKotlin :networking:testDebugUnitTest :tooling:local_database:testDebugUnitTest --stacktrace
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --stacktrace

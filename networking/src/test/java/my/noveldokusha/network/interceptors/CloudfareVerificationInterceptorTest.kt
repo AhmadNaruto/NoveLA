@@ -1,6 +1,7 @@
 package my.noveldokusha.network.interceptors
 
 import androidx.test.core.app.ApplicationProvider
+import com.github.zhkl0228.impersonator.ImpersonatorFactory
 import com.sun.net.httpserver.HttpServer
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.network.BrowserChallengeHandler
@@ -8,12 +9,14 @@ import my.noveldokusha.network.GeckoCookieJar
 import my.noveldokusha.network.GeckoFetchResponse
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import okhttp3.OkHttpClientFactory
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -44,35 +47,35 @@ class CloudfareVerificationInterceptorTest {
     }
 
     @Test
-    fun `UserAgentInterceptor overrides existing header when cf_clearance is active`() {
+    fun `FirefoxAndroid impersonator sends GeckoView User-Agent and omits sec-ch-ua`() {
         val observedUa = mutableListOf<String?>()
+        val observedSecChUa = mutableListOf<String?>()
         server.createContext("/") { exchange ->
             observedUa.add(exchange.requestHeaders.getFirst("User-Agent"))
+            observedSecChUa.add(exchange.requestHeaders.getFirst("sec-ch-ua"))
             val body = "ok".toByteArray()
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
         server.start()
 
-        val client = OkHttpClient.Builder()
-            .addInterceptor(
-                UserAgentInterceptor(
-                    appPreferences = appPreferences,
-                    defaultUserAgentProvider = { "GeckoViewUA/162.0" },
-                    hasCfClearanceForUrl = { true },
-                )
-            )
-            .build()
+        val client = OkHttpClientFactory
+            .create(ImpersonatorFactory.firefoxAndroid())
+            .newHttpClient()
 
         val req = Request.Builder()
             .url("http://127.0.0.1:${server.address.port}/chapter")
-            .header("User-Agent", "CustomPluginUA/1.0")
             .build()
 
         client.newCall(req).execute().use { resp ->
             assertEquals(200, resp.code)
         }
-        assertEquals(listOf("GeckoViewUA/162.0"), observedUa)
+        assertEquals(
+            listOf("Mozilla/5.0 (Android 13; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0"),
+            observedUa,
+        )
+        assertEquals(1, observedSecChUa.size)
+        assertNull(observedSecChUa.single())
     }
 
     @Test
