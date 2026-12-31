@@ -51,7 +51,11 @@ internal fun MoveToCategoryDialog(
                     .fillMaxWidth()
                     .height(300.dp)
             ) {
-                items(categories) { category ->
+                items(
+                    items = categories,
+                    key = { it },
+                    contentType = { "category" }
+                ) { category ->
                     val label = when (category) {
                         "" -> stringResource(R.string.reading)
                         "Completed" -> stringResource(R.string.completed)
@@ -77,7 +81,7 @@ internal fun MoveToCategoryDialog(
                         )
                     }
                 }
-                item {
+                item(key = "create_category", contentType = "action") {
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

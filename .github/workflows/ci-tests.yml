@@ -31,8 +31,8 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6.3.0
 
-      - name: Run networking & webview unit tests
-        run: ./gradlew :networking:testDebugUnitTest :features:webview:testDebugUnitTest --stacktrace
+      - name: Run unit tests (networking, webview, reader, libraryExplorer, chaptersList)
+        run: ./gradlew :networking:testDebugUnitTest :features:webview:testDebugUnitTest :features:reader:testDebugUnitTest :features:libraryExplorer:testDebugUnitTest :features:chaptersList:testDebugUnitTest --stacktrace
 
       - name: Verify debug build (networking, webview, app)
         run: ./gradlew :networking:compileDebugKotlin :features:webview:compileDebugKotlin assembleDebug --stacktrace

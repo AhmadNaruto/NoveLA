@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -57,7 +56,6 @@ import my.noveldokusha.feature.local_database.BookWithContext
 @Composable
 internal fun LibraryScreenBody(
     innerPadding: PaddingValues,
-    topAppBarState: TopAppBarState? = null,
     onBookClick: (BookWithContext) -> Unit,
     onBookLongClick: (BookWithContext) -> Unit,
     gridColumns: Int = 3,
@@ -90,15 +88,19 @@ internal fun LibraryScreenBody(
             if (showCategories) {
                 val selectedCategories by viewModel.selectedCategories.collectAsStateWithLifecycle()
                 val catCounts by viewModel.categoryCounts
-                val allCategories = buildList {
-                    add("" to stringResource(R.string.reading))
-                    add("Completed" to stringResource(R.string.completed))
-                    // Пользовательские категории — по алфавиту, после системных
-                    customCategories.sorted().forEach { cat ->
-                        add(cat to cat)
+                val readingLabel = stringResource(R.string.reading)
+                val completedLabel = stringResource(R.string.completed)
+                val allCategories = remember(customCategories, readingLabel, completedLabel) {
+                    buildList {
+                        add("" to readingLabel)
+                        add("Completed" to completedLabel)
+                        // Пользовательские категории — по алфавиту, после системных
+                        customCategories.sorted().forEach { cat ->
+                            add(cat to cat)
+                        }
                     }
                 }
-                val totalCount = catCounts.values.sum()
+                val totalCount = remember(catCounts) { catCounts.values.sum() }
 
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -256,7 +258,11 @@ internal fun LibraryScreenBody(
                     LazyColumn(
                         modifier = Modifier.height(200.dp)
                     ) {
-                        items(customCategories) { category ->
+                        items(
+                            items = customCategories,
+                            key = { it },
+                            contentType = { "custom_category" }
+                        ) { category ->
                             androidx.compose.material3.ListItem(
                                 headlineContent = {
                                     Text(

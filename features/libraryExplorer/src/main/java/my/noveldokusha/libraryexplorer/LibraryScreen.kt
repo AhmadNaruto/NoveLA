@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,9 @@ fun LibraryScreen(
     val context = LocalContext.current
     val showDropdownMenu = remember { mutableStateOf(false) }
     val lastClickTime = remember { mutableStateOf(0L) }
+    val pendingRemovalSet by remember {
+        derivedStateOf { libraryModel.pendingRemoval.keys.toSet() }
+    }
 
     val gridColumns = uiState.gridColumns
 
@@ -254,18 +258,17 @@ fun LibraryScreen(
         content = { innerPadding ->
             LibraryScreenBody(
                 innerPadding = innerPadding,
-                topAppBarState = null,
                 onBookClick = handleBookClick,
                 onBookLongClick = handleBookLongClick,
                 gridColumns = gridColumns,
                 sourceStripPosition = uiState.sourceStripPosition,
                 selectedBooks = libraryModel.selectedBooks,
                 isSelectionMode = uiState.isSelectionMode,
-                pendingRemoval = libraryModel.pendingRemoval.keys.toSet(),
+                pendingRemoval = pendingRemovalSet,
                 showCategories = uiState.showCategories,
                 customCategories = uiState.customCategories,
-                onCreateCategory = { showCreateCategoryDialog = true },
-                onDeleteCategory = { libraryModel.removeCategory(it) }
+                onCreateCategory = remember { { showCreateCategoryDialog = true } },
+                onDeleteCategory = remember(libraryModel) { { libraryModel.removeCategory(it) } }
             )
         }
     )

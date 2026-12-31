@@ -653,12 +653,17 @@ internal fun StyleSettingDialog(
                 style = MaterialTheme.typography.labelMedium,
             )
         }
+        val textColorPaletteItems = remember { listOf("") + TextColorPalette }
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(listOf("") + TextColorPalette) { hex ->
+            items(
+                items = textColorPaletteItems,
+                key = { it },
+                contentType = { if (it.isEmpty()) "auto_color" else "palette_color" }
+            ) { hex ->
                 if (hex.isEmpty()) {
                     val autoSelected = state.textColor.value.isEmpty()
                     Box(
@@ -698,10 +703,14 @@ internal fun StyleSettingDialog(
                 }
             }
         }
-        val parsedColor = safeParseColor(state.textColor.value)
-        val red = ((parsedColor shr 16) and 0xFF).toFloat()
-        val green = ((parsedColor shr 8) and 0xFF).toFloat()
-        val blue = (parsedColor and 0xFF).toFloat()
+        val (red, green, blue) = remember(state.textColor.value) {
+            val parsedColor = safeParseColor(state.textColor.value)
+            Triple(
+                ((parsedColor shr 16) and 0xFF).toFloat(),
+                ((parsedColor shr 8) and 0xFF).toFloat(),
+                (parsedColor and 0xFF).toFloat(),
+            )
+        }
         PillSlider(
             label = stringResource(R.string.color_filter_red),
             value = red,
@@ -757,15 +766,27 @@ internal fun StyleSettingDialog(
                 style = MaterialTheme.typography.labelMedium,
             )
         }
+        val availableBackgroundFiles = BackgroundImageLoader.availableBackgrounds.value
+        val backgroundOptions = remember(availableBackgroundFiles) {
+            listOf("") +
+                ReaderBackgroundPresets.map { it.id } +
+                availableBackgroundFiles.map { "background_file:" + it.name }
+        }
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(
-                listOf("") +
-                    ReaderBackgroundPresets.map { it.id } +
-                    BackgroundImageLoader.availableBackgrounds.value.map { "background_file:" + it.name }
+                items = backgroundOptions,
+                key = { it },
+                contentType = {
+                    when {
+                        it.isEmpty() -> "auto_bg"
+                        it.startsWith("background_file:") -> "file_bg"
+                        else -> "preset_bg"
+                    }
+                }
             ) { value ->
                 val selected = currentBackground == value
                 val borderModifier = Modifier.border(
@@ -904,7 +925,11 @@ internal fun StyleSettingDialog(
             contentPadding = PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            items(DarkMode.entries) { mode ->
+            items(
+                items = DarkMode.entries,
+                key = { it.name },
+                contentType = { "dark_mode" }
+            ) { mode ->
                 FilterChip(
                     selected = mode == state.currentDarkMode.value,
                     onClick = { onDarkModeChange(mode) },
@@ -951,7 +976,11 @@ internal fun StyleSettingDialog(
             contentPadding = PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            items(AppTheme.entries) { theme ->
+            items(
+                items = AppTheme.entries,
+                key = { it.name },
+                contentType = { "app_theme" }
+            ) { theme ->
                 CompactThemePreviewChip(
                     theme = theme,
                     isSelected = theme == state.currentAppTheme.value,

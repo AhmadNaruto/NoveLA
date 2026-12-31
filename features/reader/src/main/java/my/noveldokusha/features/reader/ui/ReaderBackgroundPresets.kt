@@ -1,5 +1,6 @@
 package my.noveldokusha.features.reader.ui
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import my.noveldokusha.features.reader.tools.BackgroundImageLoader
 import my.noveldokusha.strings.R
@@ -10,6 +11,7 @@ import java.io.File
  * заданный кодом, без растровых ресурсов. Список цветов читается сверху вниз.
  * [textColor] — ARGB-hex (без "#") цвет текста, подобранный под контраст фона.
  */
+@Immutable
 internal data class ReaderBackgroundPreset(
     val id: String,
     val nameRes: Int,
@@ -105,6 +107,7 @@ internal val ReaderBackgroundPresets: List<ReaderBackgroundPreset> = listOf(
 )
 
 /** Ветка рендера фона читалки: ничего, градиентный пресет или импортированная картинка. */
+@Immutable
 internal sealed interface BackgroundLayer {
     data object None : BackgroundLayer
     data class Preset(val preset: ReaderBackgroundPreset) : BackgroundLayer

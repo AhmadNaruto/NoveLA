@@ -53,6 +53,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableFloatStateOf
@@ -171,26 +172,9 @@ internal fun ReaderScreen(
             .fillMaxSize()
             .onSizeChanged { readerAreaSize = it }
     ) {
-        // Слой фона читалки: градиентный пресет или импортированная картинка под прозрачным Scaffold.
-        val bgPref = state.settings.style.readerBackground.value
-        val availableBgs = BackgroundImageLoader.availableBackgrounds.value
-        val bgLayer = remember(bgPref, availableBgs) {
-            backgroundLayer(bgPref)
-        }
-        when (val layer = bgLayer) {
-            BackgroundLayer.None -> Spacer(
-                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-            )
-            is BackgroundLayer.Preset -> Spacer(
-                Modifier.fillMaxSize().background(Brush.verticalGradient(layer.preset.colors))
-            )
-            is BackgroundLayer.Image -> AsyncImage(
-                model = layer.file,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        // Слой фона читалки вынесен в отдельный Composable, чтобы смена фона
+        // не вызывала рекомпозицию всего дерева ReaderScreen.
+        ReaderBackgroundLayer(readerBackground = state.settings.style.readerBackground)
         Scaffold(
         containerColor = Color.Transparent,
         topBar = {
@@ -218,8 +202,11 @@ internal fun ReaderScreen(
                         val speed by appPreferences.READER_AUTOSCROLL_SPEED.flow()
                             .collectAsStateWithLifecycle(initialValue = appPreferences.READER_AUTOSCROLL_SPEED.value)
 
-                        val toggleOrSet = { type: Type ->
-                            state.settings.selectedSetting.value = if (selectedSetting == type) Type.None else type
+                        val toggleOrSet = remember(state.settings) {
+                            { type: Type ->
+                                state.settings.selectedSetting.value =
+                                    if (state.settings.selectedSetting.value == type) Type.None else type
+                            }
                         }
 
                         TopAppBar(
@@ -335,12 +322,8 @@ internal fun ReaderScreen(
                         onLineHeightChanged = onLineHeightChanged,
                         onParagraphSpacingChanged = onParagraphSpacingChanged,
                         onLetterSpacingChanged = onLetterSpacingChanged,
-                        onSelectableTextChange = onSelectableTextChange,
                         onDarkModeSelected = onDarkModeSelected,
                         onAppThemeSelected = onAppThemeChanged,
-                        onKeepScreenOn = onKeepScreenOn,
-                        onFullScreen = onFullScreen,
-                        onSingleTapToOpenSettingsChange = onSingleTapToOpenSettingsChange,
                         onTextJustifyChange = onTextJustifyChange,
                         onTextHyphenationChange = onTextHyphenationChange,
                         onParagraphIndentChange = onParagraphIndentChange,
@@ -511,6 +494,31 @@ internal fun ReaderScreen(
                 onPositionChange = onManualHighlightPositionChange,
             )
         }
+    }
+}
+
+@Composable
+private fun ReaderBackgroundLayer(
+    readerBackground: State<String>,
+) {
+    val bgPref = readerBackground.value
+    val availableBgs = BackgroundImageLoader.availableBackgrounds.value
+    val bgLayer = remember(bgPref, availableBgs) {
+        backgroundLayer(bgPref)
+    }
+    when (val layer = bgLayer) {
+        BackgroundLayer.None -> Spacer(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        )
+        is BackgroundLayer.Preset -> Spacer(
+            Modifier.fillMaxSize().background(Brush.verticalGradient(layer.preset.colors))
+        )
+        is BackgroundLayer.Image -> AsyncImage(
+            model = layer.file,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
