@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
+#include <stdint.h>
 #include <stdbool.h>
 
 #include "lua.h"
@@ -22,20 +22,95 @@
 #define HTML_CSS_CTX_MT  "html.css_ctx"
 #define HTML_CSS_CTX_REG "__novela_html_css_ctx"
 
+#define CSS_SELECTOR_CACHE_SIZE 64
+#define CSS_ARENA_PARSE_RESET_LIMIT 128
+#define SCRATCH_DOC_MAX_HTML_BYTES (512u * 1024u)
+
+static inline int ascii_isspace(unsigned char c) {
+    return c == ' ' || (unsigned)(c - '\t') <= 4;
+}
+
+static inline unsigned char ascii_tolower(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
+}
+
+static uint64_t fnv1a_css_hash(const char *s, size_t len) {
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < len; i++) {
+        h ^= (unsigned char)s[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+typedef struct {
+    uint64_t hash;
+    uint64_t last_used;
+    char *css;
+    size_t css_len;
+    lxb_css_selector_list_t *list;
+} CachedCssSelector;
+
 typedef struct {
     lxb_css_parser_t *parser;
     lxb_selectors_t *selectors;
+    lxb_css_memory_t *selector_mem;
+    lxb_css_memory_t *a_href_mem;
+    lxb_css_selector_list_t *a_href_list;
+    lxb_html_document_t *scratch_doc;
+    CachedCssSelector sel_cache[CSS_SELECTOR_CACHE_SIZE];
+    uint64_t lru_clock;
+    uint32_t arena_parses;
     bool in_use;
 } LuaHtmlCssCtx;
+
+static void clear_selector_cache(LuaHtmlCssCtx *ctx) {
+    for (int i = 0; i < CSS_SELECTOR_CACHE_SIZE; i++) {
+        if (ctx->sel_cache[i].css != NULL) {
+            free(ctx->sel_cache[i].css);
+            ctx->sel_cache[i].css = NULL;
+        }
+        ctx->sel_cache[i].css_len = 0;
+        ctx->sel_cache[i].hash = 0;
+        ctx->sel_cache[i].last_used = 0;
+        ctx->sel_cache[i].list = NULL;
+    }
+    if (ctx->selector_mem != NULL) {
+        lxb_css_memory_clean(ctx->selector_mem);
+    }
+    ctx->arena_parses = 0;
+}
 
 static int html_css_ctx_gc(lua_State *L) {
     LuaHtmlCssCtx *ctx = (LuaHtmlCssCtx *)lua_touserdata(L, 1);
     if (ctx != NULL) {
+        for (int i = 0; i < CSS_SELECTOR_CACHE_SIZE; i++) {
+            if (ctx->sel_cache[i].css != NULL) {
+                free(ctx->sel_cache[i].css);
+                ctx->sel_cache[i].css = NULL;
+            }
+            ctx->sel_cache[i].list = NULL;
+        }
+        if (ctx->a_href_mem != NULL) {
+            lxb_css_memory_destroy(ctx->a_href_mem, true);
+            ctx->a_href_mem = NULL;
+            ctx->a_href_list = NULL;
+        }
+        if (ctx->selector_mem != NULL) {
+            lxb_css_memory_destroy(ctx->selector_mem, true);
+            ctx->selector_mem = NULL;
+        }
+        if (ctx->scratch_doc != NULL) {
+            lxb_html_document_destroy(ctx->scratch_doc);
+            ctx->scratch_doc = NULL;
+        }
         if (ctx->selectors != NULL) {
             lxb_selectors_destroy(ctx->selectors, true);
             ctx->selectors = NULL;
         }
         if (ctx->parser != NULL) {
+            ctx->parser->memory = NULL;
+            lxb_css_parser_selectors_destroy(ctx->parser);
             lxb_css_parser_destroy(ctx->parser, true);
             ctx->parser = NULL;
         }
@@ -53,26 +128,35 @@ static LuaHtmlCssCtx *acquire_css_ctx(
     if (cached == NULL) {
         lua_pop(L, 1);
         LuaHtmlCssCtx *ud = (LuaHtmlCssCtx *)lua_newuserdata(L, sizeof(LuaHtmlCssCtx));
+        memset(ud, 0, sizeof(*ud));
         ud->parser = lxb_css_parser_create();
         ud->selectors = lxb_selectors_create();
-        ud->in_use = false;
+        ud->selector_mem = lxb_css_memory_create();
         if (luaL_newmetatable(L, HTML_CSS_CTX_MT)) {
             lua_pushcfunction(L, html_css_ctx_gc);
             lua_setfield(L, -2, "__gc");
         }
         lua_setmetatable(L, -2);
-        if (ud->parser != NULL && ud->selectors != NULL &&
+
+        if (ud->parser != NULL && ud->selectors != NULL && ud->selector_mem != NULL &&
             lxb_css_parser_init(ud->parser, NULL) == LXB_STATUS_OK &&
-            lxb_selectors_init(ud->selectors) == LXB_STATUS_OK) {
+            lxb_css_parser_selectors_init(ud->parser) == LXB_STATUS_OK &&
+            lxb_selectors_init(ud->selectors) == LXB_STATUS_OK &&
+            lxb_css_memory_init(ud->selector_mem, 256) == LXB_STATUS_OK) {
             lua_pushvalue(L, -1);
             lua_setfield(L, LUA_REGISTRYINDEX, HTML_CSS_CTX_REG);
             cached = ud;
         } else {
+            if (ud->selector_mem) {
+                lxb_css_memory_destroy(ud->selector_mem, true);
+                ud->selector_mem = NULL;
+            }
             if (ud->selectors) {
                 lxb_selectors_destroy(ud->selectors, true);
                 ud->selectors = NULL;
             }
             if (ud->parser) {
+                lxb_css_parser_selectors_destroy(ud->parser);
                 lxb_css_parser_destroy(ud->parser, true);
                 ud->parser = NULL;
             }
@@ -119,6 +203,118 @@ static void release_css_ctx(
     }
 }
 
+/*
+ * Parse or retrieve cached CSS selector list.
+ * When `cached_ctx != NULL`, the returned list is owned by `cached_ctx->selector_mem`
+ * and must NOT be destroyed by the caller (`*out_should_destroy = false`).
+ */
+static lxb_css_selector_list_t *get_or_parse_selector(
+    LuaHtmlCssCtx *cached_ctx,
+    lxb_css_parser_t *parser,
+    const char *css,
+    size_t css_len,
+    bool *out_should_destroy
+) {
+    *out_should_destroy = false;
+    if (!css || css_len == 0) {
+        return NULL;
+    }
+
+    if (cached_ctx != NULL && cached_ctx->selector_mem != NULL) {
+        uint64_t h = fnv1a_css_hash(css, css_len);
+        int empty_slot = -1;
+        for (int i = 0; i < CSS_SELECTOR_CACHE_SIZE; i++) {
+            CachedCssSelector *e = &cached_ctx->sel_cache[i];
+            if (e->list != NULL) {
+                if (e->hash == h && e->css_len == css_len && memcmp(e->css, css, css_len) == 0) {
+                    e->last_used = ++cached_ctx->lru_clock;
+                    return e->list;
+                }
+            } else if (empty_slot == -1) {
+                empty_slot = i;
+            }
+        }
+
+        /* Cache miss: if full or too many failed/prior parses accumulated, reset shared arena */
+        if (empty_slot == -1 || cached_ctx->arena_parses >= CSS_ARENA_PARSE_RESET_LIMIT) {
+            clear_selector_cache(cached_ctx);
+            empty_slot = 0;
+        }
+
+        cached_ctx->arena_parses++;
+        parser->memory = cached_ctx->selector_mem;
+        lxb_css_selector_list_t *list = lxb_css_selectors_parse(
+            parser, (const lxb_char_t *)css, css_len
+        );
+        parser->memory = NULL;
+
+        if (list == NULL || parser->status != LXB_STATUS_OK) {
+            return NULL;
+        }
+
+        char *copy = (char *)malloc(css_len + 1);
+        if (copy != NULL) {
+            memcpy(copy, css, css_len);
+            copy[css_len] = '\0';
+            CachedCssSelector *slot = &cached_ctx->sel_cache[empty_slot];
+            slot->hash = h;
+            slot->last_used = ++cached_ctx->lru_clock;
+            slot->css = copy;
+            slot->css_len = css_len;
+            slot->list = list;
+        }
+        return list;
+    }
+
+    /* Uncached fallback path (re-entrant call) */
+    lxb_css_selector_list_t *list = lxb_css_selectors_parse(
+        parser, (const lxb_char_t *)css, css_len
+    );
+    if (list == NULL || parser->status != LXB_STATUS_OK) {
+        if (list != NULL) {
+            lxb_css_selector_list_destroy_memory(list);
+            parser->memory = NULL;
+        }
+        return NULL;
+    }
+    *out_should_destroy = true;
+    return list;
+}
+
+static lxb_html_document_t *parse_one_shot_html(
+    LuaHtmlCssCtx *ctx,
+    const char *html,
+    size_t len,
+    bool *out_owned_temp
+) {
+    *out_owned_temp = false;
+    if (ctx != NULL && len <= SCRATCH_DOC_MAX_HTML_BYTES) {
+        if (ctx->scratch_doc == NULL) {
+            ctx->scratch_doc = lxb_html_document_create();
+        }
+        if (ctx->scratch_doc != NULL) {
+            lxb_status_t st = lxb_html_document_parse(
+                ctx->scratch_doc, (const lxb_char_t *)html, len
+            );
+            if (st == LXB_STATUS_OK) {
+                return ctx->scratch_doc;
+            }
+            lxb_html_document_destroy(ctx->scratch_doc);
+            ctx->scratch_doc = NULL;
+            return NULL;
+        }
+    }
+
+    lxb_html_document_t *doc = lxb_html_document_create();
+    if (!doc) return NULL;
+    if (lxb_html_document_parse(doc, (const lxb_char_t *)html, len) != LXB_STATUS_OK) {
+        lxb_html_document_destroy(doc);
+        return NULL;
+    }
+    *out_owned_temp = true;
+    return doc;
+}
+
 typedef struct {
     lxb_html_document_t *doc;
     char *base_uri;
@@ -139,14 +335,47 @@ static void push_owner_doc(lua_State *L, int idx) {
     }
 }
 
+/* Helper: push LuaHtmlElement wrapping a DOM node using cached metatable and doc uservalue */
+static inline void push_html_element_fast(
+    lua_State *L,
+    lxb_dom_node_t *node,
+    int doc_uv_idx,
+    int el_mt_idx
+) {
+    LuaHtmlElement *el = (LuaHtmlElement *)lua_newuserdatauv(L, sizeof(LuaHtmlElement), 1);
+    el->node = node;
+    lua_pushvalue(L, el_mt_idx);
+    lua_setmetatable(L, -2);
+    lua_pushvalue(L, doc_uv_idx);
+    lua_setiuservalue(L, -2, 1);
+}
+
+static void push_html_element_with_owner(lua_State *L, lxb_dom_node_t *node, int owner_idx) {
+    if (node == NULL) {
+        lua_pushnil(L);
+        return;
+    }
+    int abs_owner_idx = lua_absindex(L, owner_idx);
+    LuaHtmlElement *el = (LuaHtmlElement *)lua_newuserdatauv(L, sizeof(LuaHtmlElement), 1);
+    el->node = node;
+    luaL_setmetatable(L, HTML_ELEMENT_MT);
+    push_owner_doc(L, abs_owner_idx);
+    lua_setiuservalue(L, -2, 1);
+}
+
 /* Helper: check RFC 3986 URI scheme ([A-Za-z][A-Za-z0-9+.-]*:) */
 static bool has_uri_scheme(const char *s, size_t len) {
-    if (!s || len == 0 || !isalpha((unsigned char)s[0])) return false;
+    if (!s || len == 0) return false;
+    unsigned char c0 = (unsigned char)s[0];
+    if (!((c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z'))) return false;
     for (size_t i = 1; i < len; i++) {
         unsigned char c = (unsigned char)s[i];
         if (c == ':') return true;
         if (c == '/' || c == '?' || c == '#') return false;
-        if (!(isalnum(c) || c == '+' || c == '-' || c == '.')) return false;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')) {
+            return false;
+        }
     }
     return false;
 }
@@ -159,13 +388,23 @@ static void add_normalized_path(luaL_Buffer *b, const char *path, size_t path_le
     }
     bool trailing_slash = (path[path_len - 1] == '/');
     size_t max_segs = path_len / 2 + 2;
-    const char **seg_ptr = (const char **)malloc(max_segs * sizeof(const char *));
-    size_t *seg_len = (size_t *)malloc(max_segs * sizeof(size_t));
-    if (!seg_ptr || !seg_len) {
-        if (seg_ptr) free(seg_ptr);
-        if (seg_len) free(seg_len);
-        luaL_addlstring(b, path, path_len);
-        return;
+
+    const char *stack_ptr[64];
+    size_t stack_len[64];
+    const char **seg_ptr = stack_ptr;
+    size_t *seg_len = stack_len;
+    bool heap_segs = false;
+
+    if (max_segs > 64) {
+        seg_ptr = (const char **)malloc(max_segs * sizeof(const char *));
+        seg_len = (size_t *)malloc(max_segs * sizeof(size_t));
+        if (!seg_ptr || !seg_len) {
+            if (seg_ptr) free(seg_ptr);
+            if (seg_len) free(seg_len);
+            luaL_addlstring(b, path, path_len);
+            return;
+        }
+        heap_segs = true;
     }
 
     size_t seg_count = 0;
@@ -202,8 +441,10 @@ static void add_normalized_path(luaL_Buffer *b, const char *path, size_t path_le
         }
     }
 
-    free(seg_ptr);
-    free(seg_len);
+    if (heap_segs) {
+        free(seg_ptr);
+        free(seg_len);
+    }
 }
 
 /* Helper: resolve relative URL against base URI */
@@ -215,9 +456,9 @@ static void resolve_absolute_url(luaL_Buffer *b, const char *base, const char *r
     }
     if (rel_len >= 2 && rel[0] == '/' && rel[1] == '/') {
         if (base && strncmp(base, "http://", 7) == 0) {
-            luaL_addstring(b, "http:");
+            luaL_addlstring(b, "http:", 5);
         } else {
-            luaL_addstring(b, "https:");
+            luaL_addlstring(b, "https:", 6);
         }
         luaL_addlstring(b, rel, rel_len);
         return;
@@ -292,7 +533,10 @@ static void resolve_absolute_url(luaL_Buffer *b, const char *base, const char *r
     }
 
     size_t combined_len = (dir_len > 0 ? dir_len : 1) + rel_path_len;
-    char *combined = (char *)malloc(combined_len + 1);
+    char stack_combined[512];
+    char *combined = (combined_len < sizeof(stack_combined))
+        ? stack_combined
+        : (char *)malloc(combined_len + 1);
     if (combined == NULL) {
         if (dir_len > 0) luaL_addlstring(b, base_path_start, dir_len);
         else luaL_addchar(b, '/');
@@ -307,22 +551,56 @@ static void resolve_absolute_url(luaL_Buffer *b, const char *base, const char *r
         memcpy(combined + 1, rel, rel_path_len);
     }
     add_normalized_path(b, combined, combined_len);
-    free(combined);
+    if (combined != stack_combined) free(combined);
     if (rel_suffix_len > 0) luaL_addlstring(b, rel_suffix, rel_suffix_len);
 }
 
-/* Helper: push LuaHtmlElement wrapping a DOM node */
-static void push_html_element_with_owner(lua_State *L, lxb_dom_node_t *node, int owner_idx) {
-    if (node == NULL) {
-        lua_pushnil(L);
-        return;
+/* Helper: iterative single-pass text extraction into luaL_Buffer (zero temporary allocations) */
+static void append_node_text_content(luaL_Buffer *b, lxb_dom_node_t *root) {
+    if (root == NULL) return;
+    switch (root->type) {
+        case LXB_DOM_NODE_TYPE_TEXT:
+        case LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION:
+        case LXB_DOM_NODE_TYPE_COMMENT: {
+            lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(root);
+            if (cd->data.data != NULL && cd->data.length > 0) {
+                luaL_addlstring(b, (const char *)cd->data.data, cd->data.length);
+            }
+            return;
+        }
+        case LXB_DOM_NODE_TYPE_ATTRIBUTE: {
+            size_t len = 0;
+            const lxb_char_t *val = lxb_dom_attr_value(lxb_dom_interface_attr(root), &len);
+            if (val != NULL && len > 0) {
+                luaL_addlstring(b, (const char *)val, len);
+            }
+            return;
+        }
+        case LXB_DOM_NODE_TYPE_ELEMENT:
+        case LXB_DOM_NODE_TYPE_DOCUMENT_FRAGMENT: {
+            lxb_dom_node_t *node = root->first_child;
+            while (node != NULL) {
+                if (node->type == LXB_DOM_NODE_TYPE_TEXT) {
+                    lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(node);
+                    if (cd->data.data != NULL && cd->data.length > 0) {
+                        luaL_addlstring(b, (const char *)cd->data.data, cd->data.length);
+                    }
+                }
+                if (node->first_child != NULL) {
+                    node = node->first_child;
+                } else {
+                    while (node != root && node->next == NULL) {
+                        node = node->parent;
+                    }
+                    if (node == root) break;
+                    node = node->next;
+                }
+            }
+            return;
+        }
+        default:
+            return;
     }
-    int abs_owner_idx = lua_absindex(L, owner_idx);
-    LuaHtmlElement *el = (LuaHtmlElement *)lua_newuserdatauv(L, sizeof(LuaHtmlElement), 1);
-    el->node = node;
-    luaL_setmetatable(L, HTML_ELEMENT_MT);
-    push_owner_doc(L, abs_owner_idx);
-    lua_setiuservalue(L, -2, 1);
 }
 
 /* Helper: serialize callback into luaL_Buffer */
@@ -339,7 +617,8 @@ static lxb_status_t serialize_buffer_cb(const lxb_char_t *data, size_t len, void
 /* Helper: CSS Selectors matching context */
 typedef struct {
     lua_State *L;
-    int owner_idx;
+    int doc_uv_idx;
+    int el_mt_idx;
     int table_idx;
     int count;
     bool first_only;
@@ -357,7 +636,7 @@ static lxb_status_t select_find_cb(lxb_dom_node_t *node, lxb_css_selector_specif
         return LXB_STATUS_STOP;
     }
     sctx->count++;
-    push_html_element_with_owner(sctx->L, node, sctx->owner_idx);
+    push_html_element_fast(sctx->L, node, sctx->doc_uv_idx, sctx->el_mt_idx);
     lua_rawseti(sctx->L, sctx->table_idx, sctx->count);
     return LXB_STATUS_OK;
 }
@@ -365,7 +644,7 @@ static lxb_status_t select_find_cb(lxb_dom_node_t *node, lxb_css_selector_specif
 /* Helper: execute CSS query against root node */
 static int run_css_selector(lua_State *L, lxb_dom_node_t *root_node, int owner_idx,
                             const char *css, size_t css_len, bool first_only) {
-    if (!root_node || !css) {
+    if (!root_node || !css || css_len == 0) {
         if (first_only) {
             lua_pushnil(L);
         } else {
@@ -375,6 +654,7 @@ static int run_css_selector(lua_State *L, lxb_dom_node_t *root_node, int owner_i
         return 1;
     }
 
+    int abs_owner_idx = lua_absindex(L, owner_idx);
     lxb_css_parser_t *css_parser = NULL;
     lxb_selectors_t *selectors = NULL;
     LuaHtmlCssCtx *cached_ctx = acquire_css_ctx(L, &css_parser, &selectors);
@@ -383,12 +663,11 @@ static int run_css_selector(lua_State *L, lxb_dom_node_t *root_node, int owner_i
         return luaL_error(L, "html: failed to initialize css parser/selectors engine");
     }
 
-    lxb_css_selector_list_t *list = lxb_css_selectors_parse(css_parser, (const lxb_char_t *)css, css_len);
-    if (list == NULL || css_parser->status != LXB_STATUS_OK) {
-        if (list != NULL) {
-            lxb_css_selector_list_destroy_memory(list);
-            css_parser->memory = NULL;
-        }
+    bool should_destroy = false;
+    lxb_css_selector_list_t *list = get_or_parse_selector(
+        cached_ctx, css_parser, css, css_len, &should_destroy
+    );
+    if (list == NULL) {
         release_css_ctx(cached_ctx, css_parser, selectors);
         if (first_only) {
             lua_pushnil(L);
@@ -399,33 +678,44 @@ static int run_css_selector(lua_State *L, lxb_dom_node_t *root_node, int owner_i
         return 1;
     }
 
+    lxb_selectors_opt_set(selectors, first_only ? LXB_SELECTORS_OPT_MATCH_FIRST : LXB_SELECTORS_OPT_DEFAULT);
+
     SelectCtx sctx;
     sctx.L = L;
-    sctx.owner_idx = lua_absindex(L, owner_idx);
     sctx.first_only = first_only;
     sctx.found_node = NULL;
     sctx.count = 0;
 
     if (!first_only) {
-        lua_newtable(L);
+        lua_createtable(L, 8, 0);
         luaL_setmetatable(L, HTML_ELEMENTS_MT);
         sctx.table_idx = lua_gettop(L);
+        push_owner_doc(L, abs_owner_idx);
+        sctx.doc_uv_idx = lua_gettop(L);
+        luaL_getmetatable(L, HTML_ELEMENT_MT);
+        sctx.el_mt_idx = lua_gettop(L);
     } else {
         sctx.table_idx = 0;
+        sctx.doc_uv_idx = 0;
+        sctx.el_mt_idx = 0;
     }
 
     (void)lxb_selectors_find(selectors, root_node, list, select_find_cb, &sctx);
 
-    lxb_css_selector_list_destroy_memory(list);
-    css_parser->memory = NULL;
+    if (should_destroy) {
+        lxb_css_selector_list_destroy_memory(list);
+        css_parser->memory = NULL;
+    }
     release_css_ctx(cached_ctx, css_parser, selectors);
 
     if (first_only) {
         if (sctx.found_node != NULL) {
-            push_html_element_with_owner(L, sctx.found_node, sctx.owner_idx);
+            push_html_element_with_owner(L, sctx.found_node, abs_owner_idx);
         } else {
             lua_pushnil(L);
         }
+    } else {
+        lua_pop(L, 2); /* pop el_mt and doc_uv, leaving result table */
     }
     return 1;
 }
@@ -522,14 +812,10 @@ static int doc_html(lua_State *L) {
 static int doc_text(lua_State *L) {
     LuaHtmlDocument *doc = check_document(L, 1);
     lxb_dom_node_t *root = lxb_dom_interface_node(doc->doc);
-    size_t len = 0;
-    lxb_char_t *text = lxb_dom_node_text_content(root, &len);
-    if (text) {
-        lua_pushlstring(L, (const char *)text, len);
-        lxb_dom_document_destroy_text(lxb_dom_interface_document(doc->doc), text);
-    } else {
-        lua_pushliteral(L, "");
-    }
+    luaL_Buffer b;
+    luaL_buffinit(L, &b);
+    append_node_text_content(&b, root);
+    luaL_pushresult(&b);
     return 1;
 }
 
@@ -567,26 +853,40 @@ static const luaL_Reg doc_methods[] = {
 };
 
 static int doc_index(lua_State *L) {
-    const char *key = luaL_checkstring(L, 2);
+    size_t key_len = 0;
+    const char *key = luaL_checklstring(L, 2, &key_len);
     lua_getmetatable(L, 1);
-    lua_getfield(L, -1, key);
+    lua_pushvalue(L, 2);
+    lua_rawget(L, -2);
     if (!lua_isnil(L, -1)) {
         return 1;
     }
     lua_pop(L, 2);
 
-    if (strcmp(key, "title") == 0) {
-        return doc_title(L);
-    } else if (strcmp(key, "body") == 0) {
-        return doc_body(L);
-    } else if (strcmp(key, "head") == 0) {
-        return doc_head(L);
-    } else if (strcmp(key, "html") == 0 || strcmp(key, "outerHtml") == 0 || strcmp(key, "outer_html") == 0) {
-        return doc_html(L);
-    } else if (strcmp(key, "text") == 0) {
-        return doc_text(L);
-    } else if (strcmp(key, "baseUri") == 0 || strcmp(key, "base_uri") == 0) {
-        return doc_base_uri(L);
+    switch (key_len) {
+        case 4:
+            if (memcmp(key, "body", 4) == 0) return doc_body(L);
+            if (memcmp(key, "head", 4) == 0) return doc_head(L);
+            if (memcmp(key, "html", 4) == 0) return doc_html(L);
+            if (memcmp(key, "text", 4) == 0) return doc_text(L);
+            break;
+        case 5:
+            if (memcmp(key, "title", 5) == 0) return doc_title(L);
+            break;
+        case 7:
+            if (memcmp(key, "baseUri", 7) == 0) return doc_base_uri(L);
+            break;
+        case 8:
+            if (memcmp(key, "base_uri", 8) == 0) return doc_base_uri(L);
+            break;
+        case 9:
+            if (memcmp(key, "outerHtml", 9) == 0) return doc_html(L);
+            break;
+        case 10:
+            if (memcmp(key, "outer_html", 10) == 0) return doc_html(L);
+            break;
+        default:
+            break;
     }
     lua_pushnil(L);
     return 1;
@@ -614,28 +914,34 @@ static int el_select_first(lua_State *L) {
     return run_css_selector(L, el->node, 1, css, len, true);
 }
 
-static int el_attr(lua_State *L) {
-    LuaHtmlElement *el = check_element(L, 1);
-    size_t name_len = 0;
-    const char *name = luaL_checklstring(L, 2, &name_len);
+static int el_attr_impl(
+    lua_State *L,
+    LuaHtmlElement *el,
+    int el_idx,
+    const char *name,
+    size_t name_len,
+    bool force_abs
+) {
     if (el->node->type != LXB_DOM_NODE_TYPE_ELEMENT) {
         lua_pushliteral(L, "");
         return 1;
     }
     lxb_dom_element_t *element = lxb_dom_interface_element(el->node);
 
-    bool resolve_abs = false;
+    bool resolve_abs = force_abs;
     const char *actual_name = name;
     size_t actual_name_len = name_len;
 
-    if (strncmp(name, "abs:", 4) == 0) {
+    if (!force_abs && name_len >= 4 && memcmp(name, "abs:", 4) == 0) {
         resolve_abs = true;
         actual_name = name + 4;
         actual_name_len = name_len - 4;
     }
 
     size_t val_len = 0;
-    const lxb_char_t *val = lxb_dom_element_get_attribute(element, (const lxb_char_t *)actual_name, actual_name_len, &val_len);
+    const lxb_char_t *val = lxb_dom_element_get_attribute(
+        element, (const lxb_char_t *)actual_name, actual_name_len, &val_len
+    );
     if (val == NULL) {
         lua_pushliteral(L, "");
         return 1;
@@ -643,7 +949,7 @@ static int el_attr(lua_State *L) {
 
     if (resolve_abs) {
         const char *base = NULL;
-        push_owner_doc(L, 1);
+        push_owner_doc(L, el_idx);
         if (luaL_testudata(L, -1, HTML_DOCUMENT_MT)) {
             LuaHtmlDocument *doc = (LuaHtmlDocument *)lua_touserdata(L, -1);
             base = doc->base_uri;
@@ -661,6 +967,13 @@ static int el_attr(lua_State *L) {
     return 1;
 }
 
+static int el_attr(lua_State *L) {
+    LuaHtmlElement *el = check_element(L, 1);
+    size_t name_len = 0;
+    const char *name = luaL_checklstring(L, 2, &name_len);
+    return el_attr_impl(L, el, 1, name, name_len, false);
+}
+
 static int el_has_attr(lua_State *L) {
     LuaHtmlElement *el = check_element(L, 1);
     size_t name_len = 0;
@@ -670,7 +983,7 @@ static int el_has_attr(lua_State *L) {
         return 1;
     }
     lxb_dom_element_t *element = lxb_dom_interface_element(el->node);
-    if (strncmp(name, "abs:", 4) == 0) {
+    if (name_len >= 4 && memcmp(name, "abs:", 4) == 0) {
         name += 4;
         name_len -= 4;
     }
@@ -681,14 +994,10 @@ static int el_has_attr(lua_State *L) {
 
 static int el_text(lua_State *L) {
     LuaHtmlElement *el = check_element(L, 1);
-    size_t len = 0;
-    lxb_char_t *text = lxb_dom_node_text_content(el->node, &len);
-    if (text != NULL) {
-        lua_pushlstring(L, (const char *)text, len);
-        lxb_dom_document_destroy_text(el->node->owner_document, text);
-    } else {
-        lua_pushliteral(L, "");
-    }
+    luaL_Buffer b;
+    luaL_buffinit(L, &b);
+    append_node_text_content(&b, el->node);
+    luaL_pushresult(&b);
     return 1;
 }
 
@@ -700,14 +1009,14 @@ static int el_own_text(lua_State *L) {
 
     for (lxb_dom_node_t *ch = el->node->first_child; ch != NULL; ch = ch->next) {
         if (ch->type == LXB_DOM_NODE_TYPE_TEXT) {
-            size_t tlen = 0;
-            lxb_char_t *t = lxb_dom_node_text_content(ch, &tlen);
-            if (t && tlen > 0) {
-                const char *s = (const char *)t;
+            lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(ch);
+            size_t tlen = cd->data.length;
+            const char *s = (const char *)cd->data.data;
+            if (s != NULL && tlen > 0) {
                 size_t start = 0;
-                while (start < tlen && isspace((unsigned char)s[start])) start++;
+                while (start < tlen && ascii_isspace((unsigned char)s[start])) start++;
                 size_t end = tlen;
-                while (end > start && isspace((unsigned char)s[end - 1])) end--;
+                while (end > start && ascii_isspace((unsigned char)s[end - 1])) end--;
                 if (end > start) {
                     if (has_content) {
                         luaL_addchar(&b, ' ');
@@ -715,7 +1024,6 @@ static int el_own_text(lua_State *L) {
                     luaL_addlstring(&b, s + start, end - start);
                     has_content = true;
                 }
-                lxb_dom_document_destroy_text(el->node->owner_document, t);
             }
         }
     }
@@ -760,18 +1068,6 @@ static int el_tag_name(lua_State *L) {
     return 1;
 }
 
-static int el_id(lua_State *L) {
-    lua_pushliteral(L, "id");
-    lua_replace(L, 2);
-    return el_attr(L);
-}
-
-static int el_class_name(lua_State *L) {
-    lua_pushliteral(L, "class");
-    lua_replace(L, 2);
-    return el_attr(L);
-}
-
 static int el_has_class(lua_State *L) {
     LuaHtmlElement *el = check_element(L, 1);
     size_t target_len = 0;
@@ -782,7 +1078,9 @@ static int el_has_class(lua_State *L) {
     }
     lxb_dom_element_t *element = lxb_dom_interface_element(el->node);
     size_t class_len = 0;
-    const lxb_char_t *class_val = lxb_dom_element_get_attribute(element, (const lxb_char_t *)"class", 5, &class_len);
+    const lxb_char_t *class_val = lxb_dom_element_get_attribute(
+        element, (const lxb_char_t *)"class", 5, &class_len
+    );
     if (!class_val || class_len == 0) {
         lua_pushboolean(L, false);
         return 1;
@@ -793,11 +1091,11 @@ static int el_has_class(lua_State *L) {
     bool found = false;
 
     while (p < end) {
-        while (p < end && isspace((unsigned char)*p)) p++;
+        while (p < end && ascii_isspace((unsigned char)*p)) p++;
         const char *word_start = p;
-        while (p < end && !isspace((unsigned char)*p)) p++;
-        size_t word_len = p - word_start;
-        if (word_len == target_len && strncmp(word_start, target, target_len) == 0) {
+        while (p < end && !ascii_isspace((unsigned char)*p)) p++;
+        size_t word_len = (size_t)(p - word_start);
+        if (word_len == target_len && memcmp(word_start, target, target_len) == 0) {
             found = true;
             break;
         }
@@ -822,18 +1120,34 @@ static int el_parent(lua_State *L) {
 
 static int el_children(lua_State *L) {
     LuaHtmlElement *el = check_element(L, 1);
-    lua_newtable(L);
-    luaL_setmetatable(L, HTML_ELEMENTS_MT);
-    int count = 0;
-    int table_idx = lua_gettop(L);
+    int child_count = 0;
+    for (lxb_dom_node_t *ch = el->node->first_child; ch != NULL; ch = ch->next) {
+        if (ch->type == LXB_DOM_NODE_TYPE_ELEMENT) {
+            child_count++;
+        }
+    }
 
+    lua_createtable(L, child_count, 0);
+    luaL_setmetatable(L, HTML_ELEMENTS_MT);
+    if (child_count == 0) {
+        return 1;
+    }
+
+    int table_idx = lua_gettop(L);
+    push_owner_doc(L, 1);
+    int doc_uv_idx = lua_gettop(L);
+    luaL_getmetatable(L, HTML_ELEMENT_MT);
+    int el_mt_idx = lua_gettop(L);
+
+    int count = 0;
     for (lxb_dom_node_t *ch = el->node->first_child; ch != NULL; ch = ch->next) {
         if (ch->type == LXB_DOM_NODE_TYPE_ELEMENT) {
             count++;
-            push_html_element_with_owner(L, ch, 1);
+            push_html_element_fast(L, ch, doc_uv_idx, el_mt_idx);
             lua_rawseti(L, table_idx, count);
         }
     }
+    lua_pop(L, 2); /* pop el_mt and doc_uv */
     return 1;
 }
 
@@ -928,38 +1242,52 @@ static const luaL_Reg el_methods[] = {
 };
 
 static int el_index(lua_State *L) {
-    const char *key = luaL_checkstring(L, 2);
+    LuaHtmlElement *el = check_element(L, 1);
+    size_t key_len = 0;
+    const char *key = luaL_checklstring(L, 2, &key_len);
 
     lua_getmetatable(L, 1);
-    lua_getfield(L, -1, key);
+    lua_pushvalue(L, 2);
+    lua_rawget(L, -2);
     if (!lua_isnil(L, -1)) {
         return 1;
     }
     lua_pop(L, 2);
 
-    if (strcmp(key, "text") == 0) {
-        return el_text(L);
-    } else if (strcmp(key, "ownText") == 0 || strcmp(key, "own_text") == 0) {
-        return el_own_text(L);
-    } else if (strcmp(key, "html") == 0) {
-        return el_html(L);
-    } else if (strcmp(key, "outerHtml") == 0 || strcmp(key, "outer_html") == 0) {
-        return el_outer_html(L);
-    } else if (strcmp(key, "tag") == 0 || strcmp(key, "tagName") == 0 || strcmp(key, "tag_name") == 0) {
-        return el_tag_name(L);
-    } else if (strcmp(key, "id") == 0) {
-        return el_id(L);
-    } else if (strcmp(key, "className") == 0 || strcmp(key, "class_name") == 0) {
-        return el_class_name(L);
-    } else if (strcmp(key, "href") == 0 || strcmp(key, "src") == 0) {
-        /* Auto-resolve absolute URL for .href and .src */
-        lua_pushfstring(L, "abs:%s", key);
-        lua_replace(L, 2);
-        return el_attr(L);
+    switch (key_len) {
+        case 2:
+            if (memcmp(key, "id", 2) == 0) return el_attr_impl(L, el, 1, "id", 2, false);
+            break;
+        case 3:
+            if (memcmp(key, "src", 3) == 0) return el_attr_impl(L, el, 1, "src", 3, true);
+            if (memcmp(key, "tag", 3) == 0) return el_tag_name(L);
+            break;
+        case 4:
+            if (memcmp(key, "text", 4) == 0) return el_text(L);
+            if (memcmp(key, "href", 4) == 0) return el_attr_impl(L, el, 1, "href", 4, true);
+            if (memcmp(key, "html", 4) == 0) return el_html(L);
+            break;
+        case 7:
+            if (memcmp(key, "ownText", 7) == 0) return el_own_text(L);
+            if (memcmp(key, "tagName", 7) == 0) return el_tag_name(L);
+            break;
+        case 8:
+            if (memcmp(key, "own_text", 8) == 0) return el_own_text(L);
+            if (memcmp(key, "tag_name", 8) == 0) return el_tag_name(L);
+            break;
+        case 9:
+            if (memcmp(key, "outerHtml", 9) == 0) return el_outer_html(L);
+            if (memcmp(key, "className", 9) == 0) return el_attr_impl(L, el, 1, "class", 5, false);
+            break;
+        case 10:
+            if (memcmp(key, "outer_html", 10) == 0) return el_outer_html(L);
+            if (memcmp(key, "class_name", 10) == 0) return el_attr_impl(L, el, 1, "class", 5, false);
+            break;
+        default:
+            break;
     }
 
-    lua_pushvalue(L, 2);
-    return el_attr(L);
+    return el_attr_impl(L, el, 1, key, key_len, false);
 }
 
 /* ========================================================================= */
@@ -1004,15 +1332,14 @@ static int elements_last(lua_State *L) {
 
 static int elements_attr(lua_State *L) {
     luaL_checktype(L, 1, LUA_TTABLE);
-    const char *attr_name = luaL_checkstring(L, 2);
+    size_t name_len = 0;
+    const char *attr_name = luaL_checklstring(L, 2, &name_len);
     lua_rawgeti(L, 1, 1);
-    if (!lua_isnil(L, -1)) {
-        lua_getfield(L, -1, "attr");
-        lua_pushvalue(L, -2);
-        lua_pushstring(L, attr_name);
-        lua_call(L, 2, 1);
-        return 1;
+    LuaHtmlElement *el = (LuaHtmlElement *)luaL_testudata(L, -1, HTML_ELEMENT_MT);
+    if (el != NULL) {
+        return el_attr_impl(L, el, lua_gettop(L), attr_name, name_len, false);
     }
+    lua_pop(L, 1);
     lua_pushliteral(L, "");
     return 1;
 }
@@ -1025,17 +1352,12 @@ static int elements_text(lua_State *L) {
 
     for (lua_Integer i = 1; i <= len; i++) {
         lua_rawgeti(L, 1, i);
-        if (luaL_testudata(L, -1, HTML_ELEMENT_MT)) {
-            LuaHtmlElement *el = (LuaHtmlElement *)lua_touserdata(L, -1);
-            size_t tlen = 0;
-            lxb_char_t *text = lxb_dom_node_text_content(el->node, &tlen);
-            if (text) {
-                if (i > 1 && luaL_bufflen(&b) > 0) {
-                    luaL_addchar(&b, ' ');
-                }
-                luaL_addlstring(&b, (const char *)text, tlen);
-                lxb_dom_document_destroy_text(el->node->owner_document, text);
+        LuaHtmlElement *el = (LuaHtmlElement *)luaL_testudata(L, -1, HTML_ELEMENT_MT);
+        if (el != NULL) {
+            if (i > 1 && luaL_bufflen(&b) > 0) {
+                luaL_addchar(&b, ' ');
             }
+            append_node_text_content(&b, el->node);
         }
         lua_pop(L, 1);
     }
@@ -1052,8 +1374,8 @@ static int elements_html(lua_State *L) {
 
     for (lua_Integer i = 1; i <= len; i++) {
         lua_rawgeti(L, 1, i);
-        if (luaL_testudata(L, -1, HTML_ELEMENT_MT)) {
-            LuaHtmlElement *el = (LuaHtmlElement *)lua_touserdata(L, -1);
+        LuaHtmlElement *el = (LuaHtmlElement *)luaL_testudata(L, -1, HTML_ELEMENT_MT);
+        if (el != NULL) {
             lxb_html_serialize_deep_cb(el->node, serialize_buffer_cb, &sctx);
         }
         lua_pop(L, 1);
@@ -1071,8 +1393,8 @@ static int elements_outer_html(lua_State *L) {
 
     for (lua_Integer i = 1; i <= len; i++) {
         lua_rawgeti(L, 1, i);
-        if (luaL_testudata(L, -1, HTML_ELEMENT_MT)) {
-            LuaHtmlElement *el = (LuaHtmlElement *)lua_touserdata(L, -1);
+        LuaHtmlElement *el = (LuaHtmlElement *)luaL_testudata(L, -1, HTML_ELEMENT_MT);
+        if (el != NULL) {
             lxb_html_serialize_tree_cb(el->node, serialize_buffer_cb, &sctx);
         }
         lua_pop(L, 1);
@@ -1087,26 +1409,62 @@ static int elements_select(lua_State *L) {
     const char *css = luaL_checklstring(L, 2, &css_len);
     lua_Integer len = (lua_Integer)lua_rawlen(L, 1);
 
-    lua_newtable(L);
+    lua_createtable(L, len > 0 ? (int)len : 0, 0);
     luaL_setmetatable(L, HTML_ELEMENTS_MT);
+    if (len == 0 || css_len == 0) {
+        return 1;
+    }
+
+    lxb_css_parser_t *parser = NULL;
+    lxb_selectors_t *selectors = NULL;
+    LuaHtmlCssCtx *cached_ctx = acquire_css_ctx(L, &parser, &selectors);
+    if (parser == NULL || selectors == NULL) {
+        release_css_ctx(cached_ctx, parser, selectors);
+        return luaL_error(L, "html: failed to initialize css parser/selectors engine");
+    }
+
+    bool should_destroy = false;
+    lxb_css_selector_list_t *list = get_or_parse_selector(
+        cached_ctx, parser, css, css_len, &should_destroy
+    );
+    if (list == NULL) {
+        release_css_ctx(cached_ctx, parser, selectors);
+        return 1;
+    }
+
+    lxb_selectors_opt_set(selectors, LXB_SELECTORS_OPT_DEFAULT);
+
     int res_table_idx = lua_gettop(L);
-    int total_collected = 0;
+    luaL_getmetatable(L, HTML_ELEMENT_MT);
+    int el_mt_idx = lua_gettop(L);
+
+    SelectCtx sctx;
+    sctx.L = L;
+    sctx.table_idx = res_table_idx;
+    sctx.el_mt_idx = el_mt_idx;
+    sctx.count = 0;
+    sctx.first_only = false;
+    sctx.found_node = NULL;
 
     for (lua_Integer i = 1; i <= len; i++) {
         lua_rawgeti(L, 1, i);
-        if (luaL_testudata(L, -1, HTML_ELEMENT_MT)) {
-            LuaHtmlElement *el = (LuaHtmlElement *)lua_touserdata(L, -1);
-            run_css_selector(L, el->node, -1, css, css_len, false);
-            int sub_len = (int)lua_rawlen(L, -1);
-            for (int j = 1; j <= sub_len; j++) {
-                lua_rawgeti(L, -1, j);
-                total_collected++;
-                lua_rawseti(L, res_table_idx, total_collected);
-            }
-            lua_pop(L, 1);
+        LuaHtmlElement *el = (LuaHtmlElement *)luaL_testudata(L, -1, HTML_ELEMENT_MT);
+        if (el != NULL) {
+            lua_getiuservalue(L, -1, 1);
+            sctx.doc_uv_idx = lua_gettop(L);
+            (void)lxb_selectors_find(selectors, el->node, list, select_find_cb, &sctx);
+            lua_pop(L, 1); /* pop doc_uv */
         }
-        lua_pop(L, 1);
+        lua_pop(L, 1); /* pop element */
     }
+
+    lua_pop(L, 1); /* pop el_mt, leaving res_table on top */
+
+    if (should_destroy) {
+        lxb_css_selector_list_destroy_memory(list);
+        parser->memory = NULL;
+    }
+    release_css_ctx(cached_ctx, parser, selectors);
     return 1;
 }
 
@@ -1148,11 +1506,7 @@ static const luaL_Reg elements_methods[] = {
 /*                          Global Library Functions                         */
 /* ========================================================================= */
 
-static int html_parse(lua_State *L) {
-    size_t len = 0;
-    const char *html = luaL_checklstring(L, 1, &len);
-    const char *base = luaL_optstring(L, 2, NULL);
-
+static int push_parsed_document(lua_State *L, const char *html, size_t len, const char *base) {
     lxb_html_document_t *doc = lxb_html_document_create();
     if (!doc) {
         return luaL_error(L, "html: failed to allocate html document");
@@ -1172,44 +1526,118 @@ static int html_parse(lua_State *L) {
     return 1;
 }
 
+static int html_parse(lua_State *L) {
+    size_t len = 0;
+    const char *html = luaL_checklstring(L, 1, &len);
+    const char *base = luaL_optstring(L, 2, NULL);
+    return push_parsed_document(L, html, len, base);
+}
+
 /* Legacy NoveLA helpers: html_select(html, css) & html_select_first(html, css) */
 static int html_select_global(lua_State *L) {
-    lua_pushcfunction(L, html_parse);
-    lua_pushvalue(L, 1);
-    lua_call(L, 1, 1);
-
-    lua_getfield(L, -1, "select");
-    lua_pushvalue(L, -2);
-    lua_pushvalue(L, 2);
-    lua_call(L, 2, 1);
-    return 1;
+    size_t hlen = 0, css_len = 0;
+    const char *html = luaL_checklstring(L, 1, &hlen);
+    const char *css = luaL_checklstring(L, 2, &css_len);
+    push_parsed_document(L, html, hlen, NULL);
+    int doc_idx = lua_gettop(L);
+    LuaHtmlDocument *doc = (LuaHtmlDocument *)lua_touserdata(L, doc_idx);
+    lxb_dom_node_t *root = lxb_dom_interface_node(doc->doc);
+    return run_css_selector(L, root, doc_idx, css, css_len, false);
 }
 
 static int html_select_first_global(lua_State *L) {
-    lua_pushcfunction(L, html_parse);
-    lua_pushvalue(L, 1);
-    lua_call(L, 1, 1);
-
-    lua_getfield(L, -1, "selectFirst");
-    lua_pushvalue(L, -2);
-    lua_pushvalue(L, 2);
-    lua_call(L, 2, 1);
-    return 1;
+    size_t hlen = 0, css_len = 0;
+    const char *html = luaL_checklstring(L, 1, &hlen);
+    const char *css = luaL_checklstring(L, 2, &css_len);
+    push_parsed_document(L, html, hlen, NULL);
+    int doc_idx = lua_gettop(L);
+    LuaHtmlDocument *doc = (LuaHtmlDocument *)lua_touserdata(L, doc_idx);
+    lxb_dom_node_t *root = lxb_dom_interface_node(doc->doc);
+    return run_css_selector(L, root, doc_idx, css, css_len, true);
 }
 
+/* One-shot C fast path: zero userdata allocation */
 static int html_attr_global(lua_State *L) {
-    lua_pushcfunction(L, html_select_first_global);
-    lua_pushvalue(L, 1);
-    lua_pushvalue(L, 2);
-    lua_call(L, 2, 1);
-    if (lua_isnil(L, -1)) {
+    size_t hlen = 0, clen = 0, alen = 0;
+    const char *html = luaL_checklstring(L, 1, &hlen);
+    const char *css = luaL_checklstring(L, 2, &clen);
+    const char *attr = luaL_checklstring(L, 3, &alen);
+
+    if (clen == 0 || alen == 0) {
         lua_pushliteral(L, "");
         return 1;
     }
-    lua_getfield(L, -1, "attr");
-    lua_pushvalue(L, -2);
-    lua_pushvalue(L, 3);
-    lua_call(L, 2, 1);
+
+    lxb_css_parser_t *parser = NULL;
+    lxb_selectors_t *selectors = NULL;
+    LuaHtmlCssCtx *cached_ctx = acquire_css_ctx(L, &parser, &selectors);
+    if (parser == NULL || selectors == NULL) {
+        release_css_ctx(cached_ctx, parser, selectors);
+        lua_pushliteral(L, "");
+        return 1;
+    }
+
+    bool owned_temp = false;
+    lxb_html_document_t *doc = parse_one_shot_html(cached_ctx, html, hlen, &owned_temp);
+    if (doc == NULL) {
+        release_css_ctx(cached_ctx, parser, selectors);
+        lua_pushliteral(L, "");
+        return 1;
+    }
+
+    bool should_destroy = false;
+    lxb_css_selector_list_t *list = get_or_parse_selector(
+        cached_ctx, parser, css, clen, &should_destroy
+    );
+    if (list == NULL) {
+        if (owned_temp) lxb_html_document_destroy(doc);
+        release_css_ctx(cached_ctx, parser, selectors);
+        lua_pushliteral(L, "");
+        return 1;
+    }
+
+    lxb_selectors_opt_set(selectors, LXB_SELECTORS_OPT_MATCH_FIRST);
+    SelectCtx sctx;
+    sctx.L = L;
+    sctx.doc_uv_idx = 0;
+    sctx.el_mt_idx = 0;
+    sctx.table_idx = 0;
+    sctx.count = 0;
+    sctx.first_only = true;
+    sctx.found_node = NULL;
+
+    lxb_dom_node_t *root = lxb_dom_interface_node(doc);
+    (void)lxb_selectors_find(selectors, root, list, select_find_cb, &sctx);
+
+    if (sctx.found_node != NULL && sctx.found_node->type == LXB_DOM_NODE_TYPE_ELEMENT) {
+        const char *actual_name = attr;
+        size_t actual_len = alen;
+        if (alen >= 4 && memcmp(attr, "abs:", 4) == 0) {
+            actual_name = attr + 4;
+            actual_len = alen - 4;
+        }
+        size_t val_len = 0;
+        const lxb_char_t *val = lxb_dom_element_get_attribute(
+            lxb_dom_interface_element(sctx.found_node),
+            (const lxb_char_t *)actual_name,
+            actual_len,
+            &val_len
+        );
+        if (val != NULL) {
+            lua_pushlstring(L, (const char *)val, val_len);
+        } else {
+            lua_pushliteral(L, "");
+        }
+    } else {
+        lua_pushliteral(L, "");
+    }
+
+    if (should_destroy) {
+        lxb_css_selector_list_destroy_memory(list);
+        parser->memory = NULL;
+    }
+    if (owned_temp) lxb_html_document_destroy(doc);
+    release_css_ctx(cached_ctx, parser, selectors);
     return 1;
 }
 
@@ -1223,7 +1651,7 @@ static void html_text_traverse(lxb_dom_node_t *node, HtmlTextCtx *ctx) {
 
     if (node->type == LXB_DOM_NODE_TYPE_ELEMENT) {
         lxb_tag_id_t tag = node->local_name;
-        if (tag == LXB_TAG_SCRIPT || tag == LXB_TAG_STYLE || 
+        if (tag == LXB_TAG_SCRIPT || tag == LXB_TAG_STYLE ||
             tag == LXB_TAG_IFRAME || tag == LXB_TAG_NOSCRIPT) {
             return;
         }
@@ -1234,7 +1662,7 @@ static void html_text_traverse(lxb_dom_node_t *node, HtmlTextCtx *ctx) {
             return;
         }
 
-        int is_block = (tag == LXB_TAG_P || tag == LXB_TAG_DIV || 
+        int is_block = (tag == LXB_TAG_P || tag == LXB_TAG_DIV ||
                         tag == LXB_TAG_H1 || tag == LXB_TAG_H2 || tag == LXB_TAG_H3 ||
                         tag == LXB_TAG_H4 || tag == LXB_TAG_H5 || tag == LXB_TAG_H6 ||
                         tag == LXB_TAG_LI || tag == LXB_TAG_TR || tag == LXB_TAG_BLOCKQUOTE);
@@ -1253,24 +1681,43 @@ static void html_text_traverse(lxb_dom_node_t *node, HtmlTextCtx *ctx) {
             ctx->last_char = '\n';
         }
     } else if (node->type == LXB_DOM_NODE_TYPE_TEXT) {
-        size_t len = 0;
-        lxb_char_t *text = lxb_dom_node_text_content(node, &len);
-        if (text && len > 0) {
-            const char *s = (const char *)text;
-            for (size_t i = 0; i < len; i++) {
-                char c = s[i];
-                if (c == '\r') continue;
-                if (isspace((unsigned char)c)) {
-                    if (ctx->last_char != ' ' && ctx->last_char != '\n' && ctx->last_char != 0) {
-                        luaL_addchar(ctx->b, ' ');
-                        ctx->last_char = ' ';
+        lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(node);
+        const char *s = (const char *)cd->data.data;
+        size_t len = cd->data.length;
+        if (s != NULL && len > 0) {
+            size_t i = 0;
+            while (i < len) {
+                size_t span_start = i;
+                while (i < len && (unsigned char)s[i] > ' ') {
+                    i++;
+                }
+                if (i > span_start) {
+                    luaL_addlstring(ctx->b, s + span_start, i - span_start);
+                    ctx->last_char = (unsigned char)s[i - 1];
+                }
+                if (i < len) {
+                    char c = s[i];
+                    if (c == '\r') {
+                        i++;
+                        continue;
                     }
-                } else {
-                    luaL_addchar(ctx->b, c);
-                    ctx->last_char = c;
+                    if (ascii_isspace((unsigned char)c)) {
+                        if (ctx->last_char != ' ' && ctx->last_char != '\n' && ctx->last_char != 0) {
+                            luaL_addchar(ctx->b, ' ');
+                            ctx->last_char = ' ';
+                        }
+                        i++;
+                        while (i < len && ascii_isspace((unsigned char)s[i])) {
+                            i++;
+                        }
+                    } else {
+                        /* Non-space control byte <= ' ' */
+                        luaL_addchar(ctx->b, c);
+                        ctx->last_char = (unsigned char)c;
+                        i++;
+                    }
                 }
             }
-            lxb_dom_document_destroy_text(node->owner_document, text);
         }
     }
 }
@@ -1278,13 +1725,15 @@ static void html_text_traverse(lxb_dom_node_t *node, HtmlTextCtx *ctx) {
 static int html_text_global(lua_State *L) {
     size_t len = 0;
     const char *html = luaL_checklstring(L, 1, &len);
-    lxb_html_document_t *doc = lxb_html_document_create();
+
+    lxb_css_parser_t *parser = NULL;
+    lxb_selectors_t *selectors = NULL;
+    LuaHtmlCssCtx *cached_ctx = acquire_css_ctx(L, &parser, &selectors);
+
+    bool owned_temp = false;
+    lxb_html_document_t *doc = parse_one_shot_html(cached_ctx, html, len, &owned_temp);
     if (!doc) {
-        lua_pushliteral(L, "");
-        return 1;
-    }
-    if (lxb_html_document_parse(doc, (const lxb_char_t *)html, len) != LXB_STATUS_OK) {
-        lxb_html_document_destroy(doc);
+        release_css_ctx(cached_ctx, parser, selectors);
         lua_pushliteral(L, "");
         return 1;
     }
@@ -1296,11 +1745,13 @@ static int html_text_global(lua_State *L) {
     lxb_dom_node_t *root = doc->body ? lxb_dom_interface_node(doc->body) : lxb_dom_interface_node(doc);
     html_text_traverse(root, &ctx);
 
-    lxb_html_document_destroy(doc);
+    if (owned_temp) lxb_html_document_destroy(doc);
+    release_css_ctx(cached_ctx, parser, selectors);
+
     luaL_pushresult(&b);
 
     size_t res_len = 0;
-    const char *res = luaL_checklstring(L, -1, &res_len);
+    const char *res = lua_tolstring(L, -1, &res_len);
     size_t start = 0;
     while (start < res_len && (res[start] == ' ' || res[start] == '\n' || res[start] == '\r' || res[start] == '\t')) start++;
     size_t end = res_len;
@@ -1339,61 +1790,59 @@ static int html_remove_global(lua_State *L) {
     const char *html = luaL_checklstring(L, 1, &hlen);
     int nargs = lua_gettop(L);
 
-    lxb_html_document_t *doc = lxb_html_document_create();
+    lxb_css_parser_t *parser = NULL;
+    lxb_selectors_t *selectors = NULL;
+    LuaHtmlCssCtx *cached_ctx = acquire_css_ctx(L, &parser, &selectors);
+
+    bool owned_temp = false;
+    lxb_html_document_t *doc = parse_one_shot_html(cached_ctx, html, hlen, &owned_temp);
     if (!doc) {
-        lua_pushvalue(L, 1);
-        return 1;
-    }
-    if (lxb_html_document_parse(doc, (const lxb_char_t *)html, hlen) != LXB_STATUS_OK) {
-        lxb_html_document_destroy(doc);
+        release_css_ctx(cached_ctx, parser, selectors);
         lua_pushvalue(L, 1);
         return 1;
     }
 
-    if (nargs >= 2) {
-        lxb_css_parser_t *parser = NULL;
-        lxb_selectors_t *selectors = NULL;
-        LuaHtmlCssCtx *cached_ctx = acquire_css_ctx(L, &parser, &selectors);
-        if (parser != NULL && selectors != NULL) {
-            RemoveCollector col;
-            col.cap = 32;
-            col.count = 0;
-            col.nodes = (lxb_dom_node_t **)malloc(col.cap * sizeof(lxb_dom_node_t *));
-            if (col.nodes != NULL) {
-                lxb_dom_node_t *root = doc->body ? lxb_dom_interface_node(doc->body) : lxb_dom_interface_node(doc);
-                for (int arg = 2; arg <= nargs; arg++) {
-                    if (lua_type(L, arg) != LUA_TSTRING) continue;
-                    size_t clen = 0;
-                    const char *css = lua_tolstring(L, arg, &clen);
-                    if (!css || clen == 0) continue;
+    if (nargs >= 2 && parser != NULL && selectors != NULL) {
+        lxb_selectors_opt_set(selectors, LXB_SELECTORS_OPT_DEFAULT);
+        RemoveCollector col;
+        col.cap = 32;
+        col.count = 0;
+        col.nodes = (lxb_dom_node_t **)malloc(col.cap * sizeof(lxb_dom_node_t *));
+        if (col.nodes != NULL) {
+            lxb_dom_node_t *root = doc->body ? lxb_dom_interface_node(doc->body) : lxb_dom_interface_node(doc);
+            for (int arg = 2; arg <= nargs; arg++) {
+                if (lua_type(L, arg) != LUA_TSTRING) continue;
+                size_t clen = 0;
+                const char *css = lua_tolstring(L, arg, &clen);
+                if (!css || clen == 0) continue;
 
-                    bool has_non_ws = false;
-                    for (size_t i = 0; i < clen; i++) {
-                        if (!isspace((unsigned char)css[i])) {
-                            has_non_ws = true;
-                            break;
-                        }
+                bool has_non_ws = false;
+                for (size_t i = 0; i < clen; i++) {
+                    if (!ascii_isspace((unsigned char)css[i])) {
+                        has_non_ws = true;
+                        break;
                     }
-                    if (!has_non_ws) continue;
+                }
+                if (!has_non_ws) continue;
 
-                    lxb_css_selector_list_t *list = lxb_css_selectors_parse(parser, (const lxb_char_t *)css, clen);
-                    if (list != NULL) {
-                        if (parser->status == LXB_STATUS_OK) {
-                            col.count = 0;
-                            lxb_selectors_find(selectors, root, list, remove_node_cb, &col);
-                            for (size_t i = 0; i < col.count; i++) {
-                                lxb_dom_node_remove(col.nodes[i]);
-                            }
-                        }
-                        /* list_destroy_memory frees parser->memory; clear pointer so next iteration reallocates cleanly. */
+                bool should_destroy = false;
+                lxb_css_selector_list_t *list = get_or_parse_selector(
+                    cached_ctx, parser, css, clen, &should_destroy
+                );
+                if (list != NULL) {
+                    col.count = 0;
+                    lxb_selectors_find(selectors, root, list, remove_node_cb, &col);
+                    for (size_t i = 0; i < col.count; i++) {
+                        lxb_dom_node_remove(col.nodes[i]);
+                    }
+                    if (should_destroy) {
                         lxb_css_selector_list_destroy_memory(list);
                         parser->memory = NULL;
                     }
                 }
-                free(col.nodes);
             }
+            free(col.nodes);
         }
-        release_css_ctx(cached_ctx, parser, selectors);
     }
 
     luaL_Buffer b;
@@ -1402,7 +1851,8 @@ static int html_remove_global(lua_State *L) {
     lxb_dom_node_t *target = doc->body ? lxb_dom_interface_node(doc->body) : lxb_dom_interface_node(doc);
     lxb_html_serialize_deep_cb(target, serialize_buffer_cb, &sctx);
 
-    lxb_html_document_destroy(doc);
+    if (owned_temp) lxb_html_document_destroy(doc);
+    release_css_ctx(cached_ctx, parser, selectors);
     luaL_pushresult(&b);
     return 1;
 }
@@ -1426,7 +1876,7 @@ static bool text_contains_ci_ascii(const char *hay, size_t hay_len, const char *
         while (j < needle_len) {
             unsigned char hc = (unsigned char)hay[i + j];
             unsigned char nc = (unsigned char)needle_lower[j];
-            if (tolower(hc) != nc) break;
+            if (ascii_tolower(hc) != nc) break;
             j++;
         }
         if (j == needle_len) return true;
@@ -1461,18 +1911,111 @@ static lxb_status_t detect_pagination_cb(lxb_dom_node_t *node, lxb_css_selector_
     if (node->type != LXB_DOM_NODE_TYPE_ELEMENT) {
         return LXB_STATUS_OK;
     }
-    size_t tlen = 0;
-    lxb_char_t *text = lxb_dom_node_text_content(node, &tlen);
-    bool matched = false;
-    if (text != NULL) {
-        matched = is_next_pagination_text((const char *)text, tlen);
-        lxb_dom_document_destroy_text(node->owner_document, text);
+
+    /* Fast path: single direct text child (avoids all allocation) */
+    if (node->first_child != NULL && node->first_child == node->last_child &&
+        node->first_child->type == LXB_DOM_NODE_TYPE_TEXT) {
+        lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(node->first_child);
+        if (is_next_pagination_text((const char *)cd->data.data, cd->data.length)) {
+            pctx->found_node = node;
+            return LXB_STATUS_STOP;
+        }
+        return LXB_STATUS_OK;
     }
+
+    /* Multi-child fallback using a stack buffer first */
+    char stack_buf[512];
+    size_t total = 0;
+    lxb_dom_node_t *cur = node->first_child;
+    while (cur != NULL) {
+        if (cur->type == LXB_DOM_NODE_TYPE_TEXT) {
+            lxb_dom_character_data_t *cd = lxb_dom_interface_character_data(cur);
+            if (cd->data.data != NULL && cd->data.length > 0) {
+                if (total + cd->data.length <= sizeof(stack_buf)) {
+                    memcpy(stack_buf + total, cd->data.data, cd->data.length);
+                    total += cd->data.length;
+                } else {
+                    total = SIZE_MAX;
+                    break;
+                }
+            }
+        }
+        if (cur->first_child != NULL) {
+            cur = cur->first_child;
+        } else {
+            while (cur != node && cur->next == NULL) cur = cur->parent;
+            if (cur == node) break;
+            cur = cur->next;
+        }
+    }
+
+    bool matched = false;
+    if (total != SIZE_MAX) {
+        matched = is_next_pagination_text(stack_buf, total);
+    } else {
+        size_t tlen = 0;
+        lxb_char_t *text = lxb_dom_node_text_content(node, &tlen);
+        if (text != NULL) {
+            matched = is_next_pagination_text((const char *)text, tlen);
+            lxb_dom_document_destroy_text(node->owner_document, text);
+        }
+    }
+
     if (matched) {
         pctx->found_node = node;
         return LXB_STATUS_STOP;
     }
     return LXB_STATUS_OK;
+}
+
+static lxb_css_selector_list_t *get_a_href_selector(
+    LuaHtmlCssCtx *cached_ctx,
+    lxb_css_parser_t *parser,
+    bool *out_should_destroy
+) {
+    static const char kSelector[] = "a[href]";
+    *out_should_destroy = false;
+
+    if (cached_ctx != NULL) {
+        if (cached_ctx->a_href_list != NULL) {
+            return cached_ctx->a_href_list;
+        }
+        if (cached_ctx->a_href_mem == NULL) {
+            cached_ctx->a_href_mem = lxb_css_memory_create();
+            if (cached_ctx->a_href_mem == NULL ||
+                lxb_css_memory_init(cached_ctx->a_href_mem, 64) != LXB_STATUS_OK) {
+                if (cached_ctx->a_href_mem) {
+                    lxb_css_memory_destroy(cached_ctx->a_href_mem, true);
+                    cached_ctx->a_href_mem = NULL;
+                }
+                return NULL;
+            }
+        }
+        parser->memory = cached_ctx->a_href_mem;
+        lxb_css_selector_list_t *list = lxb_css_selectors_parse(
+            parser, (const lxb_char_t *)kSelector, sizeof(kSelector) - 1
+        );
+        parser->memory = NULL;
+        if (list != NULL && parser->status == LXB_STATUS_OK) {
+            cached_ctx->a_href_list = list;
+            return list;
+        }
+        lxb_css_memory_clean(cached_ctx->a_href_mem);
+        return NULL;
+    }
+
+    lxb_css_selector_list_t *list = lxb_css_selectors_parse(
+        parser, (const lxb_char_t *)kSelector, sizeof(kSelector) - 1
+    );
+    if (list == NULL || parser->status != LXB_STATUS_OK) {
+        if (list != NULL) {
+            lxb_css_selector_list_destroy_memory(list);
+            parser->memory = NULL;
+        }
+        return NULL;
+    }
+    *out_should_destroy = true;
+    return list;
 }
 
 static int html_detect_pagination(lua_State *L) {
@@ -1485,12 +2028,18 @@ static int html_detect_pagination(lua_State *L) {
         }
     }
 
+    lxb_css_parser_t *parser = NULL;
+    lxb_selectors_t *selectors = NULL;
+    LuaHtmlCssCtx *cached_ctx = acquire_css_ctx(L, &parser, &selectors);
+
     lxb_html_document_t *owned_doc = NULL;
+    bool owned_temp = false;
     lxb_dom_node_t *root = NULL;
 
     LuaHtmlDocument *ud = (LuaHtmlDocument *)luaL_testudata(L, 1, HTML_DOCUMENT_MT);
     if (ud != NULL) {
         if (ud->doc == NULL) {
+            release_css_ctx(cached_ctx, parser, selectors);
             lua_pushnil(L);
             return 1;
         }
@@ -1509,6 +2058,7 @@ static int html_detect_pagination(lua_State *L) {
             }
             if (lua_type(L, -1) != LUA_TSTRING) {
                 lua_pop(L, 1);
+                release_css_ctx(cached_ctx, parser, selectors);
                 lua_pushnil(L);
                 return 1;
             }
@@ -1532,22 +2082,20 @@ static int html_detect_pagination(lua_State *L) {
         } else if (lua_type(L, 1) == LUA_TSTRING) {
             html = lua_tolstring(L, 1, &html_len);
         } else {
+            release_css_ctx(cached_ctx, parser, selectors);
             lua_pushnil(L);
             return 1;
         }
 
         if (html == NULL) {
+            release_css_ctx(cached_ctx, parser, selectors);
             lua_pushnil(L);
             return 1;
         }
 
-        owned_doc = lxb_html_document_create();
+        owned_doc = parse_one_shot_html(cached_ctx, html, html_len, &owned_temp);
         if (owned_doc == NULL) {
-            lua_pushnil(L);
-            return 1;
-        }
-        if (lxb_html_document_parse(owned_doc, (const lxb_char_t *)html, html_len) != LXB_STATUS_OK) {
-            lxb_html_document_destroy(owned_doc);
+            release_css_ctx(cached_ctx, parser, selectors);
             lua_pushnil(L);
             return 1;
         }
@@ -1555,25 +2103,20 @@ static int html_detect_pagination(lua_State *L) {
     }
 
     DetectPaginationCtx pctx = { NULL };
-    lxb_css_parser_t *parser = NULL;
-    lxb_selectors_t *selectors = NULL;
-    LuaHtmlCssCtx *cached_ctx = acquire_css_ctx(L, &parser, &selectors);
     if (parser != NULL && selectors != NULL) {
-        static const char kSelector[] = "a[href]";
-        lxb_css_selector_list_t *list = lxb_css_selectors_parse(
-            parser, (const lxb_char_t *)kSelector, sizeof(kSelector) - 1
-        );
+        bool should_destroy = false;
+        lxb_css_selector_list_t *list = get_a_href_selector(cached_ctx, parser, &should_destroy);
         if (list != NULL) {
-            if (parser->status == LXB_STATUS_OK) {
-                (void)lxb_selectors_find(selectors, root, list, detect_pagination_cb, &pctx);
+            lxb_selectors_opt_set(selectors, LXB_SELECTORS_OPT_DEFAULT);
+            (void)lxb_selectors_find(selectors, root, list, detect_pagination_cb, &pctx);
+            if (should_destroy) {
+                lxb_css_selector_list_destroy_memory(list);
+                parser->memory = NULL;
             }
-            lxb_css_selector_list_destroy_memory(list);
-            parser->memory = NULL;
         }
     }
-    release_css_ctx(cached_ctx, parser, selectors);
 
-    lua_newtable(L);
+    lua_createtable(L, 0, 2);
     lua_pushboolean(L, pctx.found_node != NULL ? 1 : 0);
     lua_setfield(L, -2, "hasNext");
 
@@ -1588,9 +2131,9 @@ static int html_detect_pagination(lua_State *L) {
         if (href != NULL && href_len > 0) {
             const char *s = (const char *)href;
             size_t start = 0;
-            while (start < href_len && isspace((unsigned char)s[start])) start++;
+            while (start < href_len && ascii_isspace((unsigned char)s[start])) start++;
             size_t end = href_len;
-            while (end > start && isspace((unsigned char)s[end - 1])) end--;
+            while (end > start && ascii_isspace((unsigned char)s[end - 1])) end--;
             size_t trimmed_len = end - start;
             if (trimmed_len > 0) {
                 const char *base_url = (base_idx > 0) ? lua_tostring(L, base_idx) : doc_base_uri;
@@ -1608,9 +2151,10 @@ static int html_detect_pagination(lua_State *L) {
         }
     }
 
-    if (owned_doc != NULL) {
+    if (owned_temp && owned_doc != NULL) {
         lxb_html_document_destroy(owned_doc);
     }
+    release_css_ctx(cached_ctx, parser, selectors);
     return 1;
 }
 

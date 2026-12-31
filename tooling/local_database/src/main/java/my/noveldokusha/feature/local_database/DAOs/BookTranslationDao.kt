@@ -49,6 +49,21 @@ interface BookTranslationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReplace(bookTranslation: BookTranslation)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReplace(bookTranslations: List<BookTranslation>)
+
+    @Query("SELECT COUNT(*) FROM BookTranslation")
+    suspend fun count(): Int
+
+    @Query("SELECT * FROM BookTranslation LIMIT :limit OFFSET :offset")
+    suspend fun getChunk(limit: Int, offset: Int): List<BookTranslation>
+
+    @Query("UPDATE OR IGNORE BookTranslation SET bookUrl = :newUrl WHERE bookUrl = :oldUrl")
+    suspend fun updateBookUrlIgnoreConflicts(oldUrl: String, newUrl: String)
+
+    @Query("DELETE FROM BookTranslation WHERE bookUrl = :bookUrl")
+    suspend fun deleteByBookUrl(bookUrl: String)
+
     @Query("DELETE FROM BookTranslation WHERE bookUrl IN (:bookUrls)")
     suspend fun deleteByBookUrls(bookUrls: List<String>)
 

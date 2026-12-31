@@ -52,11 +52,13 @@ class TranslationManagerOpenAI(
     private val maxBatchItemsPerRequest: Int
         get() = appPreferences.TRANSLATION_BATCH_SIZE.value.coerceAtLeast(1)
 
-    private val client get() = networkClient.client.newBuilder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .writeTimeout(120, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        networkClient.client.newBuilder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
 
     // Round-robin counter shared across all calls
     private val keyIndex = AtomicInteger(0)
@@ -131,6 +133,19 @@ class TranslationManagerOpenAI(
         targetLanguage: String,
         systemPromptOverride: String?,
         provider: String?,
+    ): Map<String, String> = translateBatchInternal(
+        texts = texts,
+        sourceLanguage = sourceLanguage,
+        targetLanguage = targetLanguage,
+        systemPromptOverride = systemPromptOverride,
+    )
+
+    private suspend fun translateBatchInternal(
+        texts: List<String>,
+        sourceLanguage: String,
+        targetLanguage: String,
+        systemPromptOverride: String?,
+        contextTail: List<Pair<String, String>> = emptyList(),
     ): Map<String, String> = withContext(Dispatchers.IO) {
         if (texts.isEmpty()) return@withContext emptyMap()
 
@@ -138,16 +153,28 @@ class TranslationManagerOpenAI(
         val normalizedTexts = texts.filter { it.isNotBlank() }
         if (normalizedTexts.isEmpty()) return@withContext emptyMap()
         if (normalizedTexts.size > maxBatchItemsPerRequest) {
-            val merged = mutableMapOf<String, String>()
+            val merged = LinkedHashMap<String, String>(normalizedTexts.size)
+            var currentContext = contextTail
             normalizedTexts.chunked(maxBatchItemsPerRequest).forEach { chunk ->
-                merged.putAll(translateBatch(chunk, sourceLanguage, targetLanguage, systemPromptOverride))
+                val chunkResult = translateBatchInternal(
+                    texts = chunk,
+                    sourceLanguage = sourceLanguage,
+                    targetLanguage = targetLanguage,
+                    systemPromptOverride = systemPromptOverride,
+                    contextTail = currentContext,
+                )
+                merged.putAll(chunkResult)
+                currentContext = extractContextTail(chunk, chunkResult)
             }
             return@withContext merged
         }
 
-        Timber.d( "translateBatch: ${normalizedTexts.size} paragraphs, $sourceLanguage→$targetLanguage, override='${systemPromptOverride?.take(200)}'")
+        Timber.d( "translateBatch: ${normalizedTexts.size} paragraphs, context=${contextTail.size}, $sourceLanguage→$targetLanguage, override='${systemPromptOverride?.take(200)}'")
 
-        val systemPrompt = buildPrompt(sourceLanguage, targetLanguage, systemPromptOverride)
+        val systemPrompt = appendSlidingContext(
+            buildPrompt(sourceLanguage, targetLanguage, systemPromptOverride),
+            contextTail,
+        )
         Timber.d( "translateBatch: systemPrompt='${systemPrompt.take(200)}'")
 
         // All format instructions are in the system prompt.
@@ -197,10 +224,11 @@ class TranslationManagerOpenAI(
                         continue
                     }
                     code == 429 -> {
-                        Timber.w( "sendWithKeyRotation: 429 on $keyLabel, trying next")
+                        val retryAfterMs = parseRetryAfterMs(response)
+                        Timber.w( "sendWithKeyRotation: 429 on $keyLabel, retryAfterMs=$retryAfterMs, trying next")
                         response.close()
                         lastException = IllegalStateException("OpenAI: Rate limit exceeded ($keyLabel).")
-                        retryPolicy.backoff(attempt)
+                        retryPolicy.backoff(attempt, retryAfterMs)
                         continue
                     }
                     code in 500..599 -> {

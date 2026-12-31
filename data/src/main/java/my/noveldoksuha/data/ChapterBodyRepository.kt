@@ -36,9 +36,7 @@ class ChapterBodyRepository @Inject constructor(
         appDatabase.transaction {
             chaptersUrl.chunked(500).forEach { chunk ->
                 chapterBodyDao.removeChapterRows(chunk)
-                chunk.forEach { chapterUrl ->
-                    chapterTranslationDao.deleteChapterTranslations(chapterUrl)
-                }
+                chapterTranslationDao.deleteChapterTranslationsByUrls(chunk)
             }
         }
     }

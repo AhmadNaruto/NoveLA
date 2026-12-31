@@ -12,8 +12,17 @@ interface ReadingHistoryDao {
     @Upsert
     suspend fun upsert(history: ReadingHistory)
 
+    @Upsert
+    suspend fun upsert(histories: List<ReadingHistory>)
+
     @Query("SELECT * FROM ReadingHistory ORDER BY lastReadEpochTimeMilli DESC")
     fun getAllFlow(): Flow<List<ReadingHistory>>
+
+    @Query("SELECT * FROM ReadingHistory LIMIT :limit OFFSET :offset")
+    suspend fun getChunk(limit: Int, offset: Int): List<ReadingHistory>
+
+    @Query("UPDATE OR IGNORE ReadingHistory SET bookUrl = :newUrl WHERE bookUrl = :oldUrl")
+    suspend fun updateBookUrlIgnoreConflicts(oldUrl: String, newUrl: String)
 
     @Query("DELETE FROM ReadingHistory WHERE bookUrl = :bookUrl")
     suspend fun delete(bookUrl: String)

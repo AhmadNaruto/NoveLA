@@ -105,13 +105,16 @@ class LibraryBooksRepository @Inject constructor(
      */
     suspend fun deleteBookCompletely(bookUrl: String) = withContext(Dispatchers.IO) {
         appDatabase.transaction {
-            // 1. Delete chapter translations
+            // 1. Delete book & chapter translations
+            appDatabase.bookTranslationDao().deleteByBookUrls(listOf(bookUrl))
             chapterTranslationDao.deleteTranslationsByBookUrls(listOf(bookUrl))
             // 2. Delete chapter bodies
             chapterBodyDao.removeChapterBodiesByBookUrls(listOf(bookUrl))
             // 3. Delete chapters
             chapterDao.removeAllFromBook(bookUrl)
-            // 4. Delete the book record itself
+            // 4. Delete download task if any
+            appDatabase.downloadTaskDao().delete(bookUrl)
+            // 5. Delete the book record itself
             libraryDao.remove(bookUrl)
         }
         clearPerNovelData(listOf(bookUrl))
@@ -125,9 +128,11 @@ class LibraryBooksRepository @Inject constructor(
         appDatabase.transaction {
             // Process in chunks to avoid SQLite variable limit
             bookUrls.chunked(500).forEach { chunk ->
+                appDatabase.bookTranslationDao().deleteByBookUrls(chunk)
                 chapterTranslationDao.deleteTranslationsByBookUrls(chunk)
                 chapterBodyDao.removeChapterBodiesByBookUrls(chunk)
                 chapterDao.removeAllFromBooks(chunk)
+                appDatabase.downloadTaskDao().deleteByBookUrls(chunk)
                 libraryDao.removeBooksByUrls(chunk)
             }
         }
@@ -307,6 +312,12 @@ class LibraryBooksRepository @Inject constructor(
             appDatabase.transaction {
                 chapterDao.updateBookUrl(oldUrl, newUrl)
                 libraryDao.updateUrl(oldUrl, newUrl)
+                val bookTranslationDao = appDatabase.bookTranslationDao()
+                bookTranslationDao.updateBookUrlIgnoreConflicts(oldUrl, newUrl)
+                bookTranslationDao.deleteByBookUrl(oldUrl)
+                val readingHistoryDao = appDatabase.readingHistoryDao()
+                readingHistoryDao.updateBookUrlIgnoreConflicts(oldUrl, newUrl)
+                readingHistoryDao.delete(oldUrl)
                 val downloadTaskDao = appDatabase.downloadTaskDao()
                 downloadTaskDao.get(oldUrl)?.let { task ->
                     downloadTaskDao.delete(oldUrl)

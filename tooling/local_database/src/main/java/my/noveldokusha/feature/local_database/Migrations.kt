@@ -471,6 +471,15 @@ internal fun databaseMigrations() = arrayOf(
                 "ON ReadingHistory (lastReadEpochTimeMilli)"
         )
     },
+    migration(36) {
+        // Replace single-column Chapter(bookUrl) index with covering composite indices
+        // for ordered chapter queries and library read/count aggregation.
+        it.execSQL("DROP INDEX IF EXISTS index_Chapter_bookUrl")
+        it.execSQL("CREATE INDEX IF NOT EXISTS index_Chapter_bookUrl_position ON Chapter (bookUrl, position)")
+        it.execSQL("CREATE INDEX IF NOT EXISTS index_Chapter_bookUrl_read ON Chapter (bookUrl, read)")
+        // Speed up bulk BookTranslation lookups filtered by targetLang + bookUrl.
+        it.execSQL("CREATE INDEX IF NOT EXISTS index_BookTranslation_targetLang_bookUrl ON BookTranslation (targetLang, bookUrl)")
+    },
 )
 
 internal fun migration(vi: Int, migrate: (SupportSQLiteDatabase) -> Unit) =

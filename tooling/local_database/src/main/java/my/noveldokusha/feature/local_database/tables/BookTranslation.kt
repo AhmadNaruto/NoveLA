@@ -1,6 +1,7 @@
 package my.noveldokusha.feature.local_database.tables
 
 import androidx.room.Entity
+import androidx.room.Index
 
 /**
  * Хранит перевод метаданных книги (заголовок и описание) для пары языков
@@ -10,7 +11,10 @@ import androidx.room.Entity
  * дублей при insertReplace.
  */
 @Entity(
-    primaryKeys = ["bookUrl", "sourceLang", "targetLang"]
+    primaryKeys = ["bookUrl", "sourceLang", "targetLang"],
+    indices = [
+        Index(value = ["targetLang", "bookUrl"])
+    ]
 )
 data class BookTranslation(
     val bookUrl: String,

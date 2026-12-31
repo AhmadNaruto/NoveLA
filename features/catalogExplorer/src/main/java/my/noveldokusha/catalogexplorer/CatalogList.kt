@@ -70,7 +70,7 @@ internal fun CatalogList(
         contentPadding = PaddingValues(bottom = 300.dp),
         modifier = Modifier.padding(paddingValues = innerPadding)
     ) {
-        item {
+        item(contentType = "header") {
             Text(
                 text = stringResource(id = R.string.database),
                 style = MaterialTheme.typography.titleMedium,
@@ -83,7 +83,8 @@ internal fun CatalogList(
 
         items(
             items = databasesList,
-            key = { it.baseUrl }
+            key = { it.baseUrl },
+            contentType = { "database" }
         ) {
             SlimListItem(
                 onClick = { onDatabaseClick(it) },
@@ -111,7 +112,7 @@ internal fun CatalogList(
             )
         }
 
-        item {
+        item(contentType = "header") {
             Text(
                 text = stringResource(id = R.string.sources),
                 style = MaterialTheme.typography.titleMedium,
@@ -124,7 +125,8 @@ internal fun CatalogList(
 
         items(
             items = sourcesList,
-            key = { it.catalog.id }
+            key = { it.catalog.id },
+            contentType = { "source" }
         ) {
             SlimListItem(
                 onClick = { onSourceClick(it.catalog) },
