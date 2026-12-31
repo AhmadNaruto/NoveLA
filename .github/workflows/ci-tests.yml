@@ -36,3 +36,16 @@ jobs:
 
       - name: Verify debug build (networking, webview, app)
         run: ./gradlew :networking:compileDebugKotlin :features:webview:compileDebugKotlin assembleDebug --stacktrace
+
+      - name: Upload Compose compiler reports (libraryExplorer & reader)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: compose-reports
+          path: |
+            features/libraryExplorer/build/compose_reports/
+            features/libraryExplorer/build/compose_metrics/
+            features/reader/build/compose_reports/
+            features/reader/build/compose_metrics/
+          if-no-files-found: warn
+          retention-days: 7

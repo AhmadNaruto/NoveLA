@@ -9,6 +9,7 @@ import org.gradle.api.Project
 import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.findByType
 import org.gradle.kotlin.dsl.getByType
+import org.jetbrains.kotlin.compose.compiler.gradle.ComposeCompilerGradlePluginExtension
 
 class NoveldokushaAndroidComposeBestPracticesConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) {
@@ -20,6 +21,11 @@ class NoveldokushaAndroidComposeBestPracticesConventionPlugin : Plugin<Project> 
             extension.apply {
                 buildFeatures.apply {
                     compose = true
+                }
+
+                extensions.configure(ComposeCompilerGradlePluginExtension::class.java) {
+                    reportsDestination.set(layout.buildDirectory.dir("compose_reports"))
+                    metricsDestination.set(layout.buildDirectory.dir("compose_metrics"))
                 }
 
                 dependencies {
