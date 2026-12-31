@@ -1,6 +1,7 @@
 package my.noveldokusha.network.interceptors
 
 import android.app.Application
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.sun.net.httpserver.HttpServer
 import my.noveldokusha.core.appPreferences.AppPreferences
@@ -32,6 +33,7 @@ import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -285,7 +287,24 @@ class CloudflareHardeningTest {
         assertFalse(ChallengeUrlPolicy.shouldBypassAdBlock("https://doubleclick.net/pixel.js", isForMainFrame = false))
     }
 
-    @Test
+    private fun executeWhilePumpingMainLooper(
+        client: OkHttpClient,
+        request: Request,
+    ): Result<Response> {
+        val future = CompletableFuture.supplyAsync {
+            runCatching { client.newCall(request).execute() }
+        }
+        val mainShadow = Shadows.shadowOf(Looper.getMainLooper())
+        val deadlineMs = System.currentTimeMillis() + 10_000L
+        while (!future.isDone && System.currentTimeMillis() < deadlineMs) {
+            mainShadow.idle()
+            Thread.sleep(10)
+        }
+        check(future.isDone) { "Timed out waiting for interceptor call while pumping Robolectric MainLooper" }
+        return future.get()
+    }
+
+    @Test(timeout = 15_000L)
     fun `escalation runs headless then single manual once then cooldown fails fast without new WebView`() {
         appPreferences.CLOUDFLARE_BYPASS_ENABLED.value = true
         val httpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -328,8 +347,11 @@ class CloudflareHardeningTest {
                 .build()
 
             // First call: Level 1 (headless timeout) -> Level 2 (1 manual Activity start) -> Level 3 (cooldown)
-            val firstFailure = runCatching { client.newCall(request).execute() }.exceptionOrNull()
-            assertTrue(firstFailure is CloudfareVerificationBypassFailedException)
+            val firstFailure = executeWhilePumpingMainLooper(client, request).exceptionOrNull()
+            assertTrue(
+                "Expected CloudfareVerificationBypassFailedException, got $firstFailure",
+                firstFailure is CloudfareVerificationBypassFailedException,
+            )
             // Only initial challenge hit (no wasted finalRetry after manual timeout without new cf_clearance)
             assertEquals(1, serverHits.get())
 
@@ -343,8 +365,11 @@ class CloudflareHardeningTest {
             assertNull("Must not escalate to manual WebView more than once", shadowApp.nextStartedActivity)
 
             // Second call during cooldown: fails fast after 403 without starting WebViewActivity again
-            val secondFailure = runCatching { client.newCall(request).execute() }.exceptionOrNull()
-            assertTrue(secondFailure is CloudfareVerificationBypassFailedException)
+            val secondFailure = executeWhilePumpingMainLooper(client, request).exceptionOrNull()
+            assertTrue(
+                "Expected fast-fail CloudfareVerificationBypassFailedException, got $secondFailure",
+                secondFailure is CloudfareVerificationBypassFailedException,
+            )
             assertNull(shadowApp.nextStartedActivity)
         } finally {
             httpServer.stop(0)

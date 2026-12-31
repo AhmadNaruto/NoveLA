@@ -17,6 +17,7 @@ jobs:
   unit-tests:
     name: Networking & WebView Tests + Debug Build
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Clone repo
         uses: actions/checkout@v7
