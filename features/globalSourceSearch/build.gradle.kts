@@ -14,7 +14,6 @@ dependencies {
     implementation(projects.data)
     implementation(projects.scraper)
     implementation(projects.navigation)
-    implementation(projects.networking)
     implementation(projects.tooling.localDatabase)
     implementation(projects.tooling.textTranslator.domain)
 

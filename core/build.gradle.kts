@@ -19,5 +19,5 @@ dependencies {
     testImplementation(libs.test.junit)
     testImplementation(libs.test.androidx.core.ktx)
     testImplementation(libs.robolectric)
-    testImplementation("org.json:json:20240303")
+    testImplementation(libs.test.json)
 }

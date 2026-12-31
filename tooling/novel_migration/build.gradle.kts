@@ -18,7 +18,6 @@ dependencies {
     implementation(projects.navigation)
 
     implementation(libs.timber)
-    implementation(libs.hilt.android)
     implementation(libs.compose.androidx.lifecycle.viewmodel)
     implementation(libs.compose.androidx.activity)
     implementation(libs.compose.material3.android)
