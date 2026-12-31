@@ -8,6 +8,7 @@ import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -23,6 +24,7 @@ import my.noveldokusha.core.domain.WebViewCookieManagerInitializationFailedExcep
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -43,12 +45,15 @@ import kotlin.time.Duration.Companion.seconds
 
 private val ERROR_CODES = listOf(HttpsURLConnection.HTTP_FORBIDDEN, HttpsURLConnection.HTTP_UNAVAILABLE, 429)
 private const val TAG = "CloudflareInterceptor"
-private const val MAX_MANUAL_ATTEMPTS = 2
+private const val MAX_MANUAL_ATTEMPTS = 1
 private const val COOLDOWN_MS = 120_000L
 // Кросс-вызовый cooldown после терминального отказа обхода: без него каждый
 // независимый запрос (обновление библиотеки на 10 новелл) открывал бы свой
 // WebView. Пока cooldown активен — запросы падают быстро, без popup.
 private const val TERMINAL_COOLDOWN_MS = 60_000L
+private const val AUTO_POLL_INTERVAL_MS = 500L
+private const val MANUAL_POLL_INTERVAL_MS = 1_500L
+private val AUTO_TIMEOUT = 20.seconds
 private val MANUAL_TIMEOUT = 35.seconds
 
 private val CLOUDFLARE_WHITELIST = listOf(
@@ -163,7 +168,11 @@ object CloudflareBypassSignal {
 internal class CloudFareVerificationInterceptor(
     @ApplicationContext private val appContext: Context,
     private val appPreferences: AppPreferences,
-    private val connectionPool: ConnectionPool
+    private val connectionPool: ConnectionPool,
+    private val dns: Dns = Dns.SYSTEM,
+    private val proxyManager: WebViewSolveProxyManager = WebViewSolveProxyManager.default,
+    private val autoTimeoutMs: Long = AUTO_TIMEOUT.inWholeMilliseconds,
+    private val manualTimeoutMs: Long = MANUAL_TIMEOUT.inWholeMilliseconds,
 ) : Interceptor {
 
     private val hostLocks = ConcurrentHashMap<String, ReentrantLock>()
@@ -260,7 +269,7 @@ internal class CloudFareVerificationInterceptor(
             hostLock.withLock {
                 val cookieManager = CookieManager.getInstance()
                     ?: throw WebViewCookieManagerInitializationFailedException()
-                val userAgent = originalRequest.header("User-Agent") ?: resolveUserAgent(appPreferences)
+                val userAgent = resolveEffectiveUserAgent(originalRequest, host, appPreferences)
 
                 val existingCookie = cookieManager.getCookie(siteUrl) ?: ""
                 if (resolvedDomains.containsKey(host) || existingCookie.contains("cf_clearance")) {
@@ -321,99 +330,129 @@ internal class CloudFareVerificationInterceptor(
             else -> siteUrl
         }
 
-        // Cooldown после «решено в WebView, но приложению кука не помогла»:
-        // повторный WebView в ближайшее время бесполезен — фейлимся быстро.
+        // Cooldown (Level 3): повторный WebView в ближайшее время бесполезен — фейлимся быстро.
         if (isOnCooldown(host)) {
-            Timber.d( "CF: $host on cooldown, failing fast without WebView")
+            Timber.d("CF: $host stage=${BypassStage.COOLDOWN}, failing fast without WebView")
             throw CloudfareVerificationBypassFailedException()
         }
 
-        val autoConfirmed = runBlocking {
-            withTimeoutOrNull(15_000) {
-                resolveWithWebViewAutomatic(webViewUrl, cookieManager, userAgent)
-            } ?: false
-        }
+        val targetPort = originalRequest.url.port
+        proxyManager.acquire(targetHost = host, dns = dns, port = targetPort).use { solveSession ->
+            // Level 1: headless WebView offscreen solve with explicit ~20s timeout
+            Timber.d(
+                "CF: stage=${BypassStage.HEADLESS} for $host (proxyActive=${solveSession.proxyActive}, family=${solveSession.pinnedFamily})"
+            )
+            val autoConfirmed = runBlocking {
+                withTimeoutOrNull(autoTimeoutMs) {
+                    resolveWithWebViewAutomatic(
+                        webViewUrl = webViewUrl,
+                        cm = cookieManager,
+                        userAgent = userAgent,
+                        effectiveDns = solveSession.effectiveDns,
+                    )
+                } ?: false
+            }
 
-        // Ретрай после скрытого авто-флоу оправдан, только если он подтвердил куку
-        // probe-ом: иначе это гарантированный челлендж ещё на 30с readTimeout вхолостую.
-        if (autoConfirmed) {
-            val firstCookies = cookieManager.getCookie(siteUrl) ?: ""
-            val firstRetryRequest = originalRequest.newBuilder()
-                .header("Cookie", formatCookies(firstCookies))
+            // Ретрай после скрытого авто-флоу оправдан, только если он подтвердил куку
+            // probe-ом: иначе это гарантированный челлендж ещё на 30с readTimeout вхолостую.
+            if (autoConfirmed) {
+                val firstCookies = cookieManager.getCookie(siteUrl) ?: ""
+                val firstRetryRequest = originalRequest.newBuilder()
+                    .header("Cookie", formatCookies(firstCookies))
+                    .header("User-Agent", userAgent)
+                    .header("Cache-Control", "no-store")
+                    .build()
+
+                connectionPool.evictAll()
+                val firstRetryResponse = chain.proceed(firstRetryRequest)
+
+                if (isNotCloudflare(firstRetryResponse, peekBodySafe(firstRetryResponse))) {
+                    resolvedDomains[host] = true
+                    manualAttempts.remove(host)
+                    cooldownUntil.remove(host)
+                    CloudflareBypassSignal.notifyBypassCompleted(host)
+                    CloudflareBypassSignal.notifyBypassFinished(host)
+                    return firstRetryResponse
+                }
+
+                firstRetryResponse.close()
+                clearCookiesForDomain(siteUrl, cookieManager)
+            }
+
+            // Level 2: single manual escalation per challenge
+            val attempts = manualAttempts.getOrDefault(host, 0)
+            if (attempts >= MAX_MANUAL_ATTEMPTS) {
+                Timber.e("CF: stage=${BypassStage.COOLDOWN} — manual escalation already used ($MAX_MANUAL_ATTEMPTS) for $host")
+                manualAttempts.remove(host)
+                CloudflareBypassSignal.notifyBypassFinished(host)
+                throw CloudfareVerificationBypassFailedException()
+            }
+            manualAttempts[host] = attempts + 1
+            Timber.d("CF: stage=${BypassStage.MANUAL} (${attempts + 1}/$MAX_MANUAL_ATTEMPTS) for $host, webViewUrl=$webViewUrl")
+
+            var snapshotBeforeManual = ""
+            var manualSolvedOrDismissed = false
+            manualBypassLock.withLock {
+                clearCookiesForDomain(siteUrl, cookieManager)
+                snapshotBeforeManual = ClearanceSnapshot.extractCfClearance(cookieManager.getCookie(siteUrl))
+
+                manualSolvedOrDismissed = runBlocking(Dispatchers.IO) {
+                    resolveWithWebViewManual(
+                        webViewUrl = webViewUrl,
+                        siteUrl = siteUrl,
+                        cm = cookieManager,
+                        userAgent = userAgent,
+                        oldCfClearance = snapshotBeforeManual,
+                        effectiveDns = solveSession.effectiveDns,
+                    )
+                }
+
+                val manualHost = webViewUrl.toHttpUrlOrNull()?.host ?: host
+                if (CloudflareBypassSignal.consumeAbort(manualHost)) {
+                    Timber.e("CF: Bypass aborted by WebView fatal error for $manualHost")
+                    throw CloudfareVerificationBypassFailedException()
+                }
+            }
+
+            cookieManager.flush()
+            val finalCookies = cookieManager.getCookie(siteUrl) ?: ""
+            val hasChangedClearance =
+                ClearanceSnapshot.detectChangedClearance(finalCookies, snapshotBeforeManual) != null
+
+            if (!hasChangedClearance && !manualSolvedOrDismissed) {
+                Timber.d("CF: stage=${BypassStage.COOLDOWN} for $host (manual timeout without cf_clearance change)")
+                CloudflareBypassSignal.notifyBypassFinished(host)
+                throw CloudfareVerificationBypassFailedException()
+            }
+
+            val finalRetryRequest = originalRequest.newBuilder()
+                .header("Cookie", formatCookies(finalCookies))
                 .header("User-Agent", userAgent)
                 .header("Cache-Control", "no-store")
                 .build()
 
             connectionPool.evictAll()
-            val firstRetryResponse = chain.proceed(firstRetryRequest)
+            val finalResponse = chain.proceed(finalRetryRequest)
 
-            if (isNotCloudflare(firstRetryResponse, peekBodySafe(firstRetryResponse))) {
-                resolvedDomains[host] = true
-                manualAttempts.remove(host)
-                cooldownUntil.remove(host)
-                CloudflareBypassSignal.notifyBypassCompleted(host)
+            if (!isNotCloudflare(finalResponse, peekBodySafe(finalResponse))) {
+                finalResponse.close()
+                // Кука есть (WebView решил челлендж), но приложению не помогла:
+                // ставим cooldown (Level 3), чтобы не открывать бесполезный WebView повторно.
+                if (finalCookies.contains("cf_clearance")) {
+                    cooldownUntil[host] = System.currentTimeMillis() + COOLDOWN_MS
+                    Timber.d("CF: stage=${BypassStage.COOLDOWN} $host ${COOLDOWN_MS / 1000}s (cookie present but retry still challenged)")
+                }
                 CloudflareBypassSignal.notifyBypassFinished(host)
-                return firstRetryResponse
-            }
-
-            firstRetryResponse.close()
-        }
-
-        val attempts = manualAttempts.getOrDefault(host, 0)
-        if (attempts >= MAX_MANUAL_ATTEMPTS) {
-            Timber.e( "CF: Max manual attempts ($MAX_MANUAL_ATTEMPTS) reached for $host, giving up")
-            manualAttempts.remove(host)
-            cooldownUntil.remove(host)
-            CloudflareBypassSignal.notifyBypassFinished(host)
-            throw CloudfareVerificationBypassFailedException()
-        }
-        manualAttempts[host] = attempts + 1
-        Timber.d( "CF: Step 2 - manual attempt ${attempts + 1}/$MAX_MANUAL_ATTEMPTS for $host, webViewUrl=$webViewUrl")
-
-        manualBypassLock.withLock {
-            clearCookiesForDomain(siteUrl, cookieManager)
-
-            runBlocking(Dispatchers.IO) {
-                resolveWithWebViewManual(webViewUrl, siteUrl, cookieManager, userAgent)
-            }
-
-            val manualHost = webViewUrl.toHttpUrlOrNull()?.host ?: host
-            if (CloudflareBypassSignal.consumeAbort(manualHost)) {
-                Timber.e("CF: Bypass aborted by WebView fatal error for $manualHost")
                 throw CloudfareVerificationBypassFailedException()
             }
-        }
 
-        cookieManager.flush()
-        val finalCookies = cookieManager.getCookie(siteUrl) ?: ""
-
-        val finalRetryRequest = originalRequest.newBuilder()
-            .header("Cookie", formatCookies(finalCookies))
-            .header("User-Agent", userAgent)
-            .header("Cache-Control", "no-store")
-            .build()
-
-        connectionPool.evictAll()
-        val finalResponse = chain.proceed(finalRetryRequest)
-
-        if (!isNotCloudflare(finalResponse, peekBodySafe(finalResponse))) {
-            finalResponse.close()
-            // Кука есть (WebView решил челлендж), но приложению не помогла:
-            // ставим cooldown, чтобы не открывать бесполезный WebView повторно.
-            if (finalCookies.contains("cf_clearance")) {
-                cooldownUntil[host] = System.currentTimeMillis() + COOLDOWN_MS
-                Timber.d( "CF: $host cooldown ${COOLDOWN_MS / 1000}s (cookie present but retry still challenged)")
-            }
+            resolvedDomains[host] = true
+            manualAttempts.remove(host)
+            cooldownUntil.remove(host)
+            CloudflareBypassSignal.notifyBypassCompleted(host)
             CloudflareBypassSignal.notifyBypassFinished(host)
-            throw CloudfareVerificationBypassFailedException()
+            return finalResponse
         }
-
-        resolvedDomains[host] = true
-        manualAttempts.remove(host)
-        cooldownUntil.remove(host)
-        CloudflareBypassSignal.notifyBypassCompleted(host)
-        CloudflareBypassSignal.notifyBypassFinished(host)
-        return finalResponse
     }
 
     private val STATIC_EXTENSIONS = setOf("js", "css", "png", "jpg", "svg", "woff", "woff2", "ttf", "ico", "webp", "json", "txt", "lua")
@@ -489,8 +528,12 @@ internal class CloudFareVerificationInterceptor(
 
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun resolveWithWebViewAutomatic(
-        webViewUrl: String, cm: CookieManager, userAgent: String
+        webViewUrl: String,
+        cm: CookieManager,
+        userAgent: String,
+        effectiveDns: Dns,
     ): Boolean = withContext(Dispatchers.Main) {
+        val initialCfClearance = ClearanceSnapshot.extractCfClearance(cm.getCookie(webViewUrl))
         val webView = WebView(appContext)
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(webView, true)
@@ -501,46 +544,84 @@ internal class CloudFareVerificationInterceptor(
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         }
         var probeConfirmed = false
+        var fatalMainFrameError = false
         try {
             webView.webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): WebResourceResponse? {
+                    // Explicit short-circuit: never let subresource/AdBlock filters touch main-frame
+                    // navigations or Cloudflare / Turnstile / DDoS-Guard /cdn-cgi/ endpoints.
+                    if (ChallengeUrlPolicy.shouldBypassAdBlock(request)) {
+                        return null
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
+
                 override fun onReceivedSslError(
                     view: WebView?, handler: SslErrorHandler?, error: SslError?
                 ) {
                     Timber.e("CF WebView SSL error: ${error?.primaryError}")
                     handler?.cancel()
+                    fatalMainFrameError = true
                 }
+
                 override fun onReceivedError(
                     view: WebView?, request: WebResourceRequest?, error: WebResourceError?
                 ) {
                     Timber.e("CF WebView error: code=${error?.errorCode}, url=${request?.url}")
+                    if (request?.isForMainFrame == true && error?.errorCode in FATAL_MAIN_FRAME_ERROR_CODES) {
+                        fatalMainFrameError = true
+                    }
                 }
-                override fun onPageFinished(view: WebView?, url: String?) { cm.flush() }
             }
             webView.loadUrl(webViewUrl)
-            for (i in 1..30) {
-                delay(500)
+            val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(autoTimeoutMs)
+            var iteration = 0
+            var lastProbedClearance: String? = null
+            var lastProbeAtNs = 0L
+            while (currentCoroutineContext().isActive && System.nanoTime() < deadlineNs) {
+                delay(AUTO_POLL_INTERVAL_MS)
+                iteration++
+                if (fatalMainFrameError) {
+                    Timber.d("CF: Fatal main-frame error in headless WebView, exiting early")
+                    break
+                }
                 val currentUrl = webView.url
                 if (currentUrl != null && IP_BLOCKED_URL_MARKERS.any {
                         currentUrl.contains(it, ignoreCase = true)
-                    }) {
+                    }
+                ) {
                     Timber.d("CF: IP blocked ($currentUrl), aborting auto attempt")
                     break
                 }
                 val cookies = cm.getCookie(webViewUrl) ?: ""
-                if (cookies.contains("cf_clearance")) {
-                    val probeOk = probeIsClear(webViewUrl, cookies, userAgent)
-                    if (probeOk) {
-                        Timber.d("CF: Auto WebView success on iteration $i")
-                        probeConfirmed = true
-                        break
+                val changedClearance =
+                    ClearanceSnapshot.detectChangedClearance(cookies, initialCfClearance)
+                if (changedClearance != null) {
+                    val nowNs = System.nanoTime()
+                    val shouldProbe = changedClearance != lastProbedClearance ||
+                        (nowNs - lastProbeAtNs) >= TimeUnit.SECONDS.toNanos(1)
+                    if (shouldProbe) {
+                        lastProbedClearance = changedClearance
+                        lastProbeAtNs = nowNs
+                        val probeOk = probeIsClear(webViewUrl, cookies, userAgent, effectiveDns)
+                        if (probeOk) {
+                            Timber.d("CF: Auto WebView success on iteration $iteration")
+                            probeConfirmed = true
+                            break
+                        }
+                        Timber.d("CF: cf_clearance changed but probe failed, continuing")
                     }
-                    Timber.d("CF: cf_clearance detected but probe failed, continuing")
                 }
             }
         } finally {
             // destroy обязателен и при отмене корутины (withTimeoutOrNull), поэтому без
-            // delay — suspend в finally не переживёт отмену.
+            // delay — suspend в finally не переживёт отмену. flush вызываем один раз на выходе.
             webView.stopLoading()
+            webView.webViewClient = WebViewClient()
+            webView.removeAllViews()
             cm.flush()
             webView.destroy()
         }
@@ -551,12 +632,12 @@ internal class CloudFareVerificationInterceptor(
         webViewUrl: String,
         siteUrl: String,
         cm: CookieManager,
-        userAgent: String
-    ) {
+        userAgent: String,
+        oldCfClearance: String,
+        effectiveDns: Dns,
+    ): Boolean {
         while (CloudflareBypassSignal.channel.tryReceive().isSuccess) {}
         webViewUrl.toHttpUrlOrNull()?.host?.let(CloudflareBypassSignal::clearAbort)
-
-        val oldCfClearance = extractCfClearance(cm.getCookie(siteUrl))
 
         withContext(Dispatchers.Main) {
             val intent = Intent().apply {
@@ -564,23 +645,23 @@ internal class CloudFareVerificationInterceptor(
                 putExtra("url", webViewUrl)
                 putExtra("isBypassMode", true)
                 putExtra("oldCfClearance", oldCfClearance)
+                putExtra("userAgent", userAgent)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             appContext.startActivity(intent)
         }
 
-        val probeConfirmed = withTimeoutOrNull(MANUAL_TIMEOUT) {
+        val confirmed = withTimeoutOrNull(manualTimeoutMs) {
             coroutineScope {
                 val signalJob = launch { CloudflareBypassSignal.channel.receive() }
                 val cookieJob = launch {
                     while (isActive) {
-                        delay(1500)
-                        cm.flush()
+                        delay(MANUAL_POLL_INTERVAL_MS)
                         val cookies = cm.getCookie(siteUrl) ?: ""
-                        if (cookies.contains("cf_clearance") &&
-                            probeIsClear(siteUrl, cookies, userAgent)
+                        if (ClearanceSnapshot.detectChangedClearance(cookies, oldCfClearance) != null &&
+                            probeIsClear(siteUrl, cookies, userAgent, effectiveDns)
                         ) {
-                            Timber.d("CF: Manual bypass confirmed by probe")
+                            Timber.d("CF: Manual bypass confirmed by probe (cf_clearance changed)")
                             break
                         }
                     }
@@ -594,20 +675,12 @@ internal class CloudFareVerificationInterceptor(
             }
         } != null
 
-        if (!probeConfirmed) {
-            Timber.d( "CF: Manual bypass timed out after ${MANUAL_TIMEOUT.inWholeSeconds}s")
+        if (!confirmed) {
+            Timber.d("CF: Manual bypass timed out after ${manualTimeoutMs}ms")
             webViewUrl.toHttpUrlOrNull()?.host
                 ?.let { CloudflareBypassSignal.notifyBypassFinished(it) }
         }
-    }
-
-    private fun extractCfClearance(cookies: String?): String {
-        if (cookies.isNullOrEmpty()) return ""
-        return cookies.split(";")
-            .map { it.trim() }
-            .firstOrNull { it.startsWith("cf_clearance=") }
-            ?.removePrefix("cf_clearance=")
-            ?: ""
+        return confirmed
     }
 
     private fun formatCookies(cookies: String?): String {
@@ -622,17 +695,31 @@ internal class CloudFareVerificationInterceptor(
         return try { response.peekBody(65536).string() } catch (e: Exception) { "" }
     }
 
-    private val probeClient = OkHttpClient.Builder()
+    private val probeBaseClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
+
+    private companion object {
+        val FATAL_MAIN_FRAME_ERROR_CODES = setOf(
+            WebViewClient.ERROR_HOST_LOOKUP,
+            WebViewClient.ERROR_CONNECT,
+            WebViewClient.ERROR_TIMEOUT,
+        )
+    }
 
     /**
      * Валидирует cf_clearance: только если прямой запрос с кукой и UA
      * возвращает не-челлендж ответ — обход считается успешным.
      * Наличие куки само по себе не гарантирует прохождение Turnstile.
      */
-    private suspend fun probeIsClear(url: String, cookies: String, userAgent: String): Boolean {
+    private suspend fun probeIsClear(
+        url: String,
+        cookies: String,
+        userAgent: String,
+        effectiveDns: Dns = dns,
+    ): Boolean {
+        val probeClient = probeBaseClient.newBuilder().dns(effectiveDns).build()
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)

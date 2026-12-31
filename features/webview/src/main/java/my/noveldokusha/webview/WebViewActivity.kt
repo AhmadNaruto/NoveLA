@@ -21,9 +21,12 @@ import my.noveldokusha.coreui.AppThemeProvider
 import my.noveldokusha.core.Toasty
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.TranslationSettingsResolver
+import my.noveldokusha.network.interceptors.ChallengeUrlPolicy
+import my.noveldokusha.network.interceptors.ClearanceSnapshot
 import my.noveldokusha.network.interceptors.CloudflareBypassSignal
 import my.noveldokusha.network.interceptors.PluginUARegistry
 import my.noveldokusha.network.interceptors.resolveUserAgent
+import my.noveldokusha.network.interceptors.sanitizeUserAgent
 import my.noveldokusha.text_translator.domain.TranslationManager
 import org.json.JSONTokener
 import timber.log.Timber
@@ -48,6 +51,7 @@ class WebViewActivity : ComponentActivity() {
     private var bookUrl: String = ""
     private var isBypassMode: Boolean = false
     private var oldCfClearance: String = ""
+    private var intentUserAgent: String? = null
     private var hasAutoClosed: Boolean = false  // ponytail: dedup guard for auto-close paths
     private lateinit var webView: WebView
     private lateinit var translateBridge: NovelaTranslateBridge
@@ -60,11 +64,12 @@ class WebViewActivity : ComponentActivity() {
         val host = Uri.parse(currentTargetUrl).host ?: ""
         val presetUA = PluginUARegistry.getPresetForHost(host)
             ?.let { PluginUARegistry.resolveUAString(it) }
+            ?.let(::sanitizeUserAgent)
         webView = WebView(this).apply {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                userAgentString = presetUA ?: resolveUserAgent(appPreferences)
+                userAgentString = intentUserAgent ?: presetUA ?: resolveUserAgent(appPreferences)
                 setAllowFileAccess(false)
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             }
@@ -94,6 +99,18 @@ class WebViewActivity : ComponentActivity() {
             val translationEnabled = !isBypassMode && resolvedTarget.isNotBlank()
 
             webView.webViewClient = object : WebViewClient() {
+
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): WebResourceResponse? {
+                    // Explicit short-circuit: never let subresource/AdBlock filters touch bypass flows,
+                    // main-frame navigations, or Cloudflare / Turnstile / DDoS-Guard /cdn-cgi/ URLs.
+                    if (isBypassMode || ChallengeUrlPolicy.shouldBypassAdBlock(request)) {
+                        return null
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
 
                 // ✅ ИСПРАВЛЕНИЕ: обработка SSL-ошибок (handshake failed, net_error -100)
                 // Без этого WebView молча отменяет запрос при любой проблеме с сертификатом,
@@ -297,6 +314,7 @@ class WebViewActivity : ComponentActivity() {
             ?: return
         Timber.d("onNewIntent: loading $url")
         currentTargetUrl = url
+        intentUserAgent?.let { ua -> webView.settings.userAgentString = ua }
         webView.loadUrl(url)
     }
 
@@ -305,6 +323,7 @@ class WebViewActivity : ComponentActivity() {
         bookUrl = intent.getStringExtra("bookUrl").orEmpty()
         isBypassMode = intent.getBooleanExtra("isBypassMode", false)
         oldCfClearance = intent.getStringExtra("oldCfClearance") ?: ""
+        intentUserAgent = sanitizeUserAgent(intent.getStringExtra("userAgent"))
     }
 
     private fun hardResetSession() {
@@ -323,21 +342,11 @@ class WebViewActivity : ComponentActivity() {
         toasty.show("Link copied")
     }
 
-    // ponytail: extract cf_clearance value from cookie string, return empty if absent
-    private fun extractCfClearance(cookies: String): String {
-        return cookies.split(";")
-            .map { it.trim() }
-            .firstOrNull { it.startsWith("cf_clearance=") }
-            ?.removePrefix("cf_clearance=")
-            ?: ""
-    }
-
     // ponytail: safe auto-close — correct order (flush → signal → finish), dedup, guard
     private fun autoCloseOnClearance() {
         if (isFinishing || hasAutoClosed || !isBypassMode) return
         val cookies = CookieManager.getInstance().getCookie(currentTargetUrl) ?: ""
-        val newCf = extractCfClearance(cookies)
-        if (newCf.isEmpty() || newCf == oldCfClearance) return
+        if (ClearanceSnapshot.detectChangedClearance(cookies, oldCfClearance) == null) return
         hasAutoClosed = true
         val host = Uri.parse(currentTargetUrl).host ?: ""
         Timber.d("CF: cf_clearance detected in bypass WebView, auto-closing (host=$host)")
@@ -414,6 +423,8 @@ class WebViewActivity : ComponentActivity() {
     override fun onDestroy() {
         if (::webView.isInitialized) {
             webView.stopLoading()
+            webView.webViewClient = WebViewClient()
+            webView.removeAllViews()
             webView.destroy()
         }
         super.onDestroy()

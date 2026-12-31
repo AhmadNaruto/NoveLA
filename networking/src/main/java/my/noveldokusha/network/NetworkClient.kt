@@ -10,6 +10,8 @@ import my.noveldokusha.network.interceptors.ChromeHeadersInterceptor
 import my.noveldokusha.network.interceptors.CloudFareVerificationInterceptor
 import my.noveldokusha.network.interceptors.BudgetedCall
 import my.noveldokusha.network.interceptors.DecodeResponseInterceptor
+import my.noveldokusha.network.interceptors.FamilyAwareDns
+import my.noveldokusha.network.interceptors.HostAddressFamilyTracker
 import my.noveldokusha.network.interceptors.ServerErrorRetryInterceptor
 import my.noveldokusha.network.interceptors.UserAgentInterceptor
 import okhttp3.Cache
@@ -94,13 +96,15 @@ class ScraperNetworkClient @Inject constructor(
     // недоступен (заблокирован сетью/провайдером/файрволом), запросы не
     // падают массово с DNS-ошибкой, а резолвятся системным резолвером.
     private val dnsOverHttps = DnsOverHttps()
-    private val fallbackDns = Dns { hostname ->
-        try {
-            dnsOverHttps.lookup(hostname)
-        } catch (e: Exception) {
-            Dns.SYSTEM.lookup(hostname)
+    private val fallbackDns = FamilyAwareDns(
+        Dns { hostname ->
+            try {
+                dnsOverHttps.lookup(hostname)
+            } catch (e: Exception) {
+                Dns.SYSTEM.lookup(hostname)
+            }
         }
-    }
+    )
 
     // Единый OkHttp-клиент для ВСЕГО (скрапер, переводчики, картинки).
     // Без per-host пулов и без форса HTTP/1.1 — они ломали evictAll CF-интерцептора
@@ -114,18 +118,26 @@ class ScraperNetworkClient @Inject constructor(
                 addInterceptor(UserAgentInterceptor(appPreferences))
                 addInterceptor(DecodeResponseInterceptor())
                 addInterceptor(ServerErrorRetryInterceptor())
-                addInterceptor(CloudFareVerificationInterceptor(appContext, appPreferences, cfConnectionPool))
+                addInterceptor(
+                    CloudFareVerificationInterceptor(
+                        appContext = appContext,
+                        appPreferences = appPreferences,
+                        connectionPool = cfConnectionPool,
+                        dns = fallbackDns,
+                    )
+                )
                 // Chrome-like header set/order on the wire (runs after BridgeInterceptor)
                 addNetworkInterceptor(ChromeHeadersInterceptor())
-                // Enforce SSRF protection on every redirect hop and post-DNS connection for Lua plugins
+                // Track active IP family per host & enforce SSRF protection on post-DNS connections
                 addNetworkInterceptor { chain ->
                     val req = chain.request()
+                    val socketAddr = chain.connection()?.route()?.socketAddress?.address
+                    HostAddressFamilyTracker.recordConnected(req.url.host, socketAddr)
                     if (req.tag(LuaSsrfTag::class.java) != null) {
                         val scheme = req.url.scheme.lowercase(Locale.ROOT)
                         if (scheme != "http" && scheme != "https") {
                             throw IOException("SSRF blocked: unsupported scheme ($scheme)")
                         }
-                        val socketAddr = chain.connection()?.route()?.socketAddress?.address
                         val safe = if (socketAddr != null) {
                             SsrfGuard.isPublicAddress(socketAddr)
                         } else {
