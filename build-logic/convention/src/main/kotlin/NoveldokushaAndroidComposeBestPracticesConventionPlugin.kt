@@ -18,14 +18,14 @@ class NoveldokushaAndroidComposeBestPracticesConventionPlugin : Plugin<Project> 
             val extension = extensions.findByType<ApplicationExtension>()
                 ?: extensions.getByType<LibraryExtension>()
 
+            extensions.configure(ComposeCompilerGradlePluginExtension::class.java) {
+                reportsDestination.set(layout.buildDirectory.dir("compose_reports"))
+                metricsDestination.set(layout.buildDirectory.dir("compose_metrics"))
+            }
+
             extension.apply {
                 buildFeatures.apply {
                     compose = true
-                }
-
-                extensions.configure(ComposeCompilerGradlePluginExtension::class.java) {
-                    reportsDestination.set(layout.buildDirectory.dir("compose_reports"))
-                    metricsDestination.set(layout.buildDirectory.dir("compose_metrics"))
                 }
 
                 dependencies {
