@@ -24,8 +24,8 @@ import timber.log.Timber
 /**
  * Maps GeckoView [WebRequestError] codes to a user-readable error message.
  */
-val WebRequestError.message: String
-    get() = when (code) {
+fun WebRequestError.toReadableMessage(): String =
+    when (code) {
         WebRequestError.ERROR_UNKNOWN_HOST -> "Host not found (code=$code)"
         WebRequestError.ERROR_NET_TIMEOUT -> "Connection timed out (code=$code)"
         WebRequestError.ERROR_CONNECTION_REFUSED -> "Connection refused (code=$code)"
@@ -273,8 +273,9 @@ class GeckoBrowserState(
                     uri: String?,
                     error: WebRequestError,
                 ): GeckoResult<String>? {
-                    Timber.e("GeckoBrowserState.onLoadError: uri=%s msg=%s", uri, error.message)
-                    this@GeckoBrowserState.error = error.message
+                    val readableError = error.toReadableMessage()
+                    Timber.e("GeckoBrowserState.onLoadError: uri=%s msg=%s", uri, readableError)
+                    this@GeckoBrowserState.error = readableError
                     this@GeckoBrowserState.loading = false
                     return null
                 }

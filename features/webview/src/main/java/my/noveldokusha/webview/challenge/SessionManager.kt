@@ -17,7 +17,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import my.noveldokusha.network.GeckoCookieJar
 import my.noveldokusha.webview.GeckoCookieBridge
 import my.noveldokusha.webview.GeckoRuntimeHolder
-import my.noveldokusha.webview.message
+import my.noveldokusha.webview.toReadableMessage
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
@@ -55,7 +55,7 @@ class SessionManager @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val stateMachine = ChallengeStateMachine(
+    private val stateMachine: ChallengeStateMachine = ChallengeStateMachine(
         config = ChallengeSessionConfig(),
         dispatcher = Dispatchers.Default,
         onRequestReload = {
@@ -96,7 +96,7 @@ class SessionManager @Inject constructor(
         val target = stateMachine.snapshot.value.targetUrl
         val httpUrl = target.toHttpUrlOrNull()
         val hasClearance = httpUrl?.let { cookieJar.hasCfClearance(it) } ?: false
-        stateMachine.dispatch(ChallengeEvent.CookieUpdated(hasCfClearance))
+        stateMachine.dispatch(ChallengeEvent.CookieUpdated(hasClearance))
     }
 
     private val domProbeListener: (GeckoCookieBridge.DomProbeEvent) -> Unit = { event ->
@@ -428,14 +428,15 @@ class SessionManager @Inject constructor(
                     uri: String?,
                     error: WebRequestError,
                 ): GeckoResult<String>? {
+                    val readableError = error.toReadableMessage()
                     Timber.e(
                         "SessionManager.onLoadError: uri=%s msg=%s",
                         ChallengeHeuristics.redactUrlForLog(uri),
-                        error.message,
+                        readableError,
                     )
                     stateMachine.dispatch(
                         ChallengeEvent.LoadError(
-                            message = error.message,
+                            message = readableError,
                             isFatal = true,
                         ),
                     )
