@@ -22,9 +22,9 @@ import my.noveldokusha.coreui.AppThemeProvider
 import my.noveldokusha.core.Toasty
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.TranslationSettingsResolver
-import my.noveldokusha.network.interceptors.ChallengeUrlPolicy
-import my.noveldokusha.network.interceptors.ClearanceSnapshot
-import my.noveldokusha.network.interceptors.CloudflareBypassSignal
+import my.noveldokusha.core.cloudflare.ChallengeUrlPolicy
+import my.noveldokusha.core.cloudflare.ClearanceSnapshot
+import my.noveldokusha.core.cloudflare.CloudflareBypassSignal
 import my.noveldokusha.network.interceptors.PluginUARegistry
 import my.noveldokusha.network.interceptors.WebViewSolveProxyManager
 import my.noveldokusha.network.interceptors.resolveUserAgent
@@ -212,10 +212,8 @@ class WebViewActivity : ComponentActivity() {
                 ) {
                     super.onReceivedError(view, request, error)
                     Timber.e("Network error: code=${error?.errorCode}, desc=${error?.description}, url=${request?.url}")
-                    val isProxyError = request?.isForMainFrame == true && (
-                        error?.errorCode == ERROR_PROXY_AUTHENTICATION ||
-                            error?.description?.toString()?.contains("ERR_PROXY_CONNECTION_FAILED", ignoreCase = true) == true
-                        )
+                    val isProxyError = request?.isForMainFrame == true &&
+                        ChallengeUrlPolicy.isProxyConnectionError(error)
                     if (isProxyError && WebViewSolveProxyManager.default.isProxyActive() && !proxyFallbackRetried) {
                         proxyFallbackRetried = true
                         Timber.e("CF Proxy: WebViewActivity clearing failed proxy override and reloading directly")
@@ -409,15 +407,6 @@ class WebViewActivity : ComponentActivity() {
         finish()
     }
 
-    // Неустранимые сетевые ошибки главного фрейма: перезагрузка не поможет.
-    private companion object {
-        val FATAL_MAIN_FRAME_ERROR_CODES = setOf(
-            WebViewClient.ERROR_HOST_LOOKUP,
-            WebViewClient.ERROR_CONNECT,
-            WebViewClient.ERROR_TIMEOUT,
-        )
-    }
-
     private fun isChallengePlatformUrl(url: String?): Boolean {
         val u = url ?: return false
         return u.contains("challenge-platform", ignoreCase = true) ||
@@ -431,7 +420,7 @@ class WebViewActivity : ComponentActivity() {
     private fun abortBypassIfFatal(url: String?, isMainFrame: Boolean, errorCode: Int?) {
         if (!isBypassMode || isFinishing) return
         val fatal = isMainFrame && (
-            isChallengePlatformUrl(url) || errorCode in FATAL_MAIN_FRAME_ERROR_CODES
+            isChallengePlatformUrl(url) || errorCode in ChallengeUrlPolicy.FATAL_MAIN_FRAME_ERROR_CODES
         )
         if (!fatal) return
         val host = Uri.parse(currentTargetUrl).host ?: return

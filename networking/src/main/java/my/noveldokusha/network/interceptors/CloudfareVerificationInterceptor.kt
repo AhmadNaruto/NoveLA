@@ -14,11 +14,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.selects.select
 import my.noveldokusha.core.appPreferences.AppPreferences
+import my.noveldokusha.core.cloudflare.BypassStage
+import my.noveldokusha.core.cloudflare.ChallengeUrlPolicy
+import my.noveldokusha.core.cloudflare.ClearanceSnapshot
+import my.noveldokusha.core.cloudflare.CloudflareBypassSignal
 import my.noveldokusha.core.domain.CloudfareVerificationBypassFailedException
 import my.noveldokusha.core.domain.WebViewCookieManagerInitializationFailedException
 import okhttp3.Call
@@ -125,45 +126,6 @@ object LuaCfOptionsRegistry {
     fun clearAll() {
         options.clear()
         sourceOptions.clear()
-    }
-}
-
-object CloudflareBypassSignal {
-    val channel = Channel<Unit>(Channel.CONFLATED)
-
-    // Хосты, где WebView-обход аварийно прерван фатальной ошибкой челленджа.
-    // Интерцептор извлекает запись (remove) после мануального флоу и фейлит запрос
-    // без бесполезного finalRetry.
-    private val abortedHosts: MutableSet<String> = ConcurrentHashMap.newKeySet()
-
-    fun abort(host: String) {
-        abortedHosts.add(host)
-        channel.trySend(Unit)
-    }
-
-    fun clearAbort(host: String) {
-        abortedHosts.remove(host)
-    }
-
-    // Извлекает запись об abort: true — хост был аварийно прерван.
-    fun consumeAbort(host: String): Boolean = abortedHosts.remove(host)
-
-    private val _bypassCompleted = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val bypassCompleted: SharedFlow<String> = _bypassCompleted
-
-    fun notifyBypassCompleted(host: String) {
-        _bypassCompleted.tryEmit(host)
-    }
-
-    // Эмитится на любом терминальном исходе попытки обхода (успех, give-up, таймаут)
-    // и служит только для авто-закрытия WebViewActivity. replay=0 специально:
-    // реплей-кэш отравил бы будущую сессию обхода того же хоста устаревшей эмиссией,
-    // а Activity в мануальном флоу всегда подписана раньше терминального события.
-    private val _bypassFinished = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val bypassFinished: SharedFlow<String> = _bypassFinished
-
-    fun notifyBypassFinished(host: String) {
-        _bypassFinished.tryEmit(host)
     }
 }
 
@@ -615,8 +577,7 @@ internal class CloudFareVerificationInterceptor(
                     Timber.e("CF WebView error: code=${error?.errorCode}, desc=${error?.description}, url=${request?.url}")
                     if (request?.isForMainFrame != true) return
 
-                    val isProxyError = error?.errorCode == WebViewClient.ERROR_PROXY_AUTHENTICATION ||
-                        error?.description?.toString()?.contains("ERR_PROXY_CONNECTION_FAILED", ignoreCase = true) == true
+                    val isProxyError = ChallengeUrlPolicy.isProxyConnectionError(error)
                     if (isProxyError) {
                         if (solveSession?.proxyActive == true && !proxyFallbackTriggered) {
                             proxyFallbackTriggered = true
@@ -631,7 +592,7 @@ internal class CloudFareVerificationInterceptor(
                         return
                     }
 
-                    if (error?.errorCode in FATAL_MAIN_FRAME_ERROR_CODES) {
+                    if (error?.errorCode in ChallengeUrlPolicy.FATAL_MAIN_FRAME_ERROR_CODES) {
                         fatalMainFrameError = true
                     }
                 }
@@ -763,14 +724,6 @@ internal class CloudFareVerificationInterceptor(
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
-
-    private companion object {
-        val FATAL_MAIN_FRAME_ERROR_CODES = setOf(
-            WebViewClient.ERROR_HOST_LOOKUP,
-            WebViewClient.ERROR_CONNECT,
-            WebViewClient.ERROR_TIMEOUT,
-        )
-    }
 
     /**
      * Валидирует cf_clearance: только если прямой запрос с кукой и UA

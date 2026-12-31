@@ -31,7 +31,7 @@ import my.noveldokusha.core.utils.StateExtra_String
 import my.noveldokusha.core.utils.asMutableStateOf
 import my.noveldokusha.feature.local_database.DAOs.BookTranslationDao
 import my.noveldokusha.feature.local_database.tables.BookTranslation
-import my.noveldokusha.network.interceptors.CloudflareBypassSignal
+import my.noveldokusha.core.cloudflare.CloudflareBypassSignal
 import my.noveldokusha.scraper.domain.BookResult
 import my.noveldokusha.text_translator.domain.TranslationManager
 import timber.log.Timber
