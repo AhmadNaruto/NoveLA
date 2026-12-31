@@ -76,6 +76,7 @@ internal fun SettingsScreenBody(
     onDismissClean: () -> Unit,
     onMassAddDelayChange: (Long) -> Unit,
     onDownloadDelayChange: (Long) -> Unit,
+    onClearNetworkCache: () -> Unit = {},
     onBackupData: () -> Unit,
     onRestoreData: () -> Unit,
     onCheckForUpdatesManual: () -> Unit,
@@ -161,10 +162,12 @@ internal fun SettingsScreenBody(
             cloudflareBypassEnabled = state.cloudflareBypassEnabled,
             cloudflareChallengeTimeoutSeconds = state.cloudflareChallengeTimeoutSeconds,
             ipv4Only = state.ipv4Only,
+            dohMode = state.dohMode,
             massAddDelayMs = state.massAddDelayMs,
             onMassAddDelayChange = onMassAddDelayChange,
             downloadDelayMs = state.downloadDelayMs,
-            onDownloadDelayChange = onDownloadDelayChange
+            onDownloadDelayChange = onDownloadDelayChange,
+            onClearNetworkCache = onClearNetworkCache,
         )
         HorizontalDivider()
         SettingsBackup(

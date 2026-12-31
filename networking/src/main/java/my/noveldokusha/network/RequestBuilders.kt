@@ -42,7 +42,7 @@ fun postRequest(
     url: String,
     headers: Headers = DEFAULT_HEADERS,
     body: RequestBody = DEFAULT_BODY,
-    cache: CacheControl = DEFAULT_CACHE_CONTROL
+    cache: CacheControl = CacheControl.FORCE_NETWORK
 ) = Request.Builder()
     .url(url)
     .post(body)

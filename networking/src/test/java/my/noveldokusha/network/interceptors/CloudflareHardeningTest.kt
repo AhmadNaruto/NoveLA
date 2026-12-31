@@ -5,7 +5,9 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.sun.net.httpserver.HttpServer
 import my.noveldokusha.core.appPreferences.AppPreferences
+import my.noveldokusha.core.appPreferences.DohMode
 import my.noveldokusha.core.domain.CloudfareVerificationBypassFailedException
+import my.noveldokusha.network.DnsOverHttps
 import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -400,5 +402,18 @@ class CloudflareHardeningTest {
         } finally {
             httpServer.stop(0)
         }
+    }
+
+    @Test
+    fun `DnsOverHttps recognizes IP literals and respects DISABLED mode`() {
+        assertTrue(DnsOverHttps.isIpLiteral("127.0.0.1"))
+        assertTrue(DnsOverHttps.isIpLiteral("192.168.1.10"))
+        assertTrue(DnsOverHttps.isIpLiteral("::1"))
+        assertFalse(DnsOverHttps.isIpLiteral("example.com"))
+
+        val doh = DnsOverHttps(dohModeProvider = { DohMode.DISABLED })
+        val resolved = doh.lookup("127.0.0.1")
+        assertEquals(1, resolved.size)
+        assertEquals("127.0.0.1", resolved.first().hostAddress)
     }
 }

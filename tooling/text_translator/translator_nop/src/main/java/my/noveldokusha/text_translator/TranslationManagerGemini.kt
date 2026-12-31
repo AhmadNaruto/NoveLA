@@ -44,7 +44,7 @@ class TranslationManagerGemini(
         get() = appPreferences.TRANSLATION_BATCH_SIZE.value.coerceAtLeast(1)
 
     private val client by lazy {
-        networkClient.client.newBuilder()
+        networkClient.apiClient.newBuilder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(120, TimeUnit.SECONDS)

@@ -29,6 +29,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -306,11 +309,19 @@ class WebViewSolveProxyServer(
 
     private val activeSockets: MutableSet<Socket> = Collections.synchronizedSet(HashSet())
     private val workerCounter = AtomicInteger(1)
-    private val executor: ExecutorService = Executors.newCachedThreadPool { runnable ->
-        Thread(runnable, "cf-webview-proxy-${workerCounter.getAndIncrement()}").apply {
-            isDaemon = true
-        }
-    }
+    private val executor: ExecutorService = ThreadPoolExecutor(
+        2,
+        64,
+        30L,
+        TimeUnit.SECONDS,
+        SynchronousQueue(),
+        { runnable ->
+            Thread(runnable, "cf-webview-proxy-${workerCounter.getAndIncrement()}").apply {
+                isDaemon = true
+            }
+        },
+        ThreadPoolExecutor.AbortPolicy(),
+    )
 
     init {
         executor.execute { acceptLoop() }
@@ -348,17 +359,22 @@ class WebViewSolveProxyServer(
             }
             acceptedConnections.incrementAndGet()
             activeSockets.add(clientSocket)
-            executor.execute {
-                try {
-                    handleClient(clientSocket)
-                } catch (t: Throwable) {
-                    if (!closed.get()) {
-                        Timber.e(t, "CF Proxy: unhandled exception in handleClient")
+            try {
+                executor.execute {
+                    try {
+                        handleClient(clientSocket)
+                    } catch (t: Throwable) {
+                        if (!closed.get()) {
+                            Timber.e(t, "CF Proxy: unhandled exception in handleClient")
+                        }
+                    } finally {
+                        closeQuietly(clientSocket)
+                        activeSockets.remove(clientSocket)
                     }
-                } finally {
-                    closeQuietly(clientSocket)
-                    activeSockets.remove(clientSocket)
                 }
+            } catch (_: RejectedExecutionException) {
+                closeQuietly(clientSocket)
+                activeSockets.remove(clientSocket)
             }
         }
     }
@@ -410,21 +426,26 @@ class WebViewSolveProxyServer(
             clientOut.flush()
 
             val done = CountDownLatch(2)
-            executor.execute {
-                try {
-                    relay(clientIn, upstream.getOutputStream())
-                    try { upstream.shutdownOutput() } catch (_: Exception) {}
-                } finally {
-                    done.countDown()
+            try {
+                executor.execute {
+                    try {
+                        relay(clientIn, upstream.getOutputStream())
+                        try { upstream.shutdownOutput() } catch (_: Exception) {}
+                    } finally {
+                        done.countDown()
+                    }
                 }
-            }
-            executor.execute {
-                try {
-                    relay(upstream.getInputStream(), clientOut)
-                    try { client.shutdownOutput() } catch (_: Exception) {}
-                } finally {
-                    done.countDown()
+                executor.execute {
+                    try {
+                        relay(upstream.getInputStream(), clientOut)
+                        try { client.shutdownOutput() } catch (_: Exception) {}
+                    } finally {
+                        done.countDown()
+                    }
                 }
+            } catch (_: RejectedExecutionException) {
+                writeSimpleError(clientOut, 503, "Service Unavailable")
+                return
             }
             done.await()
         } catch (_: Exception) {

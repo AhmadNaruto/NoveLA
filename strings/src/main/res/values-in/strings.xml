@@ -369,8 +369,16 @@
     <string name="ipv4_only">Hanya IPv4</string>
     <string name="ipv4_only_description">Paksa koneksi IPv4 jika penyedia internet tidak mendukung IPv6</string>
     <string name="cloudflare_challenge_timeout">Waktu tunggu tantangan</string>
+    <string name="cloudflare_challenge_timeout_description">Batas waktu tunggu penyelesaian tantangan Cloudflare manual</string>
     <string name="timeout_seconds">Waktu tunggu (detik)</string>
     <string name="seconds_format">%d detik</string>
+    <string name="doh_mode">DNS-over-HTTPS (DoH)</string>
+    <string name="doh_mode_system_first">DNS sistem dulu (cadangan DoH)</string>
+    <string name="doh_mode_doh_first">DoH dulu (lewati DNS ISP)</string>
+    <string name="doh_mode_disabled">Nonaktif (hanya DNS sistem)</string>
+    <string name="clear_network_cache">Bersihkan cache jaringan &amp; cookie</string>
+    <string name="clear_network_cache_description">Hapus cache HTTP, cache DNS, cookie WebView, dan penyimpanan situs</string>
+    <string name="network_cache_cleared">Cache jaringan dan cookie telah dibersihkan</string>
     <string name="regex_cleanup">Pembersihan Teks Regex</string>
     <string name="regex_cleanup_manage_rules">Kelola aturan regex</string>
     <string name="regex_cleanup_manage_description">Konfigurasikan pola regex untuk membersihkan teks di bab</string>

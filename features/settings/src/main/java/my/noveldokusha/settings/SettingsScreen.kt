@@ -86,6 +86,7 @@ fun SettingsScreen(
                 onDismissClean = viewModel::dismissCleanAction,
                 onMassAddDelayChange = viewModel::onMassAddDelayChange,
                 onDownloadDelayChange = viewModel::onDownloadDelayChange,
+                onClearNetworkCache = viewModel::clearNetworkCache,
                 onBackupData = onBackupCreate(),
                 onRestoreData = onBackupRestore(),
                 onCheckForUpdatesManual = viewModel::onCheckForUpdatesManual,

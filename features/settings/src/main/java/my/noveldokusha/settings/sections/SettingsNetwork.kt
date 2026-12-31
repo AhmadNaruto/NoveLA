@@ -1,40 +1,52 @@
 package my.noveldokusha.settings.sections
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import my.noveldokusha.coreui.icons.outlined.Http
-import my.noveldokusha.coreui.icons.outlined.Security
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import my.noveldokusha.core.appPreferences.DohMode
 import my.noveldokusha.coreui.components.SlimListItem
+import my.noveldokusha.coreui.icons.outlined.Http
+import my.noveldokusha.coreui.icons.outlined.Security
 import my.noveldokusha.coreui.theme.colorAccent
 import my.noveldokusha.coreui.theme.textPadding
 import my.noveldokusha.network.interceptors.UAPresets
@@ -46,13 +58,14 @@ internal fun SettingsNetwork(
     context: Context,
     scraperUserAgent: MutableState<String>,
     cloudflareBypassEnabled: MutableState<Boolean>,
-    @Suppress("UNUSED_PARAMETER") cloudflareChallengeTimeoutSeconds: MutableState<Int>,
+    cloudflareChallengeTimeoutSeconds: MutableState<Int>,
     ipv4Only: MutableState<Boolean>,
+    dohMode: MutableState<DohMode>,
     massAddDelayMs: State<Long>,
     onMassAddDelayChange: (Long) -> Unit,
     downloadDelayMs: State<Long>,
     onDownloadDelayChange: (Long) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onCloudflareBypassChanged: (() -> Unit)? = null
+    onClearNetworkCache: () -> Unit = {},
 ) {
     Column {
         Text(
@@ -69,10 +82,13 @@ internal fun SettingsNetwork(
                 Text(text = stringResource(R.string.scraper_user_agent))
             },
             supportingContent = {
-                Text(text = if (scraperUserAgent.value.isBlank())
-                    stringResource(R.string.default_user_agent)
-                else
-                    scraperUserAgent.value.take(50) + if (scraperUserAgent.value.length > 50) "..." else "")
+                Text(
+                    text = if (scraperUserAgent.value.isBlank()) {
+                        stringResource(R.string.default_user_agent)
+                    } else {
+                        scraperUserAgent.value.take(50) + if (scraperUserAgent.value.length > 50) "..." else ""
+                    }
+                )
             },
             leadingContent = {
                 Icon(Icons.Outlined.Http, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -84,7 +100,7 @@ internal fun SettingsNetwork(
             var tempUserAgent by remember { mutableStateOf(scraperUserAgent.value) }
             val hasInvalidChars = tempUserAgent.isNotBlank() && tempUserAgent.any { it.code > 127 }
             Dialog(onDismissRequest = { showUserAgentDialog = false }) {
-                androidx.compose.material3.Card {
+                Card {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             text = stringResource(R.string.scraper_user_agent),
@@ -93,7 +109,6 @@ internal fun SettingsNetwork(
                             color = MaterialTheme.colorScheme.onSurface
                         )
 
-                        // UA Preset chips
                         val presetEntries = remember { UAPresets.allPresets().entries.toList() }
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
@@ -129,22 +144,22 @@ internal fun SettingsNetwork(
                                     Text(stringResource(R.string.leave_empty_for_default))
                                 }
                             },
-                            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = if (hasInvalidChars) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                 unfocusedBorderColor = if (hasInvalidChars) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                 cursorColor = MaterialTheme.colorScheme.onSurface
                             )
                         )
 
-                        androidx.compose.foundation.layout.Row(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 16.dp),
-                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End
+                            horizontalArrangement = Arrangement.End
                         ) {
                             TextButton(
                                 onClick = { showUserAgentDialog = false },
-                                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                                colors = ButtonDefaults.textButtonColors(
                                     contentColor = MaterialTheme.colorScheme.onSurface
                                 )
                             ) {
@@ -156,7 +171,7 @@ internal fun SettingsNetwork(
                                     showUserAgentDialog = false
                                 },
                                 enabled = !hasInvalidChars,
-                                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                                colors = ButtonDefaults.textButtonColors(
                                     contentColor = MaterialTheme.colorScheme.onSurface
                                 )
                             ) {
@@ -168,7 +183,7 @@ internal fun SettingsNetwork(
             }
         }
 
-        // Cloudflare bypass toggle
+        // Cloudflare bypass toggle (takes effect immediately)
         SlimListItem(
             headlineContent = {
                 Text(text = stringResource(R.string.cloudflare_bypass))
@@ -180,19 +195,77 @@ internal fun SettingsNetwork(
                 Icon(Icons.Outlined.Security, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             },
             trailingContent = {
-                androidx.compose.material3.Switch(
+                Switch(
                     checked = cloudflareBypassEnabled.value,
-                    onCheckedChange = {
-                        cloudflareBypassEnabled.value = it
-                        // Note: Requires app restart to take effect
-                    },
-                    colors = androidx.compose.material3.SwitchDefaults.colors(
+                    onCheckedChange = { cloudflareBypassEnabled.value = it },
+                    colors = SwitchDefaults.colors(
                         checkedThumbColor = colorAccent(),
                         checkedTrackColor = colorAccent().copy(alpha = 0.4f),
                     )
                 )
             }
         )
+
+        // Cloudflare manual challenge timeout setting
+        var showTimeoutDialog by remember { mutableStateOf(false) }
+        SlimListItem(
+            headlineContent = {
+                Text(text = stringResource(R.string.cloudflare_challenge_timeout))
+            },
+            supportingContent = {
+                Column {
+                    Text(text = stringResource(R.string.cloudflare_challenge_timeout_description))
+                    Text(
+                        text = stringResource(R.string.seconds_format, cloudflareChallengeTimeoutSeconds.value),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            leadingContent = {
+                Icon(Icons.Outlined.Security, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            },
+            onClick = { showTimeoutDialog = true }
+        )
+
+        if (showTimeoutDialog) {
+            val options = remember { listOf(30, 45, 60, 90, 120) }
+            Dialog(onDismissRequest = { showTimeoutDialog = false }) {
+                Card {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = stringResource(R.string.cloudflare_challenge_timeout),
+                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                        options.forEach { seconds ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        cloudflareChallengeTimeoutSeconds.value = seconds
+                                        showTimeoutDialog = false
+                                    }
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                RadioButton(
+                                    selected = cloudflareChallengeTimeoutSeconds.value == seconds,
+                                    onClick = {
+                                        cloudflareChallengeTimeoutSeconds.value = seconds
+                                        showTimeoutDialog = false
+                                    }
+                                )
+                                Text(
+                                    text = stringResource(R.string.seconds_format, seconds),
+                                    modifier = Modifier.padding(start = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         // IPv4 only toggle (for ISPs without working IPv6)
         SlimListItem(
@@ -206,16 +279,81 @@ internal fun SettingsNetwork(
                 Icon(Icons.Outlined.Http, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             },
             trailingContent = {
-                androidx.compose.material3.Switch(
+                Switch(
                     checked = ipv4Only.value,
                     onCheckedChange = { ipv4Only.value = it },
-                    colors = androidx.compose.material3.SwitchDefaults.colors(
+                    colors = SwitchDefaults.colors(
                         checkedThumbColor = colorAccent(),
                         checkedTrackColor = colorAccent().copy(alpha = 0.4f),
                     )
                 )
             }
         )
+
+        // DNS-over-HTTPS (DoH) mode selector
+        var showDohDialog by remember { mutableStateOf(false) }
+        val dohLabelRes = when (dohMode.value) {
+            DohMode.SYSTEM_FIRST -> R.string.doh_mode_system_first
+            DohMode.DOH_FIRST -> R.string.doh_mode_doh_first
+            DohMode.DISABLED -> R.string.doh_mode_disabled
+        }
+        SlimListItem(
+            headlineContent = {
+                Text(text = stringResource(R.string.doh_mode))
+            },
+            supportingContent = {
+                Text(text = stringResource(dohLabelRes))
+            },
+            leadingContent = {
+                Icon(Icons.Outlined.Http, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            },
+            onClick = { showDohDialog = true }
+        )
+
+        if (showDohDialog) {
+            val modes = remember {
+                listOf(
+                    DohMode.SYSTEM_FIRST to R.string.doh_mode_system_first,
+                    DohMode.DOH_FIRST to R.string.doh_mode_doh_first,
+                    DohMode.DISABLED to R.string.doh_mode_disabled,
+                )
+            }
+            Dialog(onDismissRequest = { showDohDialog = false }) {
+                Card {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = stringResource(R.string.doh_mode),
+                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                        modes.forEach { (mode, labelRes) ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        dohMode.value = mode
+                                        showDohDialog = false
+                                    }
+                                    .padding(vertical = 6.dp)
+                            ) {
+                                RadioButton(
+                                    selected = dohMode.value == mode,
+                                    onClick = {
+                                        dohMode.value = mode
+                                        showDohDialog = false
+                                    }
+                                )
+                                Text(
+                                    text = stringResource(labelRes),
+                                    modifier = Modifier.padding(start = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         // Download delay setting
         SlimListItem(
@@ -236,14 +374,14 @@ internal fun SettingsNetwork(
                 Icon(Icons.Outlined.Http, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             },
             modifier = Modifier.clickable {
-                val currentDelay = downloadDelayMs.value
-                val newDelay = when (currentDelay) {
+                val newDelay = when (downloadDelayMs.value) {
+                    0L -> 500L
                     500L -> 1000L
                     1000L -> 2000L
                     2000L -> 3000L
                     3000L -> 5000L
                     5000L -> 10000L
-                    else -> 500L
+                    else -> 0L
                 }
                 onDownloadDelayChange(newDelay)
             }
@@ -263,26 +401,38 @@ internal fun SettingsNetwork(
                 Icon(Icons.Outlined.Http, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             },
             modifier = Modifier.clickable {
-                // Cycle through common delay values: 0.5s, 1s, 2s, 3s, 5s
-                val currentDelay = massAddDelayMs.value
-                val newDelay = when (currentDelay) {
-                    500L -> 1000L
+                val newDelay = when (massAddDelayMs.value) {
+                    0L -> 1000L
                     1000L -> 2000L
                     2000L -> 3000L
                     3000L -> 5000L
-                    else -> 500L // Default to 0.5s if unknown value
+                    else -> 0L
                 }
                 onMassAddDelayChange(newDelay)
             }
         )
 
+        // Clear network cache & cookies
+        SlimListItem(
+            headlineContent = {
+                Text(text = stringResource(R.string.clear_network_cache))
+            },
+            supportingContent = {
+                Text(text = stringResource(R.string.clear_network_cache_description))
+            },
+            leadingContent = {
+                Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            },
+            onClick = onClearNetworkCache
+        )
+
         // Battery optimization setting
         val powerManager = remember { context.getSystemService(Context.POWER_SERVICE) as? PowerManager }
         val isIgnoringBatteryOptimizations = remember { mutableStateOf(false) }
-        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-        androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
-            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
                     isIgnoringBatteryOptimizations.value =
                         powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: false
                 }
@@ -290,7 +440,7 @@ internal fun SettingsNetwork(
             lifecycleOwner.lifecycle.addObserver(observer)
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
-        
+
         SlimListItem(
             headlineContent = {
                 Text(text = stringResource(R.string.battery_optimization))
@@ -315,13 +465,11 @@ internal fun SettingsNetwork(
             },
             onClick = {
                 if (isIgnoringBatteryOptimizations.value) {
-                    // Оптимизация уже отключена — открываем настройки приложения
                     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                         data = Uri.parse("package:${context.packageName}")
                     }
                     context.startActivity(intent)
                 } else {
-                    // Оптимизация включена — запрашиваем отключение
                     val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                         data = Uri.parse("package:${context.packageName}")
                     }
@@ -329,6 +477,5 @@ internal fun SettingsNetwork(
                 }
             }
         )
-
     }
 }

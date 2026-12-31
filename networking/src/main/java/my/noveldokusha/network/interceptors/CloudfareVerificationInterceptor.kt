@@ -24,6 +24,7 @@ import my.noveldokusha.core.domain.WebViewCookieManagerInitializationFailedExcep
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -53,6 +54,7 @@ private const val COOLDOWN_MS = 120_000L
 private const val TERMINAL_COOLDOWN_MS = 60_000L
 private const val AUTO_POLL_INTERVAL_MS = 500L
 private const val MANUAL_POLL_INTERVAL_MS = 1_500L
+private const val RESOLVED_DOMAIN_TTL_MS = 15 * 60_000L
 private val AUTO_TIMEOUT = 20.seconds
 private val MANUAL_TIMEOUT = 35.seconds
 
@@ -170,13 +172,14 @@ internal class CloudFareVerificationInterceptor(
     private val appPreferences: AppPreferences,
     private val connectionPool: ConnectionPool,
     private val dns: Dns = Dns.SYSTEM,
+    private val dispatcher: Dispatcher? = null,
     private val proxyManager: WebViewSolveProxyManager = WebViewSolveProxyManager.default,
     private val autoTimeoutMs: Long = AUTO_TIMEOUT.inWholeMilliseconds,
-    private val manualTimeoutMs: Long = MANUAL_TIMEOUT.inWholeMilliseconds,
+    private val manualTimeoutMs: Long? = null,
 ) : Interceptor {
 
     private val hostLocks = ConcurrentHashMap<String, ReentrantLock>()
-    private val resolvedDomains = ConcurrentHashMap<String, Boolean>()
+    private val resolvedDomains = ConcurrentHashMap<String, Long>()
     private val manualAttempts = ConcurrentHashMap<String, Int>()
     private val cooldownUntil = ConcurrentHashMap<String, Long>()
 
@@ -188,6 +191,21 @@ internal class CloudFareVerificationInterceptor(
 
     private fun isOnCooldown(host: String): Boolean =
         cooldownUntil[host]?.let { System.currentTimeMillis() < it } ?: false
+
+    private fun isDomainResolved(host: String): Boolean {
+        val resolvedAt = resolvedDomains[host] ?: return false
+        if (System.currentTimeMillis() - resolvedAt < RESOLVED_DOMAIN_TTL_MS) {
+            return true
+        }
+        resolvedDomains.remove(host, resolvedAt)
+        return false
+    }
+
+    fun clearResolvedCache() {
+        resolvedDomains.clear()
+        manualAttempts.clear()
+        cooldownUntil.clear()
+    }
 
     private val ALL_CF_MARKERS = listOf(
         "cf-challenge",
@@ -269,11 +287,12 @@ internal class CloudFareVerificationInterceptor(
             hostLock.withLock {
                 val cookieManager = CookieManager.getInstance()
                     ?: throw WebViewCookieManagerInitializationFailedException()
-                val userAgent = resolveEffectiveUserAgent(originalRequest, host, appPreferences)
+                val userAgent = resolveEffectiveUserAgent(originalRequest, host, appPreferences, appContext)
 
                 val existingCookie = cookieManager.getCookie(siteUrl) ?: ""
-                if (resolvedDomains.containsKey(host) || existingCookie.contains("cf_clearance")) {
-                    Timber.d( "CF: cf_clearance cached for $host, trying direct retry")
+                val hasClearance = ClearanceSnapshot.extractCfClearance(existingCookie).isNotEmpty()
+                if (isDomainResolved(host) || hasClearance) {
+                    Timber.d("CF: cf_clearance cached for $host, trying direct retry")
                     val retryRequest = bufferedRequest.newBuilder()
                         .header("Cookie", formatCookies(existingCookie))
                         .header("User-Agent", userAgent)
@@ -285,6 +304,7 @@ internal class CloudFareVerificationInterceptor(
                     connectionPool.evictAll()
                     val retryResponse = chain.proceed(retryRequest)
                     if (isNotCloudflare(retryResponse, peekBodySafe(retryResponse))) {
+                        if (hasClearance) resolvedDomains[host] = System.currentTimeMillis()
                         return@withLock retryResponse
                     }
                     retryResponse.close()
@@ -374,7 +394,7 @@ internal class CloudFareVerificationInterceptor(
                 val firstRetryResponse = chain.proceed(firstRetryRequest)
 
                 if (isNotCloudflare(firstRetryResponse, peekBodySafe(firstRetryResponse))) {
-                    resolvedDomains[host] = true
+                    resolvedDomains[host] = System.currentTimeMillis()
                     manualAttempts.remove(host)
                     cooldownUntil.remove(host)
                     CloudflareBypassSignal.notifyBypassCompleted(host)
@@ -403,6 +423,8 @@ internal class CloudFareVerificationInterceptor(
                 clearCookiesForDomain(siteUrl, cookieManager)
                 snapshotBeforeManual = ClearanceSnapshot.extractCfClearance(cookieManager.getCookie(siteUrl))
 
+                val effectiveManualTimeoutMs = manualTimeoutMs
+                    ?: (appPreferences.CLOUDFLARE_CHALLENGE_TIMEOUT_SECONDS.value.coerceIn(15, 180) * 1000L)
                 manualSolvedOrDismissed = runBlocking(Dispatchers.IO) {
                     resolveWithWebViewManual(
                         webViewUrl = webViewUrl,
@@ -411,6 +433,7 @@ internal class CloudFareVerificationInterceptor(
                         userAgent = userAgent,
                         oldCfClearance = snapshotBeforeManual,
                         effectiveDns = solveSession.effectiveDns,
+                        effectiveManualTimeoutMs = effectiveManualTimeoutMs,
                     )
                 }
 
@@ -453,7 +476,7 @@ internal class CloudFareVerificationInterceptor(
                 throw CloudfareVerificationBypassFailedException()
             }
 
-            resolvedDomains[host] = true
+            resolvedDomains[host] = System.currentTimeMillis()
             manualAttempts.remove(host)
             cooldownUntil.remove(host)
             CloudflareBypassSignal.notifyBypassCompleted(host)
@@ -474,7 +497,10 @@ internal class CloudFareVerificationInterceptor(
             ?.substringAfterLast('.', "")?.lowercase()
         if (skipStatic && pathExt != null && pathExt in STATIC_EXTENSIONS) return true
 
-        if (CLOUDFLARE_WHITELIST.any { host.contains(it) }) return true
+        if (CLOUDFLARE_WHITELIST.any { w ->
+                host.equals(w, ignoreCase = true) || host.endsWith(".$w", ignoreCase = true)
+            }
+        ) return true
 
         val domainOptions = LuaCfOptionsRegistry.getForHost(host)
         if (domainOptions?.whitelist == true) return true
@@ -548,9 +574,16 @@ internal class CloudFareVerificationInterceptor(
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            databaseEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
             userAgentString = userAgent
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         }
+        webView.layout(0, 0, 1080, 1920)
+        webView.onResume()
         var probeConfirmed = false
         var fatalMainFrameError = false
         var proxyFallbackTriggered = false
@@ -647,6 +680,7 @@ internal class CloudFareVerificationInterceptor(
             // destroy обязателен и при отмене корутины (withTimeoutOrNull), поэтому без
             // delay — suspend в finally не переживёт отмену. flush вызываем один раз на выходе.
             webView.stopLoading()
+            webView.onPause()
             webView.webViewClient = WebViewClient()
             webView.removeAllViews()
             cm.flush()
@@ -662,6 +696,7 @@ internal class CloudFareVerificationInterceptor(
         userAgent: String,
         oldCfClearance: String,
         effectiveDns: Dns,
+        effectiveManualTimeoutMs: Long = MANUAL_TIMEOUT.inWholeMilliseconds,
     ): Boolean {
         while (CloudflareBypassSignal.channel.tryReceive().isSuccess) {}
         webViewUrl.toHttpUrlOrNull()?.host?.let(CloudflareBypassSignal::clearAbort)
@@ -678,7 +713,7 @@ internal class CloudFareVerificationInterceptor(
             appContext.startActivity(intent)
         }
 
-        val confirmed = withTimeoutOrNull(manualTimeoutMs) {
+        val confirmed = withTimeoutOrNull(effectiveManualTimeoutMs) {
             coroutineScope {
                 val signalJob = launch { CloudflareBypassSignal.channel.receive() }
                 val cookieJob = launch {
@@ -703,7 +738,7 @@ internal class CloudFareVerificationInterceptor(
         } != null
 
         if (!confirmed) {
-            Timber.d("CF: Manual bypass timed out after ${manualTimeoutMs}ms")
+            Timber.d("CF: Manual bypass timed out after ${effectiveManualTimeoutMs}ms")
             webViewUrl.toHttpUrlOrNull()?.host
                 ?.let { CloudflareBypassSignal.notifyBypassFinished(it) }
         }
@@ -723,6 +758,8 @@ internal class CloudFareVerificationInterceptor(
     }
 
     private val probeBaseClient = OkHttpClient.Builder()
+        .apply { if (dispatcher != null) dispatcher(dispatcher) }
+        .addNetworkInterceptor(ChromeHeadersInterceptor())
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

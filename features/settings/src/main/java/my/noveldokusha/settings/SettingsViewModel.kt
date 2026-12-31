@@ -27,6 +27,9 @@ import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.tooling.application_workers.AppWorkersInteractions
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.webkit.CookieManager
+import android.webkit.WebStorage
+import my.noveldokusha.network.NetworkClient
 import java.io.File
 import my.noveldokusha.settings.BuildConfig
 import my.noveldokusha.debug.MemoryDiagnostics
@@ -44,6 +47,7 @@ internal class SettingsViewModel @Inject constructor(
     private val appRemoteRepository: AppRemoteRepository,
     private val toasty: Toasty,
     private val appWorkersInteractions: AppWorkersInteractions,
+    private val networkClient: NetworkClient,
 ) : ViewModel() {
 
     var onRestartApp: (() -> Unit)? = null
@@ -52,8 +56,6 @@ internal class SettingsViewModel @Inject constructor(
     var isCleaningImages = mutableStateOf(false)
     var isCleaningNovelCache = mutableStateOf(false)
     var isCleaningLogs = mutableStateOf(false)
-
-    private val cloudflareBypassEnabled by appPreferences.CLOUDFLARE_BYPASS_ENABLED.state(viewModelScope)
 
     private val appThemePref = appPreferences.APP_THEME.state(viewModelScope)
     private val darkModePref = appPreferences.THEME_DARK_MODE.state(viewModelScope)
@@ -103,6 +105,7 @@ internal class SettingsViewModel @Inject constructor(
         cloudflareBypassEnabled = appPreferences.CLOUDFLARE_BYPASS_ENABLED.state(viewModelScope),
         cloudflareChallengeTimeoutSeconds = appPreferences.CLOUDFLARE_CHALLENGE_TIMEOUT_SECONDS.state(viewModelScope),
         ipv4Only = appPreferences.NETWORK_IPV4_ONLY.state(viewModelScope),
+        dohMode = appPreferences.NETWORK_DOH_MODE.state(viewModelScope),
         openAiBaseUrl          = appPreferences.TRANSLATION_OPENAI_BASE_URL.state(viewModelScope),
         openAiApiKeys          = appPreferences.TRANSLATION_OPENAI_API_KEYS.state(viewModelScope),
         openAiModel            = appPreferences.TRANSLATION_OPENAI_MODEL.state(viewModelScope),
@@ -142,18 +145,23 @@ internal class SettingsViewModel @Inject constructor(
                 updateImagesFolderSize()
             }
         }
+    }
 
-        // Show notification when Cloudflare bypass setting changes
-        viewModelScope.launch {
-            var previousValue = cloudflareBypassEnabled
-            appPreferences.CLOUDFLARE_BYPASS_ENABLED.flow().collect { newValue ->
-                if (newValue != previousValue) {
-                    toasty.show(R.string.cloudflare_bypass_restart_required)
-                    previousValue = newValue
+    fun clearNetworkCache() = appScope.launch(Dispatchers.IO) {
+        runCatching {
+            networkClient.clearNetworkCache()
+            context.getSharedPreferences("lua_localStorage", Context.MODE_PRIVATE).edit().clear().apply()
+            withContext(Dispatchers.Main) {
+                runCatching {
+                    WebStorage.getInstance().deleteAllData()
+                    val cm = CookieManager.getInstance()
+                    cm.removeAllCookies { cm.flush() }
                 }
+                toasty.show(R.string.network_cache_cleared)
             }
+        }.onFailure {
+            Timber.e(it, "Failed to clear network cache")
         }
-
     }
 
     fun requestCleanDatabase() {
