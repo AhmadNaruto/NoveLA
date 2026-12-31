@@ -33,7 +33,6 @@ import my.noveldokusha.data.EnqueueResult
 import my.noveldokusha.data.DownloaderRepository
 import my.noveldokusha.strings.R
 import my.noveldokusha.core.AppCoroutineScope
-import my.noveldokusha.core.AppFileResolver
 import my.noveldokusha.core.Toasty
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.TranslationSettingsResolver
@@ -45,8 +44,6 @@ import my.noveldokusha.core.utils.toState
 import my.noveldokusha.feature.local_database.ChapterWithContext
 import my.noveldokusha.feature.local_database.DAOs.BookTranslationDao
 import my.noveldokusha.feature.local_database.DAOs.BookTitleTranslation
-import my.noveldokusha.feature.local_database.DAOs.ChapterBodyDao
-import my.noveldokusha.feature.local_database.DAOs.ChapterDao
 import my.noveldokusha.feature.local_database.DAOs.ChapterTranslationDao
 import my.noveldokusha.feature.local_database.DAOs.LibraryDao
 import my.noveldokusha.feature.local_database.DAOs.ReadingHistoryDao
@@ -76,13 +73,10 @@ internal class ChaptersViewModel @Inject constructor(
     scraper: Scraper,
     private val toasty: Toasty,
     private val appPreferences: AppPreferences,
-    private val appFileResolver: AppFileResolver,
     private val downloaderRepository: DownloaderRepository,
     val downloadManager: DownloadManager,
     private val chaptersRepository: ChaptersRepository,
     private val libraryDao: LibraryDao,
-    private val chapterDao: ChapterDao,
-    private val chapterBodyDao: ChapterBodyDao,
     private val chapterTranslationDao: ChapterTranslationDao,
     private val bookTranslationDao: BookTranslationDao,
     private val translationSettingsResolver: TranslationSettingsResolver,

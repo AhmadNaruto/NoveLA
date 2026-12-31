@@ -35,7 +35,6 @@ import my.noveldokusha.core.appPreferences.ExtensionInfoCached
 import my.noveldokusha.network.NetworkClient
 import my.noveldokusha.scraper.LuaSourceLoader
 import my.noveldokusha.scraper.LuaSourceProvider
-import my.noveldokusha.data.ScraperRepository
 import timber.log.Timber
 import my.noveldokusha.core.getLanguageDisplayName
 import my.noveldokusha.text_translator.domain.TranslationManager
@@ -47,7 +46,6 @@ class ExtensionsManagerViewModel @Inject constructor(
     private val extensionManager: ExtensionManager,
     private val httpClient: NetworkClient,
     private val appPreferences: AppPreferences,
-    private val scraperRepository: ScraperRepository,
     private val luaSourceLoader: LuaSourceLoader,          // ← для скачивания .lua
     private val luaSourceProvider: LuaSourceProvider,
     private val translationManager: TranslationManager,
