@@ -366,6 +366,8 @@
     <string name="cloudflare_bypass">Bypass Cloudflare</string>
     <string name="cloudflare_bypass_description">Aktifkan bypass tantangan Cloudflare otomatis</string>
     <string name="cloudflare_bypass_restart_required">Pengaturan bypass Cloudflare akan diterapkan setelah aplikasi dimulai ulang</string>
+    <string name="ipv4_only">Hanya IPv4</string>
+    <string name="ipv4_only_description">Paksa koneksi IPv4 jika penyedia internet tidak mendukung IPv6</string>
     <string name="cloudflare_challenge_timeout">Waktu tunggu tantangan</string>
     <string name="timeout_seconds">Waktu tunggu (detik)</string>
     <string name="seconds_format">%d detik</string>

@@ -446,6 +446,8 @@
     <string name="cloudflare_bypass">Cloudflare bypass</string>
     <string name="cloudflare_bypass_description">Enable automatic Cloudflare challenge bypass</string>
     <string name="cloudflare_bypass_restart_required">Cloudflare bypass setting will be applied after app restart</string>
+    <string name="ipv4_only">IPv4 only</string>
+    <string name="ipv4_only_description">Force IPv4 connections when your internet provider does not support IPv6</string>
     <string name="cloudflare_challenge_timeout">Challenge timeout</string>
     <string name="timeout_seconds">Timeout (seconds)</string>
     <string name="seconds_format">%d seconds</string>

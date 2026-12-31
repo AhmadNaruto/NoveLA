@@ -47,6 +47,7 @@ internal fun SettingsNetwork(
     scraperUserAgent: MutableState<String>,
     cloudflareBypassEnabled: MutableState<Boolean>,
     @Suppress("UNUSED_PARAMETER") cloudflareChallengeTimeoutSeconds: MutableState<Int>,
+    ipv4Only: MutableState<Boolean>,
     massAddDelayMs: State<Long>,
     onMassAddDelayChange: (Long) -> Unit,
     downloadDelayMs: State<Long>,
@@ -185,6 +186,29 @@ internal fun SettingsNetwork(
                         cloudflareBypassEnabled.value = it
                         // Note: Requires app restart to take effect
                     },
+                    colors = androidx.compose.material3.SwitchDefaults.colors(
+                        checkedThumbColor = colorAccent(),
+                        checkedTrackColor = colorAccent().copy(alpha = 0.4f),
+                    )
+                )
+            }
+        )
+
+        // IPv4 only toggle (for ISPs without working IPv6)
+        SlimListItem(
+            headlineContent = {
+                Text(text = stringResource(R.string.ipv4_only))
+            },
+            supportingContent = {
+                Text(text = stringResource(R.string.ipv4_only_description))
+            },
+            leadingContent = {
+                Icon(Icons.Outlined.Http, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            },
+            trailingContent = {
+                androidx.compose.material3.Switch(
+                    checked = ipv4Only.value,
+                    onCheckedChange = { ipv4Only.value = it },
                     colors = androidx.compose.material3.SwitchDefaults.colors(
                         checkedThumbColor = colorAccent(),
                         checkedTrackColor = colorAccent().copy(alpha = 0.4f),

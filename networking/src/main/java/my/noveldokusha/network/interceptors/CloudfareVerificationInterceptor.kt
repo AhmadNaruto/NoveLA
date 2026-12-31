@@ -337,7 +337,13 @@ internal class CloudFareVerificationInterceptor(
         }
 
         val targetPort = originalRequest.url.port
-        proxyManager.acquire(targetHost = host, dns = dns, port = targetPort).use { solveSession ->
+        val preferredFamily = if (appPreferences.NETWORK_IPV4_ONLY.value) AddressFamily.IPV4_ONLY else null
+        proxyManager.acquire(
+            targetHost = host,
+            dns = dns,
+            port = targetPort,
+            preferredFamily = preferredFamily,
+        ).use { solveSession ->
             // Level 1: headless WebView offscreen solve with explicit ~20s timeout
             Timber.d(
                 "CF: stage=${BypassStage.HEADLESS} for $host (proxyActive=${solveSession.proxyActive}, family=${solveSession.pinnedFamily})"

@@ -84,6 +84,16 @@ class CloudflareHardeningTest {
 
         // Third-party host that only has IPv4 must still resolve even when another domain used IPv6.
         assertEquals(listOf(v4OnlySub), dns.lookup("cdn.other"))
+
+        // Explicit IPv4-only preference overrides even a previously recorded IPv6 family.
+        appPreferences.NETWORK_IPV4_ONLY.value = true
+        val prefDns = FamilyAwareDns(
+            delegate = fakeDns,
+            ipv4OnlyProvider = { appPreferences.NETWORK_IPV4_ONLY.value },
+        )
+        assertEquals(listOf(v4), prefDns.lookup("dual.example"))
+        appPreferences.NETWORK_IPV4_ONLY.value = false
+        assertEquals(listOf(v6), prefDns.lookup("dual.example"))
     }
 
     @Test

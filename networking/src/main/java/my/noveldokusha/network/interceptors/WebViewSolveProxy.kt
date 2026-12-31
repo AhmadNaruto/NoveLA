@@ -166,9 +166,14 @@ class FamilyAwareDns(
     private val delegate: Dns,
     private val fixedFamily: AddressFamily? = null,
     private val tracker: HostAddressFamilyTracker = HostAddressFamilyTracker,
+    private val ipv4OnlyProvider: () -> Boolean = { false },
 ) : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
-        val family = fixedFamily ?: tracker.getFamily(hostname)
+        val family = when {
+            ipv4OnlyProvider() -> AddressFamily.IPV4_ONLY
+            fixedFamily != null -> fixedFamily
+            else -> tracker.getFamily(hostname)
+        }
         return tracker.selectAddresses(delegate, hostname, family)
     }
 }

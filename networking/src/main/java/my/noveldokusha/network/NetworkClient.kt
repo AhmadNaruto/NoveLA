@@ -97,13 +97,14 @@ class ScraperNetworkClient @Inject constructor(
     // падают массово с DNS-ошибкой, а резолвятся системным резолвером.
     private val dnsOverHttps = DnsOverHttps()
     private val fallbackDns = FamilyAwareDns(
-        Dns { hostname ->
+        delegate = Dns { hostname ->
             try {
                 dnsOverHttps.lookup(hostname)
             } catch (e: Exception) {
                 Dns.SYSTEM.lookup(hostname)
             }
-        }
+        },
+        ipv4OnlyProvider = { appPreferences.NETWORK_IPV4_ONLY.value },
     )
 
     // Единый OkHttp-клиент для ВСЕГО (скрапер, переводчики, картинки).
