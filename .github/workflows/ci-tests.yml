@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'feat/**'
+      - 'merge/**'
   workflow_dispatch:
 
 permissions:
@@ -15,7 +16,7 @@ concurrency:
 
 jobs:
   unit-tests:
-    name: WebView & Networking Unit Tests
+    name: WebView, Networking & DB Unit Tests
     runs-on: ubuntu-latest
     steps:
       - name: Clone repo
@@ -31,4 +32,4 @@ jobs:
         uses: gradle/actions/setup-gradle@v6.3.0
 
       - name: Run unit tests & androidTest compilation
-        run: ./gradlew :features:webview:testDebugUnitTest :features:webview:compileDebugAndroidTestKotlin :networking:testDebugUnitTest --stacktrace
+        run: ./gradlew :features:webview:testDebugUnitTest :features:webview:compileDebugAndroidTestKotlin :networking:testDebugUnitTest :tooling:local_database:testDebugUnitTest --stacktrace
