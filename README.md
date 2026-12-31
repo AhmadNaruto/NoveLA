@@ -23,7 +23,7 @@ Free and open source web novel reader for Android.
 
 <br/>
 
-<img src="preview_v2.png" alt="NoveLA preview" width="100%"/>
+<img src="screenshots/preview_v2.png" alt="NoveLA preview" width="100%"/>
 
 </div>
 
