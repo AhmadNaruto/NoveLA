@@ -3,23 +3,37 @@ package my.noveldokusha.webview
 import android.content.Context
 import android.content.Intent
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import my.noveldokusha.network.BrowserChallengeHandler
+import my.noveldokusha.network.GeckoFetchResponse
 import my.noveldokusha.webview.challenge.ChallengeHeuristics
 import my.noveldokusha.webview.challenge.HeadlessChallengeActivity
 import my.noveldokusha.webview.challenge.SessionManager
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoWebExecutor
+import org.mozilla.geckoview.WebRequest
+import org.mozilla.geckoview.WebResponse
 import timber.log.Timber
+import java.nio.ByteBuffer
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
 
 /**
- * Bridges `:networking`'s [BrowserChallengeHandler] to [SessionManager] and [HeadlessChallengeActivity].
+ * Bridges `:networking`'s [BrowserChallengeHandler] to [SessionManager],
+ * [HeadlessChallengeActivity], and [GeckoWebExecutor].
  */
 @Singleton
 class GeckoBrowserChallengeHandler @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val sessionManager: SessionManager,
 ) : BrowserChallengeHandler {
+
+    @Volatile
+    private var webExecutor: GeckoWebExecutor? = null
 
     /**
      * WAJIB sama persis dengan User-Agent GeckoView (`GeckoSession.getDefaultUserAgent()`).
@@ -67,5 +81,76 @@ class GeckoBrowserChallengeHandler @Inject constructor(
 
     override fun clearHostStorage(url: String) {
         sessionManager.clearHostCookiesExplicitly(url)
+    }
+
+    override suspend fun fetchViaGecko(
+        url: String,
+        method: String,
+        headers: Map<String, String>,
+        body: ByteArray?,
+        followRedirects: Boolean,
+        timeoutMs: Long,
+    ): GeckoFetchResponse? {
+        if (!ChallengeHeuristics.isAllowedWebUrl(url)) {
+            Timber.w("GeckoBrowserChallengeHandler.fetchViaGecko: invalid URL %s", ChallengeHeuristics.redactUrlForLog(url))
+            return null
+        }
+
+        val executor = webExecutor ?: withContext(Dispatchers.Main) {
+            webExecutor ?: GeckoWebExecutor(GeckoRuntimeHolder.get(appContext)).also {
+                webExecutor = it
+            }
+        }
+
+        val reqBuilder = WebRequest.Builder(url)
+            .method(method)
+            .cacheMode(WebRequest.CACHE_MODE_NO_STORE)
+
+        headers.forEach { (key, value) ->
+            reqBuilder.addHeader(key, value)
+        }
+
+        if (body != null && body.isNotEmpty()) {
+            val directBuffer = ByteBuffer.allocateDirect(body.size)
+            directBuffer.put(body)
+            directBuffer.flip()
+            reqBuilder.body(directBuffer)
+        }
+
+        val flags = if (followRedirects) {
+            GeckoWebExecutor.FETCH_FLAGS_NONE
+        } else {
+            GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS
+        }
+
+        val webResponse: WebResponse = withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine<WebResponse?> { cont ->
+                executor.fetch(reqBuilder.build(), flags).accept(
+                    { response ->
+                        if (cont.isActive) cont.resume(response)
+                    },
+                    { error ->
+                        Timber.w(error, "GeckoBrowserChallengeHandler.fetchViaGecko failed uri=%s", ChallengeHeuristics.redactUrlForLog(url))
+                        if (cont.isActive) cont.resume(null)
+                    },
+                )
+            }
+        } ?: return null
+
+        val responseBytes = withContext(Dispatchers.IO) {
+            try {
+                webResponse.body?.use { it.readBytes() } ?: ByteArray(0)
+            } catch (e: Exception) {
+                Timber.w(e, "GeckoBrowserChallengeHandler.fetchViaGecko body read failed uri=%s", ChallengeHeuristics.redactUrlForLog(url))
+                ByteArray(0)
+            }
+        }
+
+        return GeckoFetchResponse(
+            statusCode = webResponse.statusCode,
+            uri = webResponse.uri,
+            headers = webResponse.headers,
+            body = responseBytes,
+        )
     }
 }

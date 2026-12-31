@@ -152,7 +152,7 @@ class HeadlessChallengeActivity : ComponentActivity() {
         resultEmitted = true
         val host = targetUrl.toHttpUrlOrNull()?.host.orEmpty()
         if (host.isNotEmpty()) {
-            CloudflareBypassSignal.notifyBypassCompleted(host)
+            CloudflareBypassSignal.markHostVerifiedInBrowser(host)
             CloudflareBypassSignal.notifyBypassFinished(host)
         }
         CloudflareBypassSignal.channel.trySend(Unit)

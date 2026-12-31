@@ -15,19 +15,27 @@ import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.domain.CloudfareVerificationBypassFailedException
 import my.noveldokusha.network.BrowserChallengeHandler
 import my.noveldokusha.network.GeckoCookieJar
+import my.noveldokusha.network.GeckoFetchResponse
+import my.noveldokusha.network.LuaSsrfTag
+import my.noveldokusha.network.SsrfGuard
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
+import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import okio.BufferedSink
 import timber.log.Timber
 import java.io.IOException
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -135,6 +143,23 @@ object CloudflareBypassSignal {
     fun notifyBypassFinished(host: String) {
         _bypassFinished.tryEmit(host)
     }
+
+    private val resetCooldownHosts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    fun markHostVerifiedInBrowser(host: String) {
+        if (host.isBlank()) return
+        val normalized = host.removePrefix("www.")
+        resetCooldownHosts.add(host)
+        resetCooldownHosts.add(normalized)
+        notifyBypassCompleted(host)
+    }
+
+    fun consumeCooldownReset(host: String): Boolean {
+        val normalized = host.removePrefix("www.")
+        val removedExact = resetCooldownHosts.remove(host)
+        val removedNorm = resetCooldownHosts.remove(normalized)
+        return removedExact || removedNorm
+    }
 }
 
 internal class CloudFareVerificationInterceptor(
@@ -146,12 +171,27 @@ internal class CloudFareVerificationInterceptor(
 
     private val hostLocks = ConcurrentHashMap<String, ReentrantLock>()
     private val resolvedDomains = ConcurrentHashMap<String, Boolean>()
+    private val geckoTransportHosts: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val manualAttempts = ConcurrentHashMap<String, Int>()
     private val cooldownUntil = ConcurrentHashMap<String, Long>()
     private val manualBypassLock = ReentrantLock()
 
     private fun isOnCooldown(host: String): Boolean =
         cooldownUntil[host]?.let { System.currentTimeMillis() < it } ?: false
+
+    private fun isGeckoTransportHost(host: String): Boolean =
+        host in geckoTransportHosts || host.removePrefix("www.") in geckoTransportHosts
+
+    private fun markGeckoTransportHost(host: String) {
+        if (host.isBlank()) return
+        geckoTransportHosts.add(host)
+        geckoTransportHosts.add(host.removePrefix("www."))
+    }
+
+    private fun clearGeckoTransportHost(host: String) {
+        geckoTransportHosts.remove(host)
+        geckoTransportHosts.remove(host.removePrefix("www."))
+    }
 
     private val ALL_CF_MARKERS = listOf(
         "cf-challenge",
@@ -186,10 +226,12 @@ internal class CloudFareVerificationInterceptor(
             return chain.proceed(originalRequest)
         }
 
+        var bufferedBodyBytes: ByteArray? = null
         val bufferedRequest = if (originalRequest.body != null) {
             val buffer = Buffer()
             originalRequest.body!!.writeTo(buffer)
             val bodyBytes = buffer.readByteArray()
+            bufferedBodyBytes = bodyBytes
             val replayableBody = object : RequestBody() {
                 override fun contentType() = originalRequest.body!!.contentType()
                 override fun contentLength() = bodyBytes.size.toLong()
@@ -200,6 +242,31 @@ internal class CloudFareVerificationInterceptor(
                 .build()
         } else {
             originalRequest
+        }
+
+        val siteHttpUrl = bufferedRequest.url
+        val siteUrl = siteHttpUrl.toString()
+        val host = siteHttpUrl.host
+
+        if (CloudflareBypassSignal.consumeCooldownReset(host)) {
+            cooldownUntil.remove(host)
+            manualAttempts.remove(host)
+            resolvedDomains[host] = true
+            Timber.d("CF: Cooldown reset after browser verification for $host")
+        }
+
+        // Fast-path for hosts whose cf_clearance is TLS/H2-bound to GeckoView's NSS stack.
+        if (!isStaticRequest(bufferedRequest) &&
+            isGeckoTransportHost(host) &&
+            cookieJar.hasCfClearance(siteHttpUrl)
+        ) {
+            val geckoResponse = tryFetchViaGecko(bufferedRequest, bufferedBodyBytes)
+            if (geckoResponse != null) {
+                if (isNotCloudflare(geckoResponse, peekBodySafe(geckoResponse))) {
+                    return geckoResponse
+                }
+                geckoResponse.close()
+            }
         }
 
         val response = chain.proceed(bufferedRequest)
@@ -217,36 +284,58 @@ internal class CloudFareVerificationInterceptor(
 
         response.close()
 
-        val siteHttpUrl = bufferedRequest.url
-        val siteUrl = siteHttpUrl.toString()
-        val host = siteHttpUrl.host
-
         val hostLock = hostLocks.getOrPut(host) { ReentrantLock() }
         return try {
             hostLock.withLock {
-                // PENTING: cf_clearance terikat ke User-Agent + IP address saat challenge
-                // diselesaikan di GeckoView. OkHttp WAJIB menggunakan GeckoSession.getDefaultUserAgent().
+                // Re-check browser cooldown reset inside lock.
+                if (CloudflareBypassSignal.consumeCooldownReset(host)) {
+                    cooldownUntil.remove(host)
+                    manualAttempts.remove(host)
+                    resolvedDomains[host] = true
+                }
+
+                // PENTING: cf_clearance terikat ke User-Agent + IP address (+ TLS/H2 fingerprint)
+                // saat challenge diselesaikan di GeckoView.
                 val userAgent = browserChallengeHandler.defaultUserAgent()
 
                 val existingCookieHeader = cookieJar.formatCookieHeader(siteHttpUrl)
                 if (resolvedDomains.containsKey(host) || existingCookieHeader.contains("cf_clearance")) {
-                    Timber.d("CF: cf_clearance cached for $host, trying direct retry")
-                    val retryRequest = bufferedRequest.newBuilder()
-                        .header("Cookie", existingCookieHeader)
-                        .header("User-Agent", userAgent)
-                        .header("Cache-Control", "no-store")
-                        .build()
-                    connectionPool.evictAll()
-                    val retryResponse = chain.proceed(retryRequest)
-                    if (isNotCloudflare(retryResponse, peekBodySafe(retryResponse))) {
-                        return@withLock retryResponse
+                    if (!isGeckoTransportHost(host)) {
+                        Timber.d("CF: cf_clearance cached for $host, trying direct OkHttp retry")
+                        val retryRequest = bufferedRequest.newBuilder()
+                            .header("Cookie", existingCookieHeader)
+                            .header("User-Agent", userAgent)
+                            .header("Cache-Control", "no-store")
+                            .build()
+                        connectionPool.evictAll()
+                        val retryResponse = chain.proceed(retryRequest)
+                        if (isNotCloudflare(retryResponse, peekBodySafe(retryResponse))) {
+                            return@withLock retryResponse
+                        }
+                        retryResponse.close()
                     }
-                    retryResponse.close()
+
+                    // OkHttp may be rejected due to TLS/HTTP2 fingerprint mismatch even with a valid
+                    // GeckoView cf_clearance. Try GeckoWebExecutor before clearing any cookies!
+                    val geckoRetry = tryFetchViaGecko(bufferedRequest, bufferedBodyBytes)
+                    if (geckoRetry != null) {
+                        if (isNotCloudflare(geckoRetry, peekBodySafe(geckoRetry))) {
+                            Timber.d("CF: GeckoWebExecutor succeeded for $host (switching host to Gecko transport)")
+                            markGeckoTransportHost(host)
+                            resolvedDomains[host] = true
+                            manualAttempts.remove(host)
+                            cooldownUntil.remove(host)
+                            return@withLock geckoRetry
+                        }
+                        geckoRetry.close()
+                    }
+
                     resolvedDomains.remove(host)
+                    clearGeckoTransportHost(host)
                     browserChallengeHandler.clearHostStorage(siteUrl)
                 }
 
-                proceedWithBypass(chain, bufferedRequest, siteUrl, host, userAgent)
+                proceedWithBypass(chain, bufferedRequest, bufferedBodyBytes, siteUrl, host, userAgent)
             }
         } catch (e: Exception) {
             val isCanceled = e is IOException && e.message?.contains("Canceled", ignoreCase = true) == true
@@ -264,6 +353,7 @@ internal class CloudFareVerificationInterceptor(
     private fun proceedWithBypass(
         chain: Interceptor.Chain,
         originalRequest: Request,
+        bufferedBodyBytes: ByteArray?,
         siteUrl: String,
         host: String,
         userAgent: String
@@ -294,26 +384,42 @@ internal class CloudFareVerificationInterceptor(
         }
 
         if (autoConfirmed) {
-            val firstCookies = cookieJar.formatCookieHeader(siteHttpUrl)
-            val firstRetryRequest = originalRequest.newBuilder()
-                .header("Cookie", firstCookies)
-                .header("User-Agent", userAgent)
-                .header("Cache-Control", "no-store")
-                .build()
+            if (!isGeckoTransportHost(host)) {
+                val firstCookies = cookieJar.formatCookieHeader(siteHttpUrl)
+                val firstRetryRequest = originalRequest.newBuilder()
+                    .header("Cookie", firstCookies)
+                    .header("User-Agent", userAgent)
+                    .header("Cache-Control", "no-store")
+                    .build()
 
-            connectionPool.evictAll()
-            val firstRetryResponse = chain.proceed(firstRetryRequest)
+                connectionPool.evictAll()
+                val firstRetryResponse = chain.proceed(firstRetryRequest)
 
-            if (isNotCloudflare(firstRetryResponse, peekBodySafe(firstRetryResponse))) {
-                resolvedDomains[host] = true
-                manualAttempts.remove(host)
-                cooldownUntil.remove(host)
-                CloudflareBypassSignal.notifyBypassCompleted(host)
-                CloudflareBypassSignal.notifyBypassFinished(host)
-                return firstRetryResponse
+                if (isNotCloudflare(firstRetryResponse, peekBodySafe(firstRetryResponse))) {
+                    resolvedDomains[host] = true
+                    manualAttempts.remove(host)
+                    cooldownUntil.remove(host)
+                    CloudflareBypassSignal.notifyBypassCompleted(host)
+                    CloudflareBypassSignal.notifyBypassFinished(host)
+                    return firstRetryResponse
+                }
+
+                firstRetryResponse.close()
             }
 
-            firstRetryResponse.close()
+            val geckoAutoResponse = tryFetchViaGecko(originalRequest, bufferedBodyBytes)
+            if (geckoAutoResponse != null) {
+                if (isNotCloudflare(geckoAutoResponse, peekBodySafe(geckoAutoResponse))) {
+                    markGeckoTransportHost(host)
+                    resolvedDomains[host] = true
+                    manualAttempts.remove(host)
+                    cooldownUntil.remove(host)
+                    CloudflareBypassSignal.notifyBypassCompleted(host)
+                    CloudflareBypassSignal.notifyBypassFinished(host)
+                    return geckoAutoResponse
+                }
+                geckoAutoResponse.close()
+            }
         }
 
         val attempts = manualAttempts.getOrDefault(host, 0)
@@ -328,7 +434,11 @@ internal class CloudFareVerificationInterceptor(
         Timber.d("CF: Step 2 - manual attempt ${attempts + 1}/$MAX_MANUAL_ATTEMPTS for $host, browserUrl=$browserUrl")
 
         manualBypassLock.withLock {
-            browserChallengeHandler.clearHostStorage(siteUrl)
+            // Only clear host storage on subsequent manual retries so existing session/login
+            // cookies are preserved on the first manual attempt.
+            if (attempts > 0) {
+                browserChallengeHandler.clearHostStorage(siteUrl)
+            }
 
             runBlocking {
                 resolveWithGeckoManual(browserUrl, siteUrl, userAgent)
@@ -344,40 +454,80 @@ internal class CloudFareVerificationInterceptor(
         val finalCookies = cookieJar.formatCookieHeader(siteHttpUrl)
         Timber.d("CF: post-manual ${cookieJar.verifyCookies(siteHttpUrl)}")
 
-        val finalRetryRequest = originalRequest.newBuilder()
-            .header("Cookie", finalCookies)
-            .header("User-Agent", userAgent)
-            .header("Cache-Control", "no-store")
-            .build()
+        if (!isGeckoTransportHost(host)) {
+            val finalRetryRequest = originalRequest.newBuilder()
+                .header("Cookie", finalCookies)
+                .header("User-Agent", userAgent)
+                .header("Cache-Control", "no-store")
+                .build()
 
-        connectionPool.evictAll()
-        val finalResponse = chain.proceed(finalRetryRequest)
+            connectionPool.evictAll()
+            val finalResponse = chain.proceed(finalRetryRequest)
 
-        if (!isNotCloudflare(finalResponse, peekBodySafe(finalResponse))) {
-            finalResponse.close()
-            if (finalCookies.contains("cf_clearance")) {
-                cooldownUntil[host] = System.currentTimeMillis() + COOLDOWN_MS
-                Timber.d("CF: $host cooldown ${COOLDOWN_MS / 1000}s (cookie present but retry still challenged)")
+            if (isNotCloudflare(finalResponse, peekBodySafe(finalResponse))) {
+                resolvedDomains[host] = true
+                manualAttempts.remove(host)
+                cooldownUntil.remove(host)
+                CloudflareBypassSignal.notifyBypassCompleted(host)
+                CloudflareBypassSignal.notifyBypassFinished(host)
+                return finalResponse
             }
-            CloudflareBypassSignal.notifyBypassFinished(host)
-            throw CloudfareVerificationBypassFailedException()
+            finalResponse.close()
         }
 
-        resolvedDomains[host] = true
-        manualAttempts.remove(host)
-        cooldownUntil.remove(host)
-        CloudflareBypassSignal.notifyBypassCompleted(host)
+        // Fallback to GeckoWebExecutor so sites enforcing NSS TLS/H2 fingerprint matching
+        // against cf_clearance still succeed in Reader.
+        val geckoManualResponse = tryFetchViaGecko(originalRequest, bufferedBodyBytes)
+        if (geckoManualResponse != null) {
+            if (isNotCloudflare(geckoManualResponse, peekBodySafe(geckoManualResponse))) {
+                markGeckoTransportHost(host)
+                resolvedDomains[host] = true
+                manualAttempts.remove(host)
+                cooldownUntil.remove(host)
+                CloudflareBypassSignal.notifyBypassCompleted(host)
+                CloudflareBypassSignal.notifyBypassFinished(host)
+                return geckoManualResponse
+            }
+            geckoManualResponse.close()
+        }
+
+        if (finalCookies.contains("cf_clearance")) {
+            cooldownUntil[host] = System.currentTimeMillis() + COOLDOWN_MS
+            Timber.d("CF: $host cooldown ${COOLDOWN_MS / 1000}s (cookie present but retry still challenged)")
+        }
         CloudflareBypassSignal.notifyBypassFinished(host)
-        return finalResponse
+        throw CloudfareVerificationBypassFailedException()
     }
 
     private val STATIC_EXTENSIONS = setOf("js", "css", "png", "jpg", "svg", "woff", "woff2", "ttf", "ico", "webp", "json", "txt", "lua")
 
-    private fun isNotCloudflare(response: Response, body: String, skipStatic: Boolean = true): Boolean {
-        val host = response.request.url.host
-
-        val pathExt = response.request.url.pathSegments.lastOrNull()
+    private fun isStaticRequest(request: Request): Boolean {
+        val pathExt = request.url.pathSegments.lastOrNull()
             ?.substringAfterLast('.', "")?.lowercase()
+        return pathExt != null && pathExt in STATIC_EXTENSIONS
+    }
+
+    private fun isNotCloudflare(response: Response, body: String, skipStatic: Boolean = true): Boolean {
+        return isNotCloudflareParts(
+            host = response.request.url.host,
+            pathExt = response.request.url.pathSegments.lastOrNull()?.substringAfterLast('.', "")?.lowercase(),
+            code = response.code,
+            cfMitigated = response.header("cf-mitigated"),
+            serverHeader = response.header("Server"),
+            body = body,
+            skipStatic = skipStatic,
+        )
+    }
+
+    private fun isNotCloudflareParts(
+        host: String,
+        pathExt: String?,
+        code: Int,
+        cfMitigated: String?,
+        serverHeader: String?,
+        body: String,
+        skipStatic: Boolean = true,
+    ): Boolean {
         if (skipStatic && pathExt != null && pathExt in STATIC_EXTENSIONS) return true
 
         if (CLOUDFLARE_WHITELIST.any { host.contains(it) }) return true
@@ -385,24 +535,24 @@ internal class CloudFareVerificationInterceptor(
         val domainOptions = LuaCfOptionsRegistry.getForHost(host)
         if (domainOptions?.whitelist == true) return true
 
-        if (response.header("cf-mitigated") == "challenge") return false
+        if (cfMitigated == "challenge") return false
 
         val ignoredMarkers = domainOptions?.ignoreMarkers ?: emptySet()
         val activeMarkers = ALL_CF_MARKERS.filter { it !in ignoredMarkers }
 
         val hasMarkers = activeMarkers.any { body.contains(it, ignoreCase = true) }
-        val isCfServer = response.header("Server")?.let {
+        val isCfServer = serverHeader?.let {
             it.contains("cloudflare", true) || it.contains("ddos-guard", true)
         } == true
 
         val isCf = when {
-            response.code == 200 -> hasMarkers && isCfServer
-            response.code in ERROR_CODES -> hasMarkers && isCfServer
+            code == 200 -> hasMarkers && isCfServer
+            code in ERROR_CODES -> hasMarkers && isCfServer
             else -> false
         }
         if (isCf) {
             val foundMarkers = activeMarkers.filter { body.contains(it, ignoreCase = true) }
-            Timber.e("CF triggered: code=${response.code} isCfServer=$isCfServer foundMarkers=$foundMarkers")
+            Timber.e("CF triggered: code=$code isCfServer=$isCfServer foundMarkers=$foundMarkers")
         }
         if (isCf) return false
 
@@ -410,7 +560,7 @@ internal class CloudFareVerificationInterceptor(
         if (triggerMarkers.isNotEmpty()) {
             val foundTriggers = triggerMarkers.filter { body.contains(it, ignoreCase = true) }
             if (foundTriggers.isNotEmpty()) {
-                Timber.e("CF triggered (custom markers): code=${response.code} foundTriggers=$foundTriggers")
+                Timber.e("CF triggered (custom markers): code=$code foundTriggers=$foundTriggers")
                 return false
             }
         }
@@ -475,7 +625,7 @@ internal class CloudFareVerificationInterceptor(
             .header("User-Agent", userAgent)
             .apply { if (cookies.isNotBlank()) header("Cookie", cookies) }
             .build()
-        return suspendCancellableCoroutine { cont ->
+        val okHttpClear = suspendCancellableCoroutine { cont ->
             val call = probeClient.newCall(request)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
@@ -491,5 +641,109 @@ internal class CloudFareVerificationInterceptor(
                 }
             })
         }
+        if (okHttpClear) return true
+
+        // Fallback probe via GeckoWebExecutor when cf_clearance is present: Cloudflare zones
+        // that bind cf_clearance to Gecko's TLS/HTTP2 fingerprint reject probeClient (OkHttp)
+        // even though Gecko itself succeeds.
+        val httpUrl = url.toHttpUrlOrNull() ?: return false
+        if (!cookieJar.hasCfClearance(httpUrl)) return false
+
+        val geckoResp = browserChallengeHandler.fetchViaGecko(
+            url = url,
+            method = "GET",
+            headers = mapOf("User-Agent" to userAgent),
+        ) ?: return false
+
+        val bodyPreview = String(
+            geckoResp.body,
+            0,
+            minOf(geckoResp.body.size, 65536),
+            StandardCharsets.UTF_8,
+        )
+        val headerLookup = { name: String ->
+            geckoResp.headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+        }
+        val finalHost = geckoResp.uri.toHttpUrlOrNull()?.host ?: httpUrl.host
+        val geckoClear = isNotCloudflareParts(
+            host = finalHost,
+            pathExt = null,
+            code = geckoResp.statusCode,
+            cfMitigated = headerLookup("cf-mitigated"),
+            serverHeader = headerLookup("Server"),
+            body = bodyPreview,
+            skipStatic = false,
+        )
+        if (geckoClear) {
+            markGeckoTransportHost(httpUrl.host)
+        }
+        return geckoClear
+    }
+
+    private fun tryFetchViaGecko(
+        request: Request,
+        bufferedBodyBytes: ByteArray?,
+    ): Response? {
+        val url = request.url.toString()
+        val hasSsrfTag = request.tag(LuaSsrfTag::class.java) != null
+        if (hasSsrfTag && !SsrfGuard.isSafeUrl(url)) {
+            throw IOException("SSRF blocked: private/loopback address not allowed ($url)")
+        }
+
+        val skipHeaders = setOf("host", "connection", "content-length", "cookie", "accept-encoding", "user-agent")
+        val forwardHeaders = LinkedHashMap<String, String>()
+        for (i in 0 until request.headers.size) {
+            val name = request.headers.name(i)
+            if (name.lowercase() !in skipHeaders) {
+                forwardHeaders[name] = request.headers.value(i)
+            }
+        }
+
+        val geckoResp: GeckoFetchResponse = runBlocking {
+            browserChallengeHandler.fetchViaGecko(
+                url = url,
+                method = request.method,
+                headers = forwardHeaders,
+                body = bufferedBodyBytes,
+                followRedirects = true,
+            )
+        } ?: return null
+
+        if (geckoResp.statusCode !in 100..599) {
+            Timber.w("CF: GeckoWebExecutor returned invalid statusCode=%d for %s", geckoResp.statusCode, url)
+            return null
+        }
+
+        val finalUri = geckoResp.uri.takeIf { it.isNotBlank() } ?: url
+        if (hasSsrfTag && !SsrfGuard.isSafeUrl(finalUri)) {
+            throw IOException("SSRF blocked redirect: private/loopback address not allowed ($finalUri)")
+        }
+
+        // GeckoWebExecutor returns already-decompressed bytes, so strip Content-Encoding and
+        // Content-Length to prevent DecodeResponseInterceptor from decompressing a second time.
+        val stripResponseHeaders = setOf("content-encoding", "content-length", "transfer-encoding")
+        val headersBuilder = Headers.Builder()
+        var contentTypeHeader: String? = null
+        geckoResp.headers.forEach { (k, v) ->
+            val lower = k.lowercase()
+            if (lower == "content-type") contentTypeHeader = v
+            if (lower !in stripResponseHeaders) {
+                headersBuilder.addUnsafeNonAscii(k, v)
+            }
+        }
+
+        val mediaType = contentTypeHeader?.toMediaTypeOrNull()
+        val finalRequest = finalUri.toHttpUrlOrNull()?.let { parsed ->
+            request.newBuilder().url(parsed).build()
+        } ?: request
+
+        return Response.Builder()
+            .request(finalRequest)
+            .protocol(Protocol.HTTP_2)
+            .code(geckoResp.statusCode)
+            .message(if (geckoResp.statusCode in 200..299) "OK" else "HTTP ${geckoResp.statusCode}")
+            .headers(headersBuilder.build())
+            .body(geckoResp.body.toResponseBody(mediaType))
+            .build()
     }
 }

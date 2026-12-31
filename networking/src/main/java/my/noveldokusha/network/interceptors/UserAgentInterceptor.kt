@@ -42,18 +42,18 @@ class UserAgentInterceptor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        if (request.header("User-Agent") != null) return chain.proceed(request)
-
         val geckoDefaultUA = defaultUserAgentProvider()
 
         // If cf_clearance was solved by GeckoView for this URL, force the exact GeckoView
-        // User-Agent so plugin presets or custom UA overrides never invalidate cf_clearance.
+        // User-Agent so plugin presets, request headers, or custom UA overrides never invalidate cf_clearance.
         if (hasCfClearanceForUrl(request.url)) {
             Timber.d("intercept: cf_clearance active for host=%s, enforcing GeckoView UA", request.url.host)
             return chain.proceed(
                 request.newBuilder().header("User-Agent", geckoDefaultUA).build()
             )
         }
+
+        if (request.header("User-Agent") != null) return chain.proceed(request)
 
         // 1. По тегу source:<id> (Lua http_get, bookChapter, etc.)
         val tag = request.tag(String::class.java)

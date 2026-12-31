@@ -1,6 +1,17 @@
 package my.noveldokusha.network
 
 /**
+ * Lightweight response returned by [BrowserChallengeHandler.fetchViaGecko] when a request
+ * must be executed through GeckoView's native NSS TLS + HTTP/2 + cookie stack.
+ */
+data class GeckoFetchResponse(
+    val statusCode: Int,
+    val uri: String,
+    val headers: Map<String, String>,
+    val body: ByteArray,
+)
+
+/**
  * Decouples `:networking` from the GeckoView implementation in `:features:webview`.
  */
 interface BrowserChallengeHandler {
@@ -30,4 +41,18 @@ interface BrowserChallengeHandler {
      * Clears cookies and network cache for [url]'s host in GeckoView storage + CookieJar.
      */
     fun clearHostStorage(url: String)
+
+    /**
+     * Executes an HTTP(S) request directly via GeckoView's `GeckoWebExecutor` so strict
+     * Cloudflare zones that validate TLS/JA3/HTTP2 fingerprints alongside `cf_clearance`
+     * receive Gecko's native NSS TLS + HTTP/2 stack and persistent cookie jar.
+     */
+    suspend fun fetchViaGecko(
+        url: String,
+        method: String = "GET",
+        headers: Map<String, String> = emptyMap(),
+        body: ByteArray? = null,
+        followRedirects: Boolean = true,
+        timeoutMs: Long = 20_000L,
+    ): GeckoFetchResponse? = null
 }

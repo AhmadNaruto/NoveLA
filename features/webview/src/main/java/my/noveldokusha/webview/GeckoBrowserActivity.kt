@@ -68,20 +68,22 @@ class GeckoBrowserActivity : ComponentActivity() {
                     cookieJar = cookieJar,
                     isBypassMode = isBypassMode,
                     onChallengeSolved = { cookiesSnapshot ->
-                        if (isBypassMode) {
-                            val hasClearance = targetUrl.toHttpUrlOrNull()?.let { url ->
-                                cookieJar.hasCfClearance(url)
-                            } ?: cookiesSnapshot.any { it.name == "cf_clearance" }
-                            if (hasClearance) {
-                                Timber.d("GeckoBrowserActivity: cf_clearance solved, closing bypass UI (host=%s)", host)
-                                closeWithBypassSignal(host)
-                            }
+                        val hasClearance = targetUrl.toHttpUrlOrNull()?.let { url ->
+                            cookieJar.hasCfClearance(url)
+                        } ?: cookiesSnapshot.any { it.name == "cf_clearance" }
+                        if (hasClearance && host.isNotEmpty()) {
+                            CloudflareBypassSignal.markHostVerifiedInBrowser(host)
+                        }
+                        if (isBypassMode && hasClearance) {
+                            Timber.d("GeckoBrowserActivity: cf_clearance solved, closing bypass UI (host=%s)", host)
+                            closeWithBypassSignal(host)
                         }
                     },
                     onClose = {
                         if (isBypassMode) {
                             closeWithBypassSignal(host)
                         } else {
+                            markVerifiedIfClearancePresent(host)
                             finish()
                         }
                     },
@@ -115,14 +117,24 @@ class GeckoBrowserActivity : ComponentActivity() {
         }
     }
 
+    private fun markVerifiedIfClearancePresent(host: String) {
+        if (host.isEmpty()) return
+        val httpUrl = targetUrl.toHttpUrlOrNull() ?: return
+        if (cookieJar.hasCfClearance(httpUrl)) {
+            CloudflareBypassSignal.markHostVerifiedInBrowser(host)
+        }
+    }
+
     override fun onDestroy() {
+        val host = targetUrl.toHttpUrlOrNull()?.host ?: ""
         if (isBypassMode && !hasNotifiedBypassClose) {
-            val host = targetUrl.toHttpUrlOrNull()?.host ?: ""
             if (host.isNotEmpty()) {
                 CloudflareBypassSignal.notifyBypassFinished(host)
             }
             CloudflareBypassSignal.channel.trySend(Unit)
             hasNotifiedBypassClose = true
+        } else if (!isBypassMode && !isChangingConfigurations) {
+            markVerifiedIfClearancePresent(host)
         }
         super.onDestroy()
     }
