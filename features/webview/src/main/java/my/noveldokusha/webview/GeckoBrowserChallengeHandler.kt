@@ -52,7 +52,9 @@ class GeckoBrowserChallengeHandler @Inject constructor(
             Timber.w("GeckoBrowserChallengeHandler: refused manual launch for invalid URL")
             return
         }
-        val canReuse = sessionManager.currentSession()?.isOpen == true
+        // Must NOT call GeckoSession.isOpen directly here because launchManualChallenge()
+        // is invoked from OkHttp background threads and GeckoSession enforces main-thread access.
+        val canReuse = sessionManager.isSessionOpen()
         val intent = HeadlessChallengeActivity.createIntent(
             context = appContext,
             url = url,

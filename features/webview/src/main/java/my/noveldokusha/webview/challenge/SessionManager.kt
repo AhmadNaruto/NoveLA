@@ -1,8 +1,10 @@
 package my.noveldokusha.webview.challenge
 
 import android.content.Context
+import android.os.Looper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +30,7 @@ import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebRequestError
 import timber.log.Timber
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -76,6 +79,16 @@ class SessionManager @Inject constructor(
 
     @Volatile
     private var activeSession: GeckoSession? = null
+
+    /**
+     * Thread-safe mirror of [GeckoSession.isOpen].
+     * GeckoView enforces main-thread access on `GeckoSession.isOpen` (`IllegalThreadStateException`
+     * if read from OkHttp/background threads), so non-UI callers must query [isSessionOpen].
+     */
+    private val sessionOpen = AtomicBoolean(false)
+
+    @Volatile
+    private var pendingClearJob: CompletableDeferred<Unit>? = null
 
     @Volatile
     private var promptDelegate: ChallengePromptDelegate? = null
@@ -145,6 +158,11 @@ class SessionManager @Inject constructor(
     fun currentSession(): GeckoSession? = activeSession
 
     /**
+     * Safe to call from any thread (including OkHttp dispatcher threads).
+     */
+    fun isSessionOpen(): Boolean = sessionOpen.get()
+
+    /**
      * Starts or reuses the single [GeckoSession] in headless-by-default mode for [url].
      * Does NOT clear existing persistent cookies so previously obtained `cf_clearance`
      * or login sessions are preserved across invocations.
@@ -160,6 +178,9 @@ class SessionManager @Inject constructor(
             stateMachine.dispatch(ChallengeEvent.Start(url))
             return
         }
+
+        // Wait for any explicit host-storage clear before opening a fresh GeckoSession.
+        pendingClearJob?.await()
 
         customIpBlockedPredicate = ipBlockedPredicate
         customProbeIsClear = probeIsClear
@@ -255,6 +276,10 @@ class SessionManager @Inject constructor(
     }
 
     fun setSessionActive(active: Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            scope.launch(Dispatchers.Main) { setSessionActive(active) }
+            return
+        }
         val session = activeSession ?: return
         if (session.isOpen) {
             session.setActive(active)
@@ -279,62 +304,90 @@ class SessionManager @Inject constructor(
     /**
      * Explicitly clears cookies and network cache for [url]'s host.
      * Never called automatically between normal sessions so `cf_clearance` persists.
+     * Safe to call from any thread (e.g. OkHttp interceptors).
      */
     fun clearHostCookiesExplicitly(url: String, onCleared: () -> Unit = {}) {
         val host = ChallengeHeuristics.extractHost(url)
         cookieJar.clear()
-        scope.launch {
-            val runtime = ensureRuntimeAndBridge()
-            val flags = StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.NETWORK_CACHE
-            val result = if (host.isNotBlank()) {
-                Timber.d("SessionManager.clearHostCookiesExplicitly: host=%s", host)
-                runtime.storageController.clearDataFromHost(host, flags)
-            } else {
-                runtime.storageController.clearData(flags)
+        // Mark session non-reusable immediately on caller thread so concurrent launches
+        // do not attach to a pre-clear session or touch GeckoSession off the main thread.
+        sessionOpen.set(false)
+        val clearDeferred = CompletableDeferred<Unit>()
+        pendingClearJob = clearDeferred
+
+        scope.launch(Dispatchers.Main) {
+            try {
+                releaseSessionOnMain()
+                val runtime = ensureRuntimeAndBridge()
+                val flags = StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.NETWORK_CACHE
+                val result = if (host.isNotBlank()) {
+                    Timber.d("SessionManager.clearHostCookiesExplicitly: host=%s", host)
+                    runtime.storageController.clearDataFromHost(host, flags)
+                } else {
+                    runtime.storageController.clearData(flags)
+                }
+                result.accept(
+                    {
+                        clearDeferred.complete(Unit)
+                        if (pendingClearJob === clearDeferred) pendingClearJob = null
+                        onCleared()
+                    },
+                    { err ->
+                        Timber.e(err, "SessionManager.clearHostCookiesExplicitly failed host=%s", host)
+                        clearDeferred.complete(Unit)
+                        if (pendingClearJob === clearDeferred) pendingClearJob = null
+                        onCleared()
+                    },
+                )
+            } catch (t: Throwable) {
+                Timber.e(t, "SessionManager.clearHostCookiesExplicitly error host=%s", host)
+                clearDeferred.complete(Unit)
+                if (pendingClearJob === clearDeferred) pendingClearJob = null
+                onCleared()
             }
-            result.accept(
-                { onCleared() },
-                { err ->
-                    Timber.e(err, "SessionManager.clearHostCookiesExplicitly failed host=%s", host)
-                    onCleared()
-                },
-            )
         }
     }
 
     fun releaseSessionAsync() {
-        scope.launch {
+        sessionOpen.set(false)
+        scope.launch(Dispatchers.Main) {
             releaseSession()
         }
     }
 
     suspend fun releaseSession() {
+        sessionOpen.set(false)
         verifyJob?.cancel()
         verifyJob = null
         customProbeIsClear = null
         customIpBlockedPredicate = null
 
         withContext(Dispatchers.Main + NonCancellable) {
-            promptDelegate?.dismissActivePrompt()
-            promptDelegate = null
-
-            attachedView?.let { view ->
-                if (view.session != null) {
-                    view.releaseSession()
-                }
-            }
-            attachedView = null
-
-            activeSession?.let { session ->
-                if (session.isOpen) {
-                    session.stop()
-                    session.close()
-                }
-            }
-            activeSession = null
-            stateMachine.dispatch(ChallengeEvent.Reset)
+            releaseSessionOnMain()
             Timber.d("SessionManager.releaseSession: session closed cleanly")
         }
+    }
+
+    private fun releaseSessionOnMain() {
+        sessionOpen.set(false)
+        promptDelegate?.dismissActivePrompt()
+        promptDelegate = null
+
+        attachedView?.let { view ->
+            if (view.session != null) {
+                view.releaseSession()
+            }
+        }
+        attachedView = null
+
+        activeSession?.let { session ->
+            if (session.isOpen) {
+                session.stop()
+                session.close()
+            }
+        }
+        activeSession = null
+        stateMachine.dispatch(ChallengeEvent.Reset)
     }
 
     private fun ensureRuntimeAndBridge(): GeckoRuntime {
@@ -353,6 +406,7 @@ class SessionManager @Inject constructor(
         runtime: GeckoRuntime = ensureRuntimeAndBridge(),
     ) {
         // Close any previous session cleanly before creating a fresh one for a new target flow.
+        sessionOpen.set(false)
         activeSession?.let { old ->
             attachedView?.let { view ->
                 if (view.session === old) {
@@ -465,11 +519,13 @@ class SessionManager @Inject constructor(
 
                 override fun onCrash(session: GeckoSession) {
                     Timber.e("SessionManager: Gecko content process crashed")
+                    sessionOpen.set(false)
                     stateMachine.dispatch(ChallengeEvent.ContentProcessLost)
                 }
 
                 override fun onKill(session: GeckoSession) {
                     Timber.w("SessionManager: Gecko content process killed by OS")
+                    sessionOpen.set(false)
                     stateMachine.dispatch(ChallengeEvent.ContentProcessLost)
                 }
             }
@@ -477,6 +533,7 @@ class SessionManager @Inject constructor(
 
         activeSession = session
         session.open(runtime)
+        sessionOpen.set(true)
         attachedView?.let { attachToView(it) }
         session.loadUri(url)
     }
