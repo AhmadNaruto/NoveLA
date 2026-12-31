@@ -11,6 +11,7 @@ internal fun Project.configureAndroid(
 ) {
     commonExtension.apply {
         compileSdk = appConfig.COMPILE_SDK
+        compileSdkMinor = appConfig.COMPILE_SDK_MINOR
 
         defaultConfig.apply {
             minSdk = appConfig.MIN_SDK
