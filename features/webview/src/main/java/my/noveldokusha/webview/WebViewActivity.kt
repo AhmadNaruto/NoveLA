@@ -25,6 +25,7 @@ import my.noveldokusha.network.interceptors.ChallengeUrlPolicy
 import my.noveldokusha.network.interceptors.ClearanceSnapshot
 import my.noveldokusha.network.interceptors.CloudflareBypassSignal
 import my.noveldokusha.network.interceptors.PluginUARegistry
+import my.noveldokusha.network.interceptors.WebViewSolveProxyManager
 import my.noveldokusha.network.interceptors.resolveUserAgent
 import my.noveldokusha.network.interceptors.sanitizeUserAgent
 import my.noveldokusha.text_translator.domain.TranslationManager
@@ -53,6 +54,7 @@ class WebViewActivity : ComponentActivity() {
     private var oldCfClearance: String = ""
     private var intentUserAgent: String? = null
     private var hasAutoClosed: Boolean = false  // ponytail: dedup guard for auto-close paths
+    private var proxyFallbackRetried: Boolean = false
     private lateinit var webView: WebView
     private lateinit var translateBridge: NovelaTranslateBridge
 
@@ -188,6 +190,17 @@ class WebViewActivity : ComponentActivity() {
                 ) {
                     super.onReceivedError(view, request, error)
                     Timber.e("Network error: code=${error?.errorCode}, desc=${error?.description}, url=${request?.url}")
+                    val isProxyError = request?.isForMainFrame == true && (
+                        error?.errorCode == ERROR_PROXY_AUTHENTICATION ||
+                            error?.description?.toString()?.contains("ERR_PROXY_CONNECTION_FAILED", ignoreCase = true) == true
+                        )
+                    if (isProxyError && WebViewSolveProxyManager.default.isProxyActive() && !proxyFallbackRetried) {
+                        proxyFallbackRetried = true
+                        Timber.e("CF Proxy: WebViewActivity clearing failed proxy override and reloading directly")
+                        WebViewSolveProxyManager.default.clearActiveProxyOnError()
+                        view?.post { view.loadUrl(request?.url?.toString() ?: currentTargetUrl) }
+                        return
+                    }
                     abortBypassIfFatal(
                         url = request?.url?.toString(),
                         isMainFrame = request?.isForMainFrame == true,

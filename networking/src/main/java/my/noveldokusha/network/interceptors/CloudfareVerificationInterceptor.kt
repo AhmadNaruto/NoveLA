@@ -349,6 +349,7 @@ internal class CloudFareVerificationInterceptor(
                         cm = cookieManager,
                         userAgent = userAgent,
                         effectiveDns = solveSession.effectiveDns,
+                        solveSession = solveSession,
                     )
                 } ?: false
             }
@@ -532,6 +533,7 @@ internal class CloudFareVerificationInterceptor(
         cm: CookieManager,
         userAgent: String,
         effectiveDns: Dns,
+        solveSession: WebViewSolveProxyManager.SolveSession? = null,
     ): Boolean = withContext(Dispatchers.Main) {
         val initialCfClearance = ClearanceSnapshot.extractCfClearance(cm.getCookie(webViewUrl))
         val webView = WebView(appContext)
@@ -545,6 +547,7 @@ internal class CloudFareVerificationInterceptor(
         }
         var probeConfirmed = false
         var fatalMainFrameError = false
+        var proxyFallbackTriggered = false
         try {
             webView.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
@@ -570,8 +573,26 @@ internal class CloudFareVerificationInterceptor(
                 override fun onReceivedError(
                     view: WebView?, request: WebResourceRequest?, error: WebResourceError?
                 ) {
-                    Timber.e("CF WebView error: code=${error?.errorCode}, url=${request?.url}")
-                    if (request?.isForMainFrame == true && error?.errorCode in FATAL_MAIN_FRAME_ERROR_CODES) {
+                    Timber.e("CF WebView error: code=${error?.errorCode}, desc=${error?.description}, url=${request?.url}")
+                    if (request?.isForMainFrame != true) return
+
+                    val isProxyError = error?.errorCode == WebViewClient.ERROR_PROXY_AUTHENTICATION ||
+                        error?.description?.toString()?.contains("ERR_PROXY_CONNECTION_FAILED", ignoreCase = true) == true
+                    if (isProxyError) {
+                        if (solveSession?.proxyActive == true && !proxyFallbackTriggered) {
+                            proxyFallbackTriggered = true
+                            Timber.e(
+                                "CF Proxy: headless WebView hit proxy failure (accepted=${solveSession.acceptedConnectionsCount()}), falling back to direct load",
+                            )
+                            solveSession.fallbackToDirect()
+                            view?.post { view.loadUrl(webViewUrl) }
+                        } else {
+                            fatalMainFrameError = true
+                        }
+                        return
+                    }
+
+                    if (error?.errorCode in FATAL_MAIN_FRAME_ERROR_CODES) {
                         fatalMainFrameError = true
                     }
                 }

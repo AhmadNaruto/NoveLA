@@ -183,6 +183,22 @@ class CloudflareHardeningTest {
         sessionB.close()
         assertEquals(1, clearCount.get())
 
+        // Verify fallbackToDirect() immediately clears proxy override when proxy connection fails.
+        val sessionC = manager.acquire(
+            targetHost = "127.0.0.1",
+            dns = loopbackDns,
+            port = httpServer.address.port,
+            preferredFamily = AddressFamily.IPV4_ONLY,
+        )
+        assertTrue(sessionC.proxyActive)
+        assertTrue(manager.isProxyActive())
+        sessionC.fallbackToDirect()
+        assertFalse(sessionC.proxyActive)
+        assertNull(sessionC.proxyPort)
+        assertFalse(manager.isProxyActive())
+        assertEquals(2, clearCount.get())
+        sessionC.close()
+
         httpServer.stop(0)
         upstreamEcho.close()
         echoThread.join(500)

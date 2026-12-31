@@ -32,6 +32,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 enum class AddressFamily {
     AUTO,
@@ -200,9 +201,10 @@ object AndroidXWebViewProxyApplier : WebViewProxyApplier {
         if (!isSupported()) return false
         return try {
             val config = ProxyConfig.Builder()
-                .addProxyRule("http://$host:$port")
+                .addProxyRule("$host:$port")
                 .build()
             val latch = CountDownLatch(1)
+            var applyError: Throwable? = null
             val applyAction = Runnable {
                 try {
                     ProxyController.getInstance().setProxyOverride(
@@ -211,14 +213,19 @@ object AndroidXWebViewProxyApplier : WebViewProxyApplier {
                         Runnable { latch.countDown() },
                     )
                 } catch (t: Throwable) {
-                    Timber.w(t, "CF Proxy: setProxyOverride threw")
+                    applyError = t
+                    Timber.e(t, "CF Proxy: setProxyOverride threw for $host:$port")
                     latch.countDown()
                 }
             }
             dispatchToMainIfAvailable(applyAction)
-            latch.await(2, TimeUnit.SECONDS)
+            val completed = latch.await(2, TimeUnit.SECONDS)
+            if (!completed) {
+                Timber.e("CF Proxy: setProxyOverride timed out waiting for Chromium callback ($host:$port)")
+            }
+            completed && applyError == null
         } catch (t: Throwable) {
-            Timber.w(t, "CF Proxy: failed to set proxy override")
+            Timber.e(t, "CF Proxy: failed to set proxy override for $host:$port")
             false
         }
     }
@@ -284,8 +291,13 @@ class WebViewSolveProxyServer(
     @Volatile
     private var defaultFamily: AddressFamily = AddressFamily.AUTO
 
-    private val serverSocket = ServerSocket(0, 32, InetAddress.getLoopbackAddress())
+    private val serverSocket = ServerSocket().apply {
+        reuseAddress = true
+        bind(InetSocketAddress(InetAddress.getByAddress("127.0.0.1", byteArrayOf(127, 0, 0, 1)), 0), 64)
+    }
     val port: Int get() = serverSocket.localPort
+    private val acceptedConnections = AtomicLong(0L)
+    fun acceptedConnectionsCount(): Long = acceptedConnections.get()
 
     private val activeSockets: MutableSet<Socket> = Collections.synchronizedSet(HashSet())
     private val workerCounter = AtomicInteger(1)
@@ -323,13 +335,21 @@ class WebViewSolveProxyServer(
         while (!closed.get()) {
             val clientSocket = try {
                 serverSocket.accept()
-            } catch (_: IOException) {
+            } catch (e: IOException) {
+                if (!closed.get()) {
+                    Timber.e(e, "CF Proxy: acceptLoop terminated unexpectedly on port $port")
+                }
                 break
             }
+            acceptedConnections.incrementAndGet()
             activeSockets.add(clientSocket)
             executor.execute {
                 try {
                     handleClient(clientSocket)
+                } catch (t: Throwable) {
+                    if (!closed.get()) {
+                        Timber.e(t, "CF Proxy: unhandled exception in handleClient")
+                    }
                 } finally {
                     closeQuietly(clientSocket)
                     activeSockets.remove(clientSocket)
@@ -494,10 +514,11 @@ class WebViewSolveProxyServer(
         val addresses = try {
             HostAddressFamilyTracker.selectAddresses(route.dns, host, route.family)
         } catch (e: Exception) {
-            Timber.d(e, "CF Proxy: DNS lookup failed for $host")
+            Timber.e(e, "CF Proxy: DNS lookup failed for $host:$port")
             return null
         }
 
+        var lastError: Exception? = null
         for (addr in addresses) {
             val sock = Socket()
             try {
@@ -505,10 +526,15 @@ class WebViewSolveProxyServer(
                 sock.connect(InetSocketAddress(addr, port), connectTimeoutMs)
                 onUpstreamConnected(host, addr)
                 return sock
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                lastError = e
                 closeQuietly(sock)
             }
         }
+        Timber.e(
+            lastError,
+            "CF Proxy: connectUpstream failed for $host:$port (family=${route.family}, candidates=${addresses.size})",
+        )
         return null
     }
 
@@ -628,14 +654,39 @@ class WebViewSolveProxyManager(
     private val externalProxyDetector: (String) -> Boolean = ::hasExternalSystemProxy,
 ) {
 
-    data class SolveSession(
+    class SolveSession(
         val effectiveDns: Dns,
         val pinnedFamily: AddressFamily,
-        val proxyActive: Boolean,
-        val proxyPort: Int?,
+        proxyActive: Boolean,
+        proxyPort: Int?,
+        private val acceptedCountProvider: () -> Long = { 0L },
+        private val onFallbackToDirect: () -> Unit = {},
         private val onClose: () -> Unit,
     ) : Closeable {
+        @Volatile
+        var proxyActive: Boolean = proxyActive
+            private set
+
+        @Volatile
+        var proxyPort: Int? = proxyPort
+            private set
+
         private val closed = AtomicBoolean(false)
+
+        fun acceptedConnectionsCount(): Long = acceptedCountProvider()
+
+        /**
+         * Immediately clears the process-wide WebView proxy override if Chromium failed to connect
+         * to the local loopback proxy (e.g. `ERR_PROXY_CONNECTION_FAILED`), allowing direct retry.
+         */
+        fun fallbackToDirect() {
+            if (proxyActive) {
+                proxyActive = false
+                proxyPort = null
+                onFallbackToDirect()
+            }
+        }
+
         override fun close() {
             if (closed.compareAndSet(false, true)) {
                 onClose()
@@ -646,6 +697,25 @@ class WebViewSolveProxyManager(
     private val lock = Any()
     private var refCount = 0
     private var server: WebViewSolveProxyServer? = null
+
+    fun isProxyActive(): Boolean = synchronized(lock) { server != null && refCount > 0 }
+
+    fun clearActiveProxyOnError() {
+        synchronized(lock) {
+            val activeServer = server
+            if (activeServer != null) {
+                Timber.e(
+                    "CF Proxy: clearing proxy override due to WebView error (port=${activeServer.port}, accepted=${activeServer.acceptedConnectionsCount()})",
+                )
+                server = null
+                try {
+                    proxyApplier.clearProxyOverride()
+                } finally {
+                    activeServer.close()
+                }
+            }
+        }
+    }
 
     fun acquire(
         targetHost: String,
@@ -692,7 +762,7 @@ class WebViewSolveProxyManager(
                 val applied = proxyApplier.setProxyOverride("127.0.0.1", newServer.port)
                 if (!applied) {
                     newServer.close()
-                    Timber.w("CF Proxy: failed to activate ProxyController override, using fallback")
+                    Timber.e("CF Proxy: failed to activate ProxyController override, using fallback")
                     return SolveSession(
                         effectiveDns = effectiveDns,
                         pinnedFamily = family,
@@ -716,6 +786,8 @@ class WebViewSolveProxyManager(
                 pinnedFamily = family,
                 proxyActive = true,
                 proxyPort = activeServer.port,
+                acceptedCountProvider = { activeServer.acceptedConnectionsCount() },
+                onFallbackToDirect = { clearActiveProxyOnError() },
                 onClose = { release(targetHost) },
             )
         }
@@ -728,12 +800,14 @@ class WebViewSolveProxyManager(
             if (refCount == 0) {
                 val activeServer = server
                 server = null
-                try {
-                    proxyApplier.clearProxyOverride()
-                } finally {
-                    activeServer?.close()
+                if (activeServer != null) {
+                    try {
+                        proxyApplier.clearProxyOverride()
+                    } finally {
+                        activeServer.close()
+                    }
+                    Timber.d("CF Proxy: cleared proxy override and stopped server ($targetHost)")
                 }
-                Timber.d("CF Proxy: cleared proxy override and stopped server ($targetHost)")
             }
         }
     }
