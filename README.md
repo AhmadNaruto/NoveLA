@@ -37,8 +37,36 @@ Or build from source:
 
 ```bash
 git clone https://github.com/HnDK0/NoveLA
-# Open in Android Studio and run on a device or emulator
+cd NoveLA
+
+# Build debug APK (requires JDK 21 and Android SDK/NDK)
+./gradlew assembleDebug
+
+# Run networking & WebView unit tests
+./gradlew :networking:testDebugUnitTest :features:webview:testDebugUnitTest
 ```
+
+---
+
+## Project Structure
+
+```text
+NoveLA/
+├── app/                   # Application entry point, DI wiring, navigation routes, Coil setup
+├── build-logic/           # Gradle convention plugins (application, library, nohilt, compose)
+├── core/                  # Shared models, preferences, cache config, Cloudflare bypass contracts/signals
+├── coreui/                # Shared Compose theme, color schemes, and reusable UI components
+├── data/                  # Repositories, downloaders, mappers, interactors
+├── networking/            # OkHttp clients, DoH resolver, Chrome headers, Cloudflare interceptor & proxy
+├── scraper/               # Built-in sources and Lua source loader/adapter
+├── navigation/            # Navigation contracts
+├── strings/               # Localized string resources
+├── features/              # Feature UI modules (reader, libraryExplorer, catalogExplorer, webview, settings, ...)
+├── tooling/               # Room DB, native Lua engine, text translators, backup/restore, WorkManager
+└── docs/                  # Architecture & technical notes (e.g. Cloudflare WebView/Turnstile flow)
+```
+
+For details on the Cloudflare/Turnstile bypass architecture, see [docs/cloudflare-webview-flow.md](docs/cloudflare-webview-flow.md).
 
 ---
 
@@ -103,7 +131,7 @@ Contributions are always welcome! You can help the project in several ways:
 
 - ⭐️ **Star the repository** — the simplest way to support development and boost visibility.
 - 🐛 **Report bugs or suggest improvements** by opening an [Issue](https://github.com/HnDK0/NoveLA/issues).
-- 🧩 **Fix bugs or add source parsers** via Pull Requests (check the [external-sources](https://github.com/HnDK0/external-sources) repo for Lua plugins).
+- 🧩 **Fix bugs or add source parsers** via Pull Requests (see [CONTRIBUTING.md](CONTRIBUTING.md), or check [external-sources](https://github.com/HnDK0/external-sources) for Lua plugins).
 
 ---
 
