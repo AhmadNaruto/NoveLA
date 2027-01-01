@@ -361,4 +361,35 @@ class MigrationsTest {
             }
         }
     }
+
+    @Test
+    fun `v37 to v38 adds ChapterBody byteSize column and backfills utf8 byte length`() {
+        dbFile.parentFile?.mkdirs()
+        dbFile.delete()
+
+        val sampleBody = "Halo — тест 中文"
+        val expectedBytes = sampleBody.toByteArray(Charsets.UTF_8).size.toLong()
+
+        helper.createDatabase(37).use { connection ->
+            val db = (connection as SupportSQLiteConnection).db
+            db.execSQL(
+                "INSERT INTO ChapterBody (url, body) VALUES ('https://book/1/ch/1', '$sampleBody')"
+            )
+        }
+
+        val migrated = helper.runMigrationsAndValidate(
+            38,
+            databaseMigrations().toList()
+        )
+        migrated.use { connection ->
+            val db = (connection as SupportSQLiteConnection).db
+            db.query("SELECT byteSize FROM ChapterBody WHERE url = 'https://book/1/ch/1'").use { c ->
+                assertTrue("ChapterBody row lost", c.moveToFirst())
+                assertTrue(
+                    "expected byteSize=$expectedBytes, got ${c.getLong(0)}",
+                    c.getLong(0) == expectedBytes
+                )
+            }
+        }
+    }
 }

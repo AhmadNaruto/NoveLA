@@ -11,7 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +52,7 @@ import androidx.core.content.ContextCompat
 
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import my.noveldokusha.coreui.BaseActivity
@@ -66,9 +68,6 @@ import my.noveldokusha.libraryexplorer.LibraryScreen
 import my.noveldokusha.settings.SettingsScreen
 import my.noveldokusha.navigation.NavigationRoutes
 import my.noveldokusha.historyexplorer.HistoryScreen
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.zIndex
 
 private data class Page(
     @DrawableRes val iconRes: Int,
@@ -110,12 +109,13 @@ open class MainActivity : BaseActivity() {
         my.noveldokusha.App.appendStartupLog("MainActivity.super.onCreate completed")
 
         // Defer WorkManager init to first onResume (cold start optimization)
-        var initCalled = false
-        lifecycle.addObserver(LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && !initCalled) {
-                initCalled = true
-                my.noveldokusha.App.appendStartupLog("MainActivity.onResume initializing periodic workers")
-                periodicWorkersInitializer.init()
+        lifecycle.addObserver(object : LifecycleEventObserver {
+            override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    lifecycle.removeObserver(this)
+                    my.noveldokusha.App.appendStartupLog("MainActivity.onResume initializing periodic workers")
+                    periodicWorkersInitializer.init()
+                }
             }
         })
 
@@ -124,6 +124,7 @@ open class MainActivity : BaseActivity() {
 
         setContent {
             var activePageIndex by rememberSaveable { mutableIntStateOf(0) }
+            val stateHolder = rememberSaveableStateHolder()
 
             BackHandler(enabled = activePageIndex != 0) {
                 activePageIndex = 0
@@ -131,92 +132,28 @@ open class MainActivity : BaseActivity() {
 
             Theme(themeProvider = themeProvider) {
                 Box(Modifier.fillMaxSize()) {
-                    // All screens live in composition always.
-                    // Switching is instant — only alpha changes via graphicsLayer.
-                    val libraryAlpha by animateFloatAsState(
-                        targetValue = if (activePageIndex == 0) 1f else 0f,
-                        animationSpec = tween(150), label = "libAlpha"
-                    )
-
-                    val finderAlpha by animateFloatAsState(
-                        targetValue = if (activePageIndex == 1) 1f else 0f,
-                        animationSpec = tween(150), label = "finderAlpha"
-                    )
-
-                    val historyAlpha by animateFloatAsState(
-                        targetValue = if (activePageIndex == 2) 1f else 0f,
-                        animationSpec = tween(150), label = "historyAlpha"
-                    )
-
-                    val settingsAlpha by animateFloatAsState(
-                        targetValue = if (activePageIndex == 3) 1f else 0f,
-                        animationSpec = tween(150), label = "settingsAlpha"
-                    )
-
-                    Box(
-                        Modifier
+                    // Only the active tab stays in composition & semantics tree while scroll/UI state
+                    // is preserved across tab switches via SaveableStateHolder.
+                    Crossfade(
+                        targetState = activePageIndex,
+                        animationSpec = tween(150),
+                        label = "mainTab",
+                        modifier = Modifier
                             .fillMaxSize()
                             .background(MaterialTheme.colorScheme.surface)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { alpha = libraryAlpha }
-                                .zIndex(if (activePageIndex == 0) 1f else 0f)
-                                .then(
-                                    if (activePageIndex != 0) Modifier.pointerInput(Unit) {
-                                        awaitPointerEventScope { while (true) { awaitPointerEvent() } }
-                                    } else Modifier
+                    ) { pageIndex ->
+                        stateHolder.SaveableStateProvider(pageIndex) {
+                            when (pageIndex) {
+                                0 -> LibraryScreen()
+                                1 -> CatalogExplorerScreen()
+                                2 -> HistoryScreen()
+                                else -> SettingsScreen(
+                                    navigationRoutes = navigationRoutes,
+                                    onRestartApp = {
+                                        recreate()
+                                    }
                                 )
-                        ) {
-                            LibraryScreen()
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { alpha = finderAlpha }
-                                .zIndex(if (activePageIndex == 1) 1f else 0f)
-                                .then(
-                                    if (activePageIndex != 1) Modifier.pointerInput(Unit) {
-                                        awaitPointerEventScope { while (true) { awaitPointerEvent() } }
-                                    } else Modifier
-                                )
-                        ) {
-                            CatalogExplorerScreen()
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { alpha = historyAlpha }
-                                .zIndex(if (activePageIndex == 2) 1f else 0f)
-                                .then(
-                                    if (activePageIndex != 2) Modifier.pointerInput(Unit) {
-                                        awaitPointerEventScope { while (true) { awaitPointerEvent() } }
-                                    } else Modifier
-                                )
-                        ) {
-                            HistoryScreen()
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { alpha = settingsAlpha }
-                                .zIndex(if (activePageIndex == 3) 1f else 0f)
-                                .then(
-                                    if (activePageIndex != 3) Modifier.pointerInput(Unit) {
-                                        awaitPointerEventScope { while (true) { awaitPointerEvent() } }
-                                    } else Modifier
-                                )
-                        ) {
-                            SettingsScreen(
-                                navigationRoutes = navigationRoutes,
-                                onRestartApp = {
-                                    recreate()
-                                }
-                            )
+                            }
                         }
                     }
 

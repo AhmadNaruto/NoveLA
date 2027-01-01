@@ -35,11 +35,23 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6.5.0
 
-      - name: Run unit tests (core, networking, webview, reader, chaptersList)
-        run: ./gradlew :core:testDebugUnitTest :networking:testDebugUnitTest :features:webview:testDebugUnitTest :features:reader:testDebugUnitTest :features:chaptersList:testDebugUnitTest --stacktrace
+      - name: Generate Room schema for local_database tests
+        run: ./gradlew :tooling:local_database:kspDebugKotlin --stacktrace
+
+      - name: Run unit tests (core, networking, data, scraper, db, backup, webview, reader, chaptersList)
+        run: ./gradlew :core:testDebugUnitTest :networking:testDebugUnitTest :data:testDebugUnitTest :scraper:testDebugUnitTest :tooling:local_database:testDebugUnitTest :tooling:backup_restore:testDebugUnitTest :features:webview:testDebugUnitTest :features:reader:testDebugUnitTest :features:chaptersList:testDebugUnitTest --stacktrace
 
       - name: Verify debug build (networking, webview, app)
         run: ./gradlew :networking:compileDebugKotlin :features:webview:compileDebugKotlin assembleDebug --stacktrace
+
+      - name: Upload Room schemas (local_database)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: room-schemas
+          path: tooling/local_database/schemas/
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Upload Compose compiler reports (libraryExplorer & reader)
         if: always()

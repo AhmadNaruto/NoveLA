@@ -4,16 +4,21 @@ import android.content.Context
 import androidx.work.ListenableWorker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
+import my.noveldokusha.core.AppFileResolver
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.coreui.states.NotificationsCenter
 import my.noveldokusha.data.AppRemoteRepository
+import my.noveldokusha.data.AppRepository
+import my.noveldokusha.data.CoverRepository
 import my.noveldokusha.interactor.LibraryUpdatesInteractions
 import my.noveldokusha.scraper.LuaSourceProvider
+import my.noveldokusha.scraper.Scraper
 import my.noveldokusha.tooling.application_workers.AutoBackupWorker
 import my.noveldokusha.tooling.application_workers.DatabaseMaintenanceWorker
 import my.noveldokusha.tooling.application_workers.LibraryUpdatesWorker
 import my.noveldokusha.tooling.application_workers.UpdatesCheckerWorker
 import my.noveldokusha.tooling.application_workers.notifications.LibraryUpdateNotification
+import my.noveldokusha.tooling.backup_create.BackupArchiveCreator
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -24,6 +29,11 @@ class AppWorkerFactory @Inject internal constructor(
     private val libraryUpdateNotification: LibraryUpdateNotification,
     private val libraryUpdatesInteractions: LibraryUpdatesInteractions,
     private val luaSourceProvider: LuaSourceProvider,
+    private val backupArchiveCreator: BackupArchiveCreator,
+    private val appRepository: AppRepository,
+    private val appFileResolver: AppFileResolver,
+    private val coverRepository: CoverRepository,
+    private val scraper: Scraper,
 ) : WorkerFactory() {
     override fun createWorker(
         appContext: Context,
@@ -57,6 +67,12 @@ class AppWorkerFactory @Inject internal constructor(
                 AutoBackupWorker(
                     context = appContext,
                     workerParameters = workerParameters,
+                    appPreferences = appPreferences,
+                    backupArchiveCreator = backupArchiveCreator,
+                    appRepository = appRepository,
+                    appFileResolver = appFileResolver,
+                    coverRepository = coverRepository,
+                    scraper = scraper,
                 )
             }
             DatabaseMaintenanceWorker::class.java.name -> {

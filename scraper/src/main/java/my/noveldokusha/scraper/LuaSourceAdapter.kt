@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -185,13 +187,14 @@ open class LuaSourceAdapter(
         Timber.i("registerUAPreset: registered id=$id host=$baseUrl presetName=$presetName")
     }
 
-    protected suspend fun <T> withSourceContext(block: suspend () -> T): T {
-        luaEngine.currentSourceId.set(id)
-        try { return block() } finally { luaEngine.currentSourceId.set(null) }
-    }
+    protected suspend fun <T> withSourceContext(block: suspend () -> T): T =
+        withContext(luaEngine.currentSourceId.asContextElement(id)) {
+            block()
+        }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     protected suspend fun <T> withLuaScript(block: suspend (LuaValue) -> T): T =
-        withContext(Dispatchers.IO) {
+        withContext(luaExecutionDispatcher) {
             mutex.withLock {
                 withSourceContext {
                     val lease = scriptLease
@@ -203,6 +206,11 @@ open class LuaSourceAdapter(
                 }
             }
         }
+
+    private companion object {
+        @OptIn(ExperimentalCoroutinesApi::class)
+        val luaExecutionDispatcher = Dispatchers.IO.limitedParallelism(8)
+    }
 
     // ── Метаданные ────────────────────────────────────────────────────────────
 

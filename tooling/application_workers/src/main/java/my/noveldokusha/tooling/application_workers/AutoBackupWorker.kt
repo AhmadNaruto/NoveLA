@@ -3,6 +3,7 @@ package my.noveldokusha.tooling.application_workers
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.hilt.work.HiltWorker
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -14,11 +15,8 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import timber.log.Timber
-import dagger.hilt.EntryPoint
-import dagger.hilt.android.EntryPointAccessors
-import dagger.hilt.InstallIn
-import dagger.hilt.components.SingletonComponent
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -27,52 +25,41 @@ import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.data.AppRepository
 import my.noveldokusha.data.CoverRepository
 import my.noveldokusha.data.backfillCovers
-import my.noveldokusha.feature.local_database.AppDatabase
 import my.noveldokusha.scraper.Scraper
-import my.noveldokusha.tooling.backup_create.BackupArchiveValidator
-import my.noveldokusha.tooling.backup_create.BackupValidationException
-import org.json.JSONObject
-import java.io.File
-import java.io.IOException
+import my.noveldokusha.tooling.backup_create.BackupArchiveCreator
+import timber.log.Timber
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipEntry
-import java.util.zip.ZipException
-import java.util.zip.ZipOutputStream
 
-class AutoBackupWorker(
-    private val context: Context,
-    workerParameters: WorkerParameters,
+@HiltWorker
+class AutoBackupWorker @AssistedInject constructor(
+    @Assisted private val context: Context,
+    @Assisted workerParameters: WorkerParameters,
+    private val appPreferences: AppPreferences,
+    private val backupArchiveCreator: BackupArchiveCreator,
+    private val appRepository: AppRepository,
+    private val appFileResolver: AppFileResolver,
+    private val coverRepository: CoverRepository,
+    private val scraper: Scraper,
 ) : CoroutineWorker(context, workerParameters) {
-
-    @EntryPoint
-    @InstallIn(SingletonComponent::class)
-    interface AutoBackupEntryPoint {
-        fun appDatabase(): AppDatabase
-        fun appRepository(): AppRepository
-        fun appPreferences(): AppPreferences
-        fun appFileResolver(): AppFileResolver
-        fun coverRepository(): CoverRepository
-        fun scraper(): Scraper
-    }
 
     companion object {
         const val TAG = "AutoBackup"
         internal const val TAG_AUTO = "AutoBackup:auto"
         private const val TAG_MANUAL = "AutoBackup:manual"
         private const val MIN_INTERVAL_MINUTES = 60L
-        private const val AUTO_BACKUP_PREFIX = "auto_backup_"
+        private const val AUTO_BACKUP_PREFIX = BackupArchiveCreator.AUTO_BACKUP_PREFIX
 
         fun cancelTask(context: Context) {
-            Timber.d( "cancelTask: cancelling periodic work")
+            Timber.d("cancelTask: cancelling periodic work")
             WorkManager.getInstance(context).cancelUniqueWork(TAG_AUTO)
         }
 
         fun setupTask(context: Context, intervalMinutes: Long) {
             val effectiveInterval = intervalMinutes.coerceAtLeast(MIN_INTERVAL_MINUTES)
-            Timber.d( "setupTask: called with intervalMinutes=$intervalMinutes (effective=$effectiveInterval)")
+            Timber.d("setupTask: called with intervalMinutes=$intervalMinutes (effective=$effectiveInterval)")
             if (intervalMinutes > 0) {
                 val request = PeriodicWorkRequestBuilder<AutoBackupWorker>(
                     effectiveInterval, TimeUnit.MINUTES,
@@ -87,15 +74,15 @@ class AutoBackupWorker(
                 WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                     TAG_AUTO, ExistingPeriodicWorkPolicy.UPDATE, request
                 )
-                Timber.d( "setupTask: periodic work ENQUEUED, interval=$effectiveInterval min")
+                Timber.d("setupTask: periodic work ENQUEUED, interval=$effectiveInterval min")
             } else {
                 WorkManager.getInstance(context).cancelUniqueWork(TAG_AUTO)
-                Timber.d( "setupTask: periodic work CANCELLED")
+                Timber.d("setupTask: periodic work CANCELLED")
             }
         }
 
         fun startNow(context: Context) {
-            Timber.d( "startNow: creating one-time request")
+            Timber.d("startNow: creating one-time request")
             val request = OneTimeWorkRequestBuilder<AutoBackupWorker>()
                 .addTag(TAG_MANUAL)
                 .setInputData(workDataOf(IS_AUTO_BACKUP_KEY to false))
@@ -103,7 +90,7 @@ class AutoBackupWorker(
             WorkManager.getInstance(context).enqueueUniqueWork(
                 TAG_MANUAL, ExistingWorkPolicy.KEEP, request
             )
-            Timber.d( "startNow: one-time backup ENQUEUED")
+            Timber.d("startNow: one-time backup ENQUEUED")
         }
 
         fun isScheduled(context: Context): Boolean {
@@ -113,7 +100,7 @@ class AutoBackupWorker(
             val scheduled = workInfos?.any {
                 it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING
             } ?: false
-            Timber.d( "isScheduled: $scheduled (workInfos count=${workInfos?.size})")
+            Timber.d("isScheduled: $scheduled (workInfos count=${workInfos?.size})")
             return scheduled
         }
 
@@ -124,7 +111,7 @@ class AutoBackupWorker(
             val running = workInfos?.any {
                 it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING
             } ?: false
-            Timber.d( "isManualJobRunning: $running")
+            Timber.d("isManualJobRunning: $running")
             return running
         }
 
@@ -142,40 +129,31 @@ class AutoBackupWorker(
                     null,
                     null
                 )?.use { true } ?: false
-                Timber.d( "isDirectoryAccessible: $accessible")
+                Timber.d("isDirectoryAccessible: $accessible")
                 accessible
             } catch (e: Exception) {
-                Timber.e( "isDirectoryAccessible: FAILED", e)
+                Timber.e(e, "isDirectoryAccessible: FAILED")
                 false
             }
         }
     }
 
     override suspend fun doWork(): Result {
-        Timber.d( "========================================")
-        Timber.d( "doWork: STARTED")
-        Timber.d( "========================================")
-
-        val entryPoint = EntryPointAccessors.fromApplication(
-            context.applicationContext,
-            AutoBackupEntryPoint::class.java
-        )
-        val appPreferences = entryPoint.appPreferences()
-        Timber.d( "doWork: got appPreferences via EntryPoint")
+        Timber.d("AutoBackupWorker.doWork: STARTED")
 
         if (!appPreferences.BACKUP_AUTO_ENABLED.value) {
-            Timber.d( "doWork: auto backup DISABLED, skipping")
+            Timber.d("doWork: auto backup DISABLED, skipping")
             return Result.success()
         }
 
         val directoryUri = appPreferences.BACKUP_AUTO_DIRECTORY_URI.value
         if (directoryUri.isEmpty()) {
-            Timber.w( "doWork: no directory selected, skipping")
+            Timber.w("doWork: no directory selected, skipping")
             return Result.success()
         }
 
         if (!isDirectoryAccessible(context, directoryUri)) {
-            Timber.e( "doWork: directory NOT ACCESSIBLE — disabling auto backup")
+            Timber.e("doWork: directory NOT ACCESSIBLE — disabling auto backup")
             appPreferences.BACKUP_AUTO_ENABLED.value = false
             return Result.success()
         }
@@ -187,54 +165,36 @@ class AutoBackupWorker(
         val lastTimestamp = appPreferences.BACKUP_AUTO_LAST_TIMESTAMP.value
         val intervalMinutes = appPreferences.BACKUP_AUTO_INTERVAL_MINUTES.value
 
-        Timber.d( "doWork: includeImages=$includeImages, includeSettings=$includeSettings, includePlugins=$includePlugins, maxCount=$maxCount, lastTimestamp=$lastTimestamp, intervalMinutes=$intervalMinutes")
-
         val now = System.currentTimeMillis()
         val elapsed = now - lastTimestamp
         val intervalMs = intervalMinutes * 60 * 1000L
 
         if (elapsed < intervalMs && lastTimestamp > 0) {
-            Timber.d( "doWork: TOO SOON (elapsed=${elapsed}ms < interval=${intervalMs}ms), returning success")
+            Timber.d("doWork: TOO SOON (elapsed=${elapsed}ms < interval=${intervalMs}ms), returning success")
             return Result.success()
         }
 
-        Timber.d( "doWork: starting backup...")
         val success = withContext(Dispatchers.IO) {
             try {
-                performAutoBackup(context, directoryUri, includeImages, maxCount, includeSettings, includePlugins)
+                performAutoBackup(directoryUri, includeImages, maxCount, includeSettings, includePlugins)
             } catch (e: Exception) {
                 Timber.e(e, "doWork: BACKUP FAILED")
                 false
             }
         }
 
-        Timber.d( "doWork: COMPLETED, success=$success")
+        Timber.d("doWork: COMPLETED, success=$success")
         return if (success) Result.success() else Result.failure()
     }
 
     private suspend fun performAutoBackup(
-        ctx: Context,
         directoryUri: String,
         backupImages: Boolean,
         maxCount: Int,
         backupSettings: Boolean = true,
         backupPlugins: Boolean = true
     ): Boolean {
-        Timber.d( "performAutoBackup: STARTED")
-        val entryPoint = EntryPointAccessors.fromApplication(
-            ctx.applicationContext,
-            AutoBackupEntryPoint::class.java
-        )
-        val appDatabase = entryPoint.appDatabase()
-        val appRepository = entryPoint.appRepository()
-        val appPreferences = entryPoint.appPreferences()
-        val appFileResolver = entryPoint.appFileResolver()
-        val coverRepository = entryPoint.coverRepository()
-        val scraper = entryPoint.scraper()
-        Timber.d( "performAutoBackup: got dependencies via EntryPoint")
-
-        val pattern = "yyyyMMdd_HHmmss"
-        val timestamp = SimpleDateFormat(pattern, Locale.US).format(Date())
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val fileName = "${AUTO_BACKUP_PREFIX}$timestamp.zip"
 
         val treeUri = Uri.parse(directoryUri)
@@ -242,362 +202,41 @@ class AutoBackupWorker(
             treeUri,
             DocumentsContract.getTreeDocumentId(treeUri)
         )
-        Timber.d( "performAutoBackup: creating file '$fileName'")
         val createUri = DocumentsContract.createDocument(
-            ctx.contentResolver,
+            context.contentResolver,
             docUri,
             "application/zip",
             fileName
         ) ?: run {
-            Timber.e( "performAutoBackup: FAILED to create backup file via SAF")
+            Timber.e("performAutoBackup: FAILED to create backup file via SAF")
             return false
         }
-        Timber.d( "performAutoBackup: file created successfully")
 
-        val tempDbFile = File(ctx.cacheDir, "auto_backup_vacuum_into_${System.currentTimeMillis()}.db")
-        try {
-            // Step 1: clean non-library data
-            Timber.d( "performAutoBackup: clearing non-library data")
-            appRepository.settings.clearNonLibraryData()
-            Timber.d( "performAutoBackup: non-library data cleared")
-
-            // Step 2: verify source database integrity
-            val sourceIntegrity = appDatabase.integrityCheck()
-            if (sourceIntegrity != "ok") {
-                Timber.e( "performAutoBackup: Source database integrity check FAILED: $sourceIntegrity")
-                throw Exception("Source database integrity check failed: $sourceIntegrity")
-            }
-            Timber.d( "performAutoBackup: source database integrity OK")
-
-            // Step 3: VACUUM INTO temporary file
-            try {
-                appDatabase.vacuumInto(tempDbFile.absolutePath)
-                Timber.d( "performAutoBackup: VACUUM INTO done, temp file size: ${tempDbFile.length()}")
-            } catch (e: Exception) {
-                tempDbFile.delete()
-                throw e
-            }
-
-            // Step 4: verify snapshot integrity
-            val snapshotIntegrity = AppDatabase.checkFileIntegrity(ctx, tempDbFile.absolutePath)
-            if (snapshotIntegrity != "ok") {
-                tempDbFile.delete()
-                throw Exception("Auto backup snapshot integrity check failed: $snapshotIntegrity")
-            }
-            Timber.d( "performAutoBackup: snapshot integrity OK")
-        } catch (e: Exception) {
-            // The document was just created and is still empty: safe to remove
-            Timber.e(e, "performAutoBackup: Backup preparation failed, deleting document")
-            deleteBackupDocument(ctx, createUri)
-            throw e
-        }
-
-        Timber.d( "performAutoBackup: writing zip...")
-        try {
-        ctx.contentResolver.openOutputStream(createUri, "wt")?.use { outputStream ->
-            val zip = ZipOutputStream(outputStream)
-
-            // Database
-            run {
-                val entry = ZipEntry("database.sqlite3")
-                entry.method = ZipOutputStream.DEFLATED
-                tempDbFile.inputStream().use {
-                    zip.putNextEntry(entry)
-                    it.copyTo(zip)
-                }
-                Timber.d( "performAutoBackup: Database backed up (${tempDbFile.length()} bytes)")
-            }
-
-            // Settings
-            if (backupSettings) {
-                run {
-                    val entry = ZipEntry("settings.json")
-                    entry.method = ZipOutputStream.DEFLATED
-                    val settingsJson = JSONObject().apply {
-                        put("TRANSLATION_GOOGLE_PA_API_KEYS", appPreferences.TRANSLATION_GOOGLE_PA_API_KEYS.value)
-                        put("TRANSLATION_GEMINI_API_KEY", appPreferences.TRANSLATION_GEMINI_API_KEY.value)
-                        put("TRANSLATION_GEMINI_MODEL", appPreferences.TRANSLATION_GEMINI_MODEL.value)
-                        put("TRANSLATION_OPENAI_BASE_URL", appPreferences.TRANSLATION_OPENAI_BASE_URL.value)
-                        put("TRANSLATION_OPENAI_API_KEYS", appPreferences.TRANSLATION_OPENAI_API_KEYS.value)
-                        put("TRANSLATION_OPENAI_MODEL", appPreferences.TRANSLATION_OPENAI_MODEL.value)
-                        put("LIBRARY_CUSTOM_CATEGORIES", org.json.JSONArray(appPreferences.LIBRARY_CUSTOM_CATEGORIES.value))
-                        put("TRANSLATION_ACTIVE_SYSTEM_PROMPT", appPreferences.TRANSLATION_ACTIVE_SYSTEM_PROMPT.value)
-                        put("TRANSLATION_PROMPT_PRESETS", org.json.JSONArray(
-                            appPreferences.TRANSLATION_PROMPT_PRESETS.value.map { pair ->
-                                JSONObject().apply {
-                                    put("name", pair.first)
-                                    put("prompt", pair.second)
-                                }
-                            }
-                        ))
-                        put("TRANSLATION_NOVEL_PROMPTS", JSONObject().apply {
-                            appPreferences.TRANSLATION_NOVEL_PROMPTS.value.forEach { (url, data) ->
-                                put(url, JSONObject().apply {
-                                    put("title", data.title)
-                                    put("prompt", data.prompt)
-                                    put("appendMode", data.appendMode)
-                                })
-                            }
-                        })
-                        put("TRANSLATION_BOOK_LANG_PAIR", JSONObject().apply {
-                            appPreferences.TRANSLATION_BOOK_LANG_PAIR.value.forEach { (url, pair) ->
-                                put(url, JSONObject().apply {
-                                    put("source", pair.source)
-                                    put("target", pair.target)
-                                })
-                            }
-                        })
-                        put("TRANSLATION_BOOK_ENABLED_MAP", JSONObject().apply {
-                            appPreferences.TRANSLATION_BOOK_ENABLED_MAP.value.forEach { (url, enabled) ->
-                                put(url, enabled)
-                            }
-                        })
-                        put("TRANSLATION_PLUGIN_ENABLED_MAP", JSONObject().apply {
-                            appPreferences.TRANSLATION_PLUGIN_ENABLED_MAP.value.forEach { (id, enabled) ->
-                                put(id, enabled)
-                            }
-                        })
-                        put("TRANSLATION_PLUGIN_LANG_PAIR", JSONObject().apply {
-                            appPreferences.TRANSLATION_PLUGIN_LANG_PAIR.value.forEach { (id, pair) ->
-                                put(id, JSONObject().apply {
-                                    put("source", pair.source)
-                                    put("target", pair.target)
-                                })
-                            }
-                        })
-                        put("TRANSLATION_PLUGIN_PROVIDER", JSONObject().apply {
-                            appPreferences.TRANSLATION_PLUGIN_PROVIDER.value.forEach { (id, provider) ->
-                                put(id, provider)
-                            }
-                        })
-                        put("TRANSLATION_PLUGIN_SCOPE", JSONObject().apply {
-                            appPreferences.TRANSLATION_PLUGIN_SCOPE.value.forEach { (id, scope) ->
-                                put(id, scope)
-                            }
-                        })
-                        put("TRANSLATION_PLUGIN_PROMPTS", JSONObject().apply {
-                            appPreferences.TRANSLATION_PLUGIN_PROMPTS.value.forEach { (id, prompt) ->
-                                put(id, prompt)
-                            }
-                        })
-                        put("TRANSLATION_GLOBAL_MODE", appPreferences.TRANSLATION_GLOBAL_MODE.value)
-                        put("GLOBAL_TRANSLATION_ENABLED", appPreferences.GLOBAL_TRANSLATION_ENABLED.value)
-                        put("GLOBAL_TRANSLATION_PREFERRED_SOURCE", appPreferences.GLOBAL_TRANSLATION_PREFERRED_SOURCE.value)
-                        put("GLOBAL_TRANSLATION_PREFERRED_TARGET", appPreferences.GLOBAL_TRANSLATION_PREFERRED_TARGET.value)
-                        put("USER_REGEX_CLEANUP_RULES", org.json.JSONArray(
-                            appPreferences.USER_REGEX_CLEANUP_RULES.value.map { rule ->
-                                JSONObject().apply {
-                                    put("pattern", rule.pattern)
-                                    put("replacement", rule.replacement)
-                                    put("isEnabled", rule.isEnabled)
-                                    put("description", rule.description)
-                                    put("wholeWordsOnly", rule.wholeWordsOnly)
-                                }
-                            }
-                        ))
-                        put("USER_REGEX_CLEANUP_RULES_PER_NOVEL", JSONObject().apply {
-                            appPreferences.USER_REGEX_CLEANUP_RULES_PER_NOVEL.value.forEach { (url, rules) ->
-                                put(url, org.json.JSONArray(rules.map { rule ->
-                                    JSONObject().apply {
-                                        put("pattern", rule.pattern)
-                                        put("replacement", rule.replacement)
-                                        put("isEnabled", rule.isEnabled)
-                                        put("description", rule.description)
-                                        put("wholeWordsOnly", rule.wholeWordsOnly)
-                                    }
-                                }))
-                            }
-                        })
-                    }.toString()
-                    zip.putNextEntry(entry)
-                    zip.write(settingsJson.toByteArray())
-                    zip.closeEntry()
-                    Timber.d( "performAutoBackup: Settings backed up")
-                }
-            } else {
-                Timber.d( "performAutoBackup: Settings excluded from backup")
-            }
-
-            // Lua extensions
-            if (backupPlugins) {
-                run {
-                    val luaDir = File(ctx.filesDir, "lua_extensions")
-                    if (luaDir.exists() && luaDir.isDirectory) {
-                        val luaFiles = luaDir.listFiles()?.filter { it.isFile && it.extension == "lua" } ?: emptyList()
-                        Timber.d( "performAutoBackup: ${luaFiles.size} Lua extensions found")
-                        luaFiles.forEach { file ->
-                            val entry = ZipEntry("lua_extensions/${file.name}")
-                            entry.method = ZipOutputStream.DEFLATED
-                            file.inputStream().use {
-                                zip.putNextEntry(entry)
-                                it.copyTo(zip)
-                            }
-                        }
-                    } else {
-                        Timber.d( "performAutoBackup: no lua_extensions directory")
-                    }
-                }
-            } else {
-                Timber.d( "performAutoBackup: Plugins excluded from backup")
-            }
-
-            // Images
-            if (backupImages) {
-                // Best-effort: make sure local covers exist before we back them up,
-                // so the archive contains up-to-date artwork (idempotent, skips valid covers).
-                // Isolated so a single book's cover-sync failure cannot abort the whole backup.
-                // Ждём загрузки Lua-плагинов перед первым обращением к scraper:
-                // при холодном старте (WorkManager) loadedSourcesFlow ещё пуст и
-                // coverReferer не найдёт глобал рефера плагина. Таймаут не фейлит
-                // задачу: продолжаем с фолбэком.
+        backupArchiveCreator.createBackupArchive(
+            uri = createUri,
+            backupImages = backupImages,
+            backupSettings = backupSettings,
+            backupPlugins = backupPlugins,
+            prepareCovers = {
                 try {
                     withTimeout(30_000L) { scraper.awaitLoaded() }
                 } catch (e: Exception) {
                     Timber.w(e, "performAutoBackup: timed out waiting for Lua sources, referer falls back")
                 }
-                try {
-                    val books = appRepository.libraryBooks.getAllInLibrary()
-                    backfillCovers(books, appFileResolver, coverRepository, scraper)
-                } catch (e: Exception) {
-                    Timber.e(e, "performAutoBackup: cover backfill failed, continuing backup")
-                }
-
-                Timber.d( "performAutoBackup: backing up images...")
-                val libraryBooks = appRepository.libraryBooks.getAllInLibrary()
-                val libraryFolderNames = libraryBooks
-                    .map { appFileResolver.getLocalBookFolderName(it.url) }
-                    .toSet()
-                Timber.d( "performAutoBackup: ${libraryBooks.size} library books, ${libraryFolderNames.size} unique folders")
-
-                val basePath = appRepository.settings.folderBooks.toPath().parent
-                var imageCount = 0
-                appRepository.settings.folderBooks.walkBottomUp()
-                    .filterNot { it.isDirectory }
-                    .filter { file ->
-                        val relativePath = basePath.relativize(file.toPath()).toString()
-                        val bookFolder = relativePath.split("/", "\\").getOrNull(1) ?: ""
-                        bookFolder in libraryFolderNames
-                    }
-                    .forEach { file ->
-                        val name = basePath.relativize(file.toPath()).toString()
-                        val entry = ZipEntry(name)
-                        entry.method = ZipOutputStream.DEFLATED
-                        file.inputStream().use {
-                            zip.putNextEntry(entry)
-                            it.copyTo(zip)
-                        }
-                        imageCount++
-                    }
-                Timber.d( "performAutoBackup: $imageCount images backed up")
-            } else {
-                Timber.d( "performAutoBackup: images not included")
-            }
-
-            zip.close()
-            Timber.d( "performAutoBackup: zip closed")
-        } ?: run {
-            Timber.e( "performAutoBackup: FAILED to open output stream")
-            deleteBackupDocument(ctx, createUri)
-            return false
-        }
-        } catch (e: Exception) {
-            // Remove the partially written document, then propagate to doWork
-            Timber.e(e, "performAutoBackup: Backup failed, deleting partial document")
-            deleteBackupDocument(ctx, createUri)
-            throw e
-        } finally {
-            tempDbFile.delete()
-        }
+                val books = appRepository.libraryBooks.getAllInLibrary()
+                backfillCovers(books, appFileResolver, coverRepository, scraper)
+            },
+        )
 
         try {
-            validateBackupArchive(ctx, createUri)
-        } catch (e: Exception) {
-            if (e is BackupValidationException || e is ZipException) {
-                Timber.e(e, "performAutoBackup: Backup archive rejected, deleting document")
-                deleteBackupDocument(ctx, createUri)
-            } else {
-                Timber.e(e, "performAutoBackup: Verification failed with infrastructure error, keeping document")
-            }
-            throw e
-        }
-
-        try {
-            Timber.d( "performAutoBackup: rotating old backups (maxCount=$maxCount)")
-            rotateAutoBackups(ctx, directoryUri, maxCount)
+            backupArchiveCreator.rotateAutoBackups(directoryUri, maxCount, AUTO_BACKUP_PREFIX)
         } catch (e: Exception) {
             Timber.e(e, "performAutoBackup: Rotation FAILED")
         }
 
         appPreferences.BACKUP_AUTO_LAST_TIMESTAMP.value = System.currentTimeMillis()
-        Timber.d( "performAutoBackup: COMPLETED successfully")
+        Timber.d("performAutoBackup: COMPLETED successfully")
         return true
-    }
-
-    /**
-     * Verifies the finished backup archive at [uri]. Throws
-     * [BackupValidationException] or [ZipException] when the archive is
-     * rejected and the document must be deleted; any other exception is an
-     * infrastructure failure and the document must be kept.
-     */
-    private fun validateBackupArchive(ctx: Context, uri: Uri) {
-        val input = ctx.contentResolver.openInputStream(uri)
-            ?: throw IOException("Cannot open backup document for validation")
-        input.use { stream -> BackupArchiveValidator.validate(stream) }
-    }
-
-    private fun deleteBackupDocument(ctx: Context, uri: Uri) {
-        try {
-            ctx.contentResolver.delete(uri, null, null)
-        } catch (e: Exception) {
-            Timber.e(e, "performAutoBackup: Failed to delete backup document")
-        }
-    }
-
-    private fun rotateAutoBackups(ctx: Context, directoryUri: String, maxCount: Int) {
-        if (maxCount <= 0) return
-
-        val treeUri = Uri.parse(directoryUri)
-        val docId = DocumentsContract.getTreeDocumentId(treeUri)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
-
-        data class BackupFile(val documentId: String, val lastModified: Long)
-        val backupFiles = mutableListOf<BackupFile>()
-
-        ctx.contentResolver.query(childrenUri, null, null, null, null)?.use { cursor ->
-            while (cursor.moveToNext()) {
-                val docIdChild = cursor.getString(
-                    cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                )
-                val displayName = cursor.getString(
-                    cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                )
-                val lastModified = cursor.getLong(
-                    cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-                )
-                if (displayName.startsWith(AUTO_BACKUP_PREFIX) && displayName.endsWith(".zip")) {
-                    backupFiles.add(BackupFile(docIdChild, lastModified))
-                }
-            }
-        }
-
-        Timber.d( "rotateAutoBackups: found ${backupFiles.size} backup files, maxCount=$maxCount")
-        backupFiles.sortBy { it.lastModified }
-
-        if (backupFiles.size > maxCount) {
-            val toDelete = backupFiles.size - maxCount
-            Timber.d( "rotateAutoBackups: deleting $toDelete old backups")
-            for (i in 0 until toDelete) {
-                try {
-                    val deleteUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, backupFiles[i].documentId)
-                    ctx.contentResolver.delete(deleteUri, null, null)
-                    Timber.d( "rotateAutoBackups: deleted '${backupFiles[i].documentId}'")
-                } catch (e: Exception) {
-                    Timber.e(e, "rotateAutoBackups: FAILED to delete '${backupFiles[i].documentId}'")
-                }
-            }
-        } else {
-            Timber.d( "rotateAutoBackups: no rotation needed")
-        }
     }
 }
 

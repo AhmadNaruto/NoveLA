@@ -1,6 +1,13 @@
 package my.noveldokusha.logging
 
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import my.noveldokusha.core.AppLogFiles
 import timber.log.Timber
 import java.io.File
@@ -9,7 +16,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Timber.Tree that appends logs to a file.
+ * Timber.Tree that asynchronously appends logs to a file via a bounded [Channel]
+ * so callers on Main/OkHttp threads never block on disk I/O.
  * Only logs at or above [minPriority] are written.
  * On overflow the current file is kept as `<name>.1` (one previous copy),
  * so crash reports from the session before rotation are not lost.
@@ -20,9 +28,36 @@ class FileTree(
     private val maxFileSizeBytes: Long = MAX_FILE_SIZE
 ) : Timber.Tree() {
 
+    private data class QueuedLog(
+        val timestampMs: Long,
+        val level: String,
+        val tag: String?,
+        val message: String,
+        val throwable: Throwable?,
+    )
+
+    private val queue = Channel<QueuedLog>(
+        capacity = QUEUE_CAPACITY,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val writerScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO.limitedParallelism(1)
+    )
+
     init {
-        file.parentFile?.mkdirs()
-        rotateIfNeeded()
+        writerScope.launch {
+            synchronized(AppLogFiles.lock) {
+                runCatching {
+                    file.parentFile?.mkdirs()
+                    rotateIfNeeded()
+                }
+            }
+            for (entry in queue) {
+                writeEntry(entry)
+            }
+        }
     }
 
     override fun isLoggable(tag: String?, priority: Int): Boolean = priority >= minPriority
@@ -35,16 +70,26 @@ class FileTree(
             Log.DEBUG -> "D"
             else -> "V"
         }
+        queue.trySend(
+            QueuedLog(
+                timestampMs = System.currentTimeMillis(),
+                level = level,
+                tag = tag,
+                message = message,
+                throwable = t,
+            )
+        )
+    }
+
+    private fun writeEntry(entry: QueuedLog) {
         synchronized(AppLogFiles.lock) {
             try {
-                // Rotate if needed (check inside lock for thread safety)
                 file.parentFile?.mkdirs()
                 rotateIfNeeded()
-                val timestamp = DATE_FORMAT.format(Date())
-                // Log.getStackTraceString возвращает "" для null — стек дописываем только если он есть
-                val stack = Log.getStackTraceString(t)
+                val timestamp = DATE_FORMAT.format(Date(entry.timestampMs))
+                val stack = Log.getStackTraceString(entry.throwable)
                 val stackSuffix = if (stack.isEmpty()) "" else "\n$stack"
-                val line = "$timestamp $level/${tag ?: "unknown"}: $message$stackSuffix\n"
+                val line = "$timestamp ${entry.level}/${entry.tag ?: "unknown"}: ${entry.message}$stackSuffix\n"
                 file.appendText(line)
             } catch (_: Exception) {
                 // Swallow — logging should never crash the app
@@ -52,7 +97,7 @@ class FileTree(
         }
     }
 
-    // Вызывается только под lock (или в init до публикации объекта)
+    // Must be called only while holding AppLogFiles.lock.
     private fun rotateIfNeeded() {
         if (!file.exists() || file.length() <= maxFileSizeBytes) return
         val backup = File(file.parentFile, file.name + ".1")
@@ -61,8 +106,9 @@ class FileTree(
     }
 
     companion object {
-        // ponytail: SimpleDateFormat не потокобезопасен, но вызывается только внутри AppLogFiles.lock
+        // Guarded by AppLogFiles.lock (called exclusively inside writeEntry).
         private val DATE_FORMAT = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
         private const val MAX_FILE_SIZE = 5L * 1024 * 1024 // 5 MB
+        private const val QUEUE_CAPACITY = 256
     }
 }

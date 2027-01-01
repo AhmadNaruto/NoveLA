@@ -94,7 +94,7 @@ interface LibraryDao {
 
     @Query(
         """
-        SELECT Book.*, COUNT(Chapter.read) AS chaptersCount, SUM(Chapter.read) AS chaptersReadCount
+        SELECT Book.*, COUNT(Chapter.read) AS chaptersCount, COALESCE(SUM(Chapter.read), 0) AS chaptersReadCount
         FROM Book
         LEFT JOIN Chapter ON Chapter.bookUrl = Book.url
         WHERE Book.inLibrary == 1

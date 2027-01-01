@@ -5,6 +5,7 @@ package my.noveldokusha.scraper
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.CancellationException
@@ -71,9 +72,15 @@ class LuaEngine @Inject constructor(
      * LuaSourceAdapter); ThreadLocal does not survive dispatcher switches.
      */
     fun <T> withForceNetwork(block: () -> T): T {
+        val previous = forceNetworkFlag.get()
         forceNetworkFlag.set(true)
-        try { return block() } finally { forceNetworkFlag.set(false) }
+        try { return block() } finally { forceNetworkFlag.set(previous) }
     }
+
+    suspend fun <T> withForceNetworkContext(block: suspend () -> T): T =
+        withContext(forceNetworkFlag.asContextElement(true)) {
+            block()
+        }
 
     private val pendingShowError = ThreadLocal<Triple<String, String, String?>?>()
 
