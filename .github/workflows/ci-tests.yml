@@ -3,7 +3,11 @@ name: Feature CI Tests
 on:
   push:
     branches:
+      - default
       - 'feat/**'
+  pull_request:
+    branches:
+      - default
   workflow_dispatch:
 
 permissions:
@@ -29,7 +33,7 @@ jobs:
           java-version: 21
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6.3.0
+        uses: gradle/actions/setup-gradle@v6.5.0
 
       - name: Run unit tests (core, networking, webview, reader, chaptersList)
         run: ./gradlew :core:testDebugUnitTest :networking:testDebugUnitTest :features:webview:testDebugUnitTest :features:reader:testDebugUnitTest :features:chaptersList:testDebugUnitTest --stacktrace
