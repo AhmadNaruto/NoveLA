@@ -5,6 +5,11 @@ import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import timber.log.Timber
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicLong
 
 class ScraperCookieJar : CookieJar {
 
@@ -18,6 +23,7 @@ class ScraperCookieJar : CookieJar {
     // навсегда отключать куки для всех последующих запросов.
     @Volatile
     private var cachedManager: CookieManager? = null
+    private val lastFlushAtMs = AtomicLong(0L)
 
     private fun manager(): CookieManager? {
         cachedManager?.let { return it }
@@ -56,8 +62,17 @@ class ScraperCookieJar : CookieJar {
     }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        if (cookies.isEmpty()) return
         val cm = manager() ?: return
+        var hasCriticalCookie = false
+        val dateFormat = COOKIE_DATE_FORMAT.get()
+
         cookies.forEach { cookie ->
+            if (cookie.name == "cf_clearance" ||
+                (cookie.expiresAt != Long.MIN_VALUE && cookie.expiresAt != Long.MAX_VALUE)
+            ) {
+                hasCriticalCookie = true
+            }
             // cookie.toString() возвращает только "name=value" без атрибутов.
             // Строим Set-Cookie строку вручную чтобы сохранить expires и domain,
             // иначе cf_clearance протухнет сразу после закрытия приложения.
@@ -69,13 +84,8 @@ class ScraperCookieJar : CookieJar {
                 }
                 append("; Path=${cookie.path}")
 
-                if (cookie.expiresAt != Long.MIN_VALUE && cookie.expiresAt != Long.MAX_VALUE) {
-                    val date = java.util.Date(cookie.expiresAt)
-                    val fmt = java.text.SimpleDateFormat(
-                        "EEE, dd MMM yyyy HH:mm:ss zzz",
-                        java.util.Locale.US
-                    ).apply { timeZone = java.util.TimeZone.getTimeZone("GMT") }
-                    append("; Expires=${fmt.format(date)}")
+                if (cookie.expiresAt != Long.MIN_VALUE && cookie.expiresAt != Long.MAX_VALUE && dateFormat != null) {
+                    append("; Expires=${dateFormat.format(Date(cookie.expiresAt))}")
                 }
 
                 if (cookie.secure) append("; Secure")
@@ -87,7 +97,25 @@ class ScraperCookieJar : CookieJar {
             val saveUrl = "${url.scheme}://${cookie.domain.trimStart('.')}"
             cm.setCookie(saveUrl, setCookieString)
         }
-        // flush() один раз после батча
-        cm.flush()
+
+        // Critical/persistent cookies flush immediately; transient ones throttle disk IPC to at most once per 2s.
+        val now = System.currentTimeMillis()
+        val prev = lastFlushAtMs.get()
+        if (hasCriticalCookie || (now - prev) >= FLUSH_THROTTLE_MS) {
+            if (lastFlushAtMs.compareAndSet(prev, now) || hasCriticalCookie) {
+                lastFlushAtMs.set(now)
+                cm.flush()
+            }
+        }
+    }
+
+    private companion object {
+        private const val FLUSH_THROTTLE_MS = 2_000L
+        private val COOKIE_DATE_FORMAT = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat =
+                SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("GMT")
+                }
+        }
     }
 }

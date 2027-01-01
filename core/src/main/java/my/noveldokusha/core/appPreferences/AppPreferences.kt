@@ -1270,6 +1270,18 @@ class AppPreferences @Inject constructor(
         override var value by SharedPreference_Boolean(name, preferences, true)
     }
 
+    val NETWORK_IPV4_ONLY = object : Preference<Boolean>("NETWORK_IPV4_ONLY") {
+        override var value by SharedPreference_Boolean(name, preferences, false)
+    }
+
+    val NETWORK_DOH_MODE = object : Preference<DohMode>("NETWORK_DOH_MODE") {
+        override var value by SharedPreference_Enum(
+            name,
+            preferences,
+            DohMode.SYSTEM_FIRST
+        ) { runCatching { enumValueOf<DohMode>(it) }.getOrDefault(DohMode.SYSTEM_FIRST) }
+    }
+
     val CLOUDFLARE_CHALLENGE_TIMEOUT_SECONDS = object : Preference<Int>("CLOUDFLARE_CHALLENGE_TIMEOUT_SECONDS") {
         override var value by SharedPreference_Int(name, preferences, 120)
     }

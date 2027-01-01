@@ -171,4 +171,32 @@ class ServerErrorRetryInterceptorTest {
         }
         assertEquals("терминальная ошибка обхода: ретраев не было", 1, proceeds.get())
     }
+
+    @Test
+    fun `retryIoExceptions false propagates IOException without retry while still retrying 503`() {
+        val proceeds = AtomicInteger(0)
+        val failClient = OkHttpClient.Builder()
+            .addInterceptor(ServerErrorRetryInterceptor(maxRetries = 3, initialBackoffMs = 1, retryIoExceptions = false))
+            .addInterceptor(object : Interceptor {
+                override fun intercept(chain: Interceptor.Chain): Response {
+                    proceeds.incrementAndGet()
+                    throw IOException("timeout")
+                }
+            })
+            .build()
+
+        assertThrows(IOException::class.java) {
+            failClient.newCall(Request.Builder().url("http://example.com/").get().build()).execute()
+        }
+        assertEquals(1, proceeds.get())
+
+        val url = startServer(failCount = 1)
+        val statusClient = OkHttpClient.Builder()
+            .addInterceptor(ServerErrorRetryInterceptor(maxRetries = 3, initialBackoffMs = 1, retryIoExceptions = false))
+            .build()
+        statusClient.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
+            assertEquals(200, response.code)
+        }
+        assertEquals(2, hits.get())
+    }
 }

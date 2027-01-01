@@ -1,0 +1,55 @@
+name: Feature CI Tests
+
+on:
+  push:
+    branches:
+      - default
+      - 'feat/**'
+  pull_request:
+    branches:
+      - default
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: Networking & WebView Tests + Debug Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Clone repo
+        uses: actions/checkout@v7
+
+      - name: Set up JDK environment
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6.5.0
+
+      - name: Run unit tests (core, networking, webview, reader, chaptersList)
+        run: ./gradlew :core:testDebugUnitTest :networking:testDebugUnitTest :features:webview:testDebugUnitTest :features:reader:testDebugUnitTest :features:chaptersList:testDebugUnitTest --stacktrace
+
+      - name: Verify debug build (networking, webview, app)
+        run: ./gradlew :networking:compileDebugKotlin :features:webview:compileDebugKotlin assembleDebug --stacktrace
+
+      - name: Upload Compose compiler reports (libraryExplorer & reader)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: compose-reports
+          path: |
+            features/libraryExplorer/build/compose_reports/
+            features/libraryExplorer/build/compose_metrics/
+            features/reader/build/compose_reports/
+            features/reader/build/compose_metrics/
+          if-no-files-found: warn
+          retention-days: 7

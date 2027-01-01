@@ -37,6 +37,13 @@ word_database-wal
 *.log
 *.tmp
 *.bak
+*.hprof
+build.log
+hs_err_pid*.log
+
+# Build artifacts
+*.apk
+*.aab
 
 # Scripts
 undetected_chrome.bat
@@ -59,4 +66,3 @@ repomix.config.json
 /.codegraph
 /.opencode
 /.planning
-/docs

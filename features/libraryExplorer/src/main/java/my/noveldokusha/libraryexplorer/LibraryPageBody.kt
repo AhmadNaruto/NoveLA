@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,20 +105,24 @@ internal fun LibraryPageBody(
                     exit = fadeOut(animationSpec = tween(300)) + scaleOut(animationSpec = tween(300))
                 ) {
                     Box {
+                        val bookUrl = it.book.url
+                        val rating = it.book.rating
                         val notReadCount = (it.chaptersCount - it.chaptersReadCount).coerceAtLeast(0)
+                        val itemOnClick = remember(bookUrl, onClick) { { onClick(it) } }
+                        val itemOnLongClick = remember(bookUrl, onLongClick) { { onLongClick(it) } }
                         BookImageButtonView(
-                            title = translatedTitles[it.book.url]?.takeIf { t -> t.isNotBlank() } ?: it.book.title,
+                            title = translatedTitles[bookUrl]?.takeIf { t -> t.isNotBlank() } ?: it.book.title,
                             coverImageModel = rememberResolvedBookImagePath(
-                                bookUrl = it.book.url,
+                                bookUrl = bookUrl,
                                 imagePath = it.book.coverImageUrl
                             ),
-                            onClick = { onClick(it) },
-                            onLongClick = { onLongClick(it) },
+                            onClick = itemOnClick,
+                            onLongClick = itemOnLongClick,
                             sourceStripUnreadCount = notReadCount,
-                            sourceStripSourceName = getSourceName(it.book.url),
+                            sourceStripSourceName = getSourceName(bookUrl),
                             sourceStripPosition = sourceStripPosition,
                             fadeInDurationMillis = 250,
-                            topRightBadge = { BookRatingBadge(rating = it.book.rating) },
+                            topRightBadge = { BookRatingBadge(rating = rating) },
                             forceCache = true
                         )
 
@@ -147,18 +152,20 @@ internal fun LibraryPageBody(
         val context = LocalContext.current
         val imageLoader = SingletonImageLoader.get(context)
         val appFileResolver = remember(context) { AppFileResolver(context) }
-        LaunchedEffect(gridState, list) {
+        val latestList by rememberUpdatedState(list)
+        LaunchedEffect(gridState) {
             val pendingPrefetch = mutableListOf<coil3.request.Disposable>()
             snapshotFlow {
                 gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             }.collect { lastVisibleIndex ->
                 pendingPrefetch.forEach { it.dispose() }
                 pendingPrefetch.clear()
+                val currentList = latestList
                 val prefetchCount = 5
                 val startIndex = lastVisibleIndex + 1
-                val endIndex = minOf(startIndex + prefetchCount, list.size)
+                val endIndex = minOf(startIndex + prefetchCount, currentList.size)
                 for (i in startIndex until endIndex) {
-                    val book = list[i]
+                    val book = currentList[i]
                     val request = ImageRequest.Builder(context)
                         .data(appFileResolver.resolvedBookImagePath(
                             bookUrl = book.book.url,

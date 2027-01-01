@@ -15,7 +15,6 @@ dependencies {
     implementation(projects.data)
     implementation(projects.scraper)
     implementation(projects.navigation)
-    implementation(projects.networking)
     implementation(projects.tooling.localDatabase)
 
     implementation(libs.androidx.lifecycle.viewmodel.ktx)

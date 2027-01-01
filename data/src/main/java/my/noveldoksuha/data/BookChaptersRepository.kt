@@ -61,20 +61,38 @@ class BookChaptersRepository @Inject constructor(
         chapterDao.getChaptersWithContextFlow(bookUrl)
 
     suspend fun merge(newChapters: List<Chapter>, bookUrl: String) = withContext(Dispatchers.IO) {
-        val current = chapters(bookUrl).associateBy { it.url }.toMutableMap()
-        for (chapter in newChapters)
-            current.merge(
-                chapter.url,
-                chapter
-            ) { old, new -> old.copy(title = new.title.ifBlank { old.title }, position = new.position, uploaded = new.uploaded ?: old.uploaded, volume = new.volume ?: old.volume) }
-        appDatabase.transaction {
-            insertReplace(current.values.toList())
+        val currentByUrl = chapters(bookUrl).associateBy { it.url }
+        val toUpsert = mutableListOf<Chapter>()
 
-            if (newChapters.isNotEmpty() && newChapters.size >= current.size * 0.3) {
-                val newUrls = newChapters.map { it.url }.toSet()
-                val removedUrls = current.keys.filter { it !in newUrls }
+        for (chapter in newChapters) {
+            val existing = currentByUrl[chapter.url]
+            if (existing == null) {
+                toUpsert.add(chapter)
+            } else {
+                val merged = existing.copy(
+                    title = chapter.title.ifBlank { existing.title },
+                    position = chapter.position,
+                    uploaded = chapter.uploaded ?: existing.uploaded,
+                    volume = chapter.volume ?: existing.volume
+                )
+                if (merged != existing) {
+                    toUpsert.add(merged)
+                }
+            }
+        }
+
+        appDatabase.transaction {
+            if (toUpsert.isNotEmpty()) {
+                insertReplace(toUpsert)
+            }
+
+            if (newChapters.isNotEmpty() && newChapters.size >= currentByUrl.size * 0.3) {
+                val newUrls = newChapters.mapTo(HashSet(newChapters.size)) { it.url }
+                val removedUrls = currentByUrl.keys.filter { it !in newUrls }
                 if (removedUrls.isNotEmpty()) {
-                    chapterDao.removeByUrls(removedUrls)
+                    removedUrls.chunked(500).forEach { chunk ->
+                        chapterDao.removeByUrls(chunk)
+                    }
                 }
             }
         }

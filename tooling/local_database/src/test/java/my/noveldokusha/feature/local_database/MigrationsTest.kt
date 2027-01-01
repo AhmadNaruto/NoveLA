@@ -314,4 +314,51 @@ class MigrationsTest {
             }
         }
     }
+
+    @Test
+    fun `v36 to v37 replaces Chapter bookUrl index with composite indices and indexes BookTranslation`() {
+        dbFile.parentFile?.mkdirs()
+        dbFile.delete()
+
+        helper.createDatabase(36).use { connection ->
+            val db = (connection as SupportSQLiteConnection).db
+            db.execSQL(
+                "INSERT INTO Chapter (title, url, bookUrl, position, read, lastReadPosition, lastReadOffset) " +
+                    "VALUES ('Ch1', 'https://book/1/ch/1', 'https://book/1', 0, 1, 0, 0)"
+            )
+            db.execSQL(
+                "INSERT INTO BookTranslation (bookUrl, sourceLang, targetLang, titleTranslation, descriptionTranslation) " +
+                    "VALUES ('https://book/1', 'en', 'ru', 'Title RU', 'Desc RU')"
+            )
+        }
+
+        val migrated = helper.runMigrationsAndValidate(
+            37,
+            databaseMigrations().toList()
+        )
+        migrated.use { connection ->
+            val db = (connection as SupportSQLiteConnection).db
+            db.query(
+                "SELECT name FROM sqlite_master WHERE type='index' AND name = 'index_Chapter_bookUrl'"
+            ).use { c ->
+                assertTrue("old index_Chapter_bookUrl should be dropped", !c.moveToFirst())
+            }
+            db.query(
+                "SELECT name FROM sqlite_master WHERE type='index' AND name IN " +
+                    "('index_Chapter_bookUrl_position', 'index_Chapter_bookUrl_read', 'index_BookTranslation_targetLang_bookUrl')"
+            ).use { c ->
+                val found = mutableSetOf<String>()
+                while (c.moveToNext()) found.add(c.getString(0))
+                assertTrue("missing new composite indices: $found", found.size == 3)
+            }
+            db.query("SELECT COUNT(*) FROM Chapter").use { c ->
+                c.moveToFirst()
+                assertTrue("chapter row lost", c.getInt(0) == 1)
+            }
+            db.query("SELECT COUNT(*) FROM BookTranslation").use { c ->
+                c.moveToFirst()
+                assertTrue("book translation row lost", c.getInt(0) == 1)
+            }
+        }
+    }
 }

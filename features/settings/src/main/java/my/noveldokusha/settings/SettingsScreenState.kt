@@ -6,8 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import my.noveldokusha.core.domain.RemoteAppVersion
 import my.noveldokusha.coreui.theme.AppTheme
 import my.noveldokusha.coreui.theme.DarkMode
-import my.noveldokusha.core.appPreferences.AppLanguage
-import my.noveldokusha.core.appPreferences.AppLanguageProvider
+import my.noveldokusha.core.appPreferences.DohMode
 import my.noveldokusha.core.appPreferences.NovelPromptData
 
 enum class CleanConfirmationType { DATABASE, IMAGES_FOLDER, NOVEL_CACHE, LOGS }
@@ -33,6 +32,8 @@ data class SettingsScreenState(
     val scraperUserAgent: MutableState<String>,
     val cloudflareBypassEnabled: MutableState<Boolean>,
     val cloudflareChallengeTimeoutSeconds: MutableState<Int>,
+    val ipv4Only: MutableState<Boolean> = mutableStateOf(false),
+    val dohMode: MutableState<DohMode> = mutableStateOf(DohMode.SYSTEM_FIRST),
     // OpenAI-compatible
     val openAiBaseUrl: State<String>,
     val openAiApiKeys: State<String>,

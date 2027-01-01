@@ -34,7 +34,6 @@ import my.noveldokusha.coreui.states.NotificationsCenter
 import my.noveldokusha.coreui.states.text
 import my.noveldokusha.coreui.states.title
 import my.noveldokusha.data.AppRepository
-import my.noveldokusha.data.ScraperRepository
 import my.noveldokusha.feature.local_database.BookWithContext
 import my.noveldokusha.feature.local_database.DAOs.ReadingHistoryDao
 import my.noveldokusha.feature.local_database.tables.Book
@@ -65,7 +64,6 @@ internal data class LibraryUiState(
 internal class LibraryViewModel @Inject constructor(
     private val appPreferences: AppPreferences,
     private val appRepository: AppRepository,
-    private val scraperRepository: ScraperRepository,
     @ApplicationContext private val context: Context,
     private val libraryUpdatesInteractions: LibraryUpdatesInteractions,
     private val notificationsCenter: NotificationsCenter,

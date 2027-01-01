@@ -40,7 +40,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 
@@ -82,6 +81,7 @@ internal fun <T : View> WebViewScreen(
     onClearCookiesClicked: () -> Unit,
     onCopyUrlClicked: () -> Unit,
     // Дефолты до подключения состояния: WebViewActivity передаёт значения после инициализации.
+    loadProgress: Int = 100,
     translationEnabled: Boolean = false,
     isTranslated: Boolean = false,
     onTranslateClicked: () -> Unit = {},
@@ -203,6 +203,14 @@ internal fun <T : View> WebViewScreen(
                             icon = Icons.Default.Delete,
                             label = "Clear",
                             onClick = onClearCookiesClicked
+                        )
+                    }
+                    if (loadProgress in 1..99) {
+                        LinearProgressIndicator(
+                            progress = { loadProgress / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
                         )
                     }
                 }

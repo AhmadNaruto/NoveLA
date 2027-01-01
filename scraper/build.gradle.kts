@@ -3,8 +3,6 @@ plugins {
     alias(libs.plugins.noveldokusha.android.compose)
     alias(libs.plugins.kotlin.parcelize)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.hilt)
-    alias(libs.plugins.ksp)
 }
 
 android {
@@ -26,10 +24,6 @@ dependencies {
 
     // Lua native engine
     implementation(projects.tooling.luaEngine)
-
-    // Hilt
-    implementation(libs.hilt.android)
-    ksp(libs.hilt.compiler)
 
     androidTestImplementation(libs.test.androidx.espresso.core)
 

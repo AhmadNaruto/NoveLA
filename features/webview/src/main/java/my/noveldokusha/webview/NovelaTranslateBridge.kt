@@ -77,8 +77,15 @@ class NovelaTranslateBridge(
         // Гейт: до клика пользователя страница не может запустить перевод
         // (произвольные скрипты не жгут квоту/ключи провайдера).
         if (!active) return
-        val jsonArray = JSONArray(jsonTexts)
-        val texts = List(jsonArray.length()) { i -> jsonArray.getString(i) }
+        val texts = try {
+            val jsonArray = JSONArray(jsonTexts)
+            if (jsonArray.length() == 0) return
+            List(minOf(jsonArray.length(), MAX_BATCH_ITEMS)) { i -> jsonArray.optString(i, "") }
+        } catch (e: Exception) {
+            Timber.w(e, "Invalid JSON payload from WebView translator")
+            return
+        }
+        if (texts.all { it.isBlank() }) return
         lifecycleScope.launch {
             runCatching {
                 translationSemaphore.withPermit {
@@ -122,5 +129,9 @@ class NovelaTranslateBridge(
                     Timber.w(e, "Ошибка перевода батча")
                 }
         }
+    }
+
+    private companion object {
+        private const val MAX_BATCH_ITEMS = 100
     }
 }

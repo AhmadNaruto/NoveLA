@@ -15,12 +15,13 @@ import java.io.IOException
 object BudgetedCall
 
 /**
- * Retry для transient server errors (502/503/504) с экспоненциальным backoff.
+ * Retry для transient server errors (429/502/503/504) с экспоненциальным backoff и поддержкой Retry-After.
  * Ретраит только GET-запросы (идемпотентные).
  */
 class ServerErrorRetryInterceptor(
     private val maxRetries: Int = 4,
-    private val initialBackoffMs: Long = 500
+    private val initialBackoffMs: Long = 500,
+    private val retryIoExceptions: Boolean = true,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -29,16 +30,12 @@ class ServerErrorRetryInterceptor(
             return chain.proceed(request)
         }
         // Cache-only запрос (Coil офлайн: only-if-cached) — OkHttp отвечает
-        // 504 из кэша мгновенно и в сеть не ходит. Повтор бессмыслен:
-        // ответ офлайн детерминирован, а backoff (до 7.5с) тормозит
-        // авто-ретраи ImageView вместо быстрого показа кнопки retry.
+        // 504 из кэша мгновенно и в сеть не ходит.
         if (request.header("Cache-Control")?.contains("only-if-cached") == true) {
             return chain.proceed(request)
         }
         // Вызов с жёстким бюджетом (NetworkClient.callWithTimeout) — одна попытка
-        // без ретраев и без backoff-сна: после callTimeout остальные попытки падают
-        // мгновенно (вызов уже отменён), но Thread.sleep идёт в полную величину и
-        // вылезает за бюджет (проверено: 8с бюджета → 15.5с факта при 4 ретраях).
+        // без ретраев и без backoff-сна.
         if (request.tag(BudgetedCall::class.java) != null) {
             return chain.proceed(request)
         }
@@ -47,12 +44,16 @@ class ServerErrorRetryInterceptor(
         var lastException: IOException? = null
 
         repeat(maxRetries + 1) { attempt ->
+            if (chain.call().isCanceled()) {
+                throw IOException("Canceled")
+            }
+
             val response = try {
                 chain.proceed(request)
             } catch (e: IOException) {
-                // CF-обход терминален: ретрай лишь повторяет цикл WebView
-                // (15с авто + 35с manual) и съедает бюджет таймаута.
-                if (e is CloudfareVerificationBypassFailedException) throw e
+                // CF-обход терминален; если retryIoExceptions == false, сетевые сбои
+                // ретраит верхний цикл ScraperNetworkClient.call() без двойного умножения.
+                if (e is CloudfareVerificationBypassFailedException || !retryIoExceptions) throw e
                 lastException = e
                 null
             }
@@ -62,28 +63,45 @@ class ServerErrorRetryInterceptor(
             }
 
             if (attempt < maxRetries) {
-                // Закрываем ДО sleep и ДО следующего chain.proceed: okhttp бросает
-                // IllegalStateException ("previous response is still open"), пока тело
-                // предыдущего ответа не закрыто. Сон с открытым коннектом держит пул.
+                val backoff = resolveBackoffMs(response, attempt)
+                // Закрываем ДО sleep и ДО следующего chain.proceed, чтобы не держать соединение.
                 response?.close()
-                val backoff = initialBackoffMs * (1 shl attempt) // exponential: 500, 1000, 2000
                 Timber.d("ServerErrorRetry: ${response?.code ?: "exception"} on ${request.url.host}, retry ${attempt + 1}/$maxRetries in ${backoff}ms")
-                Thread.sleep(backoff)
+                sleepCancellable(backoff, chain)
             } else {
-                lastResponse = response // финальная попытка — отдаём вызывающему
+                lastResponse = response
             }
         }
 
-        // All retries exhausted
         lastResponse?.let { return it }
         throw lastException ?: IOException("All retries exhausted")
+    }
+
+    private fun resolveBackoffMs(response: Response?, attempt: Int): Long {
+        val retryAfterSeconds = response?.header("Retry-After")?.trim()?.toLongOrNull()
+        if (retryAfterSeconds != null && retryAfterSeconds > 0) {
+            return (retryAfterSeconds * 1000L).coerceIn(100L, MAX_RETRY_AFTER_MS)
+        }
+        return (initialBackoffMs * (1L shl attempt)).coerceAtMost(MAX_BACKOFF_MS)
+    }
+
+    private fun sleepCancellable(totalMs: Long, chain: Interceptor.Chain) {
+        if (totalMs <= 0L) return
+        var remaining = totalMs
+        while (remaining > 0L) {
+            if (chain.call().isCanceled()) throw IOException("Canceled")
+            val slice = minOf(remaining, SLEEP_SLICE_MS)
+            Thread.sleep(slice)
+            remaining -= slice
+        }
     }
 
     private fun isRetryable(code: Int): Boolean = code in RETRYABLE_CODES
 
     companion object {
-        // ponytail: 502/503/504 — typical transient CDN errors. 429 — rate limit
-        // from CDN (not CF challenge — CF-interop handles those separately).
+        private const val MAX_BACKOFF_MS = 3_000L
+        private const val MAX_RETRY_AFTER_MS = 5_000L
+        private const val SLEEP_SLICE_MS = 100L
         private val RETRYABLE_CODES = setOf(429, 502, 503, 504)
     }
 }

@@ -15,7 +15,6 @@ dependencies {
     implementation(projects.data)
     implementation(projects.scraper)
     implementation(projects.navigation)
-    implementation(projects.networking)
     implementation(projects.tooling.localDatabase)
     implementation(projects.features.extensions)
     implementation(projects.tooling.novelMigration)
@@ -25,7 +24,4 @@ dependencies {
     implementation(libs.compose.androidx.lifecycle.viewmodel)
     implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.compose.coil)
-
-    // Hilt
-    implementation(libs.hilt.android)
 }

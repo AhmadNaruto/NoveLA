@@ -5,8 +5,6 @@ plugins {
     alias(libs.plugins.noveldokusha.android.compose)
     alias(libs.plugins.kotlin.parcelize)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.hilt)
-    alias(libs.plugins.ksp)
 }
 
 class CLICustomSettings(private val project: Project) {
@@ -38,8 +36,8 @@ android {
 
     defaultConfig {
         applicationId = "my.novela"
-        versionCode = 41
-        versionName = "1.7.0"
+        versionCode = 42
+        versionName = "1.8.0"
         base.archivesName.set("NoveLA_v$versionName")
         manifestPlaceholders["appLabel"] = "NoveLA"
         ndk {
@@ -83,7 +81,6 @@ android {
 
     buildFeatures {
         viewBinding = true
-        buildConfig = true
     }
 
     packaging {
@@ -159,10 +156,7 @@ dependencies {
     // Serialization
     implementation(libs.kotlinx.serialization.json)
 
-    // Dependency injection
-    implementation(libs.hilt.android)
-    ksp(libs.hilt.compiler)
-    ksp(libs.hilt.androidx.compiler)
+    // Dependency injection (Hilt core + compiler provided by noveldokusha.android.application)
     implementation(libs.hilt.workmanager)
 
     // HTML text extractor
@@ -186,7 +180,7 @@ dependencies {
 
     constraints {
         // Force concurrent-futures to 1.2.0 for consistent resolution with test deps
-        implementation("androidx.concurrent:concurrent-futures-ktx:1.2.0")
+        implementation(libs.androidx.concurrent.futures.ktx)
     }
 }
 

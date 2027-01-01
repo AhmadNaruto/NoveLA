@@ -6,7 +6,8 @@ import androidx.room.PrimaryKey
 
 @Entity(
     indices = [
-        Index(value = ["bookUrl"])
+        Index(value = ["bookUrl", "position"]),
+        Index(value = ["bookUrl", "read"]),
     ]
 )
 data class Chapter(

@@ -196,15 +196,16 @@ class LuaEngine @Inject constructor(
                 cacheFile.delete()
             }
         }
-        val bytes = compileLuaBytecode(globals, luaCode, resolvedChunk)
+        val chunk = globals.load(luaCode, resolvedChunk)
         try {
+            val bytes = globals.dump(chunk)
             cacheFile.parentFile?.mkdirs()
             atomicWrite(cacheFile, bytes)
             usedBytecodeCache.add(cacheFile.name)
         } catch (e: Exception) {
             Timber.w(e, "Failed to save Lua bytecode cache: ${cacheFile.name}")
         }
-        return loadLuaBytecodeChunk(globals, bytes, resolvedChunk)
+        return chunk
     }
 
     private fun bytecodeCacheFile(luaCode: String, chunkName: String): File {

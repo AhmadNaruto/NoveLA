@@ -8,6 +8,8 @@
 #ifndef B64_H
 #define B64_H 1
 
+#include <stddef.h>
+
 typedef struct b64_buffer {
     char * ptr;
     size_t bufc;
@@ -56,6 +58,28 @@ static const char b64_table[] = {
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * Compute exact encoded Base64 byte length (excluding NUL terminator).
+ */
+size_t b64_encoded_size(size_t len);
+
+/**
+ * Encode `src` of length `len` directly into `dst` (must hold `b64_encoded_size(len) + 1` bytes).
+ * Returns number of bytes written (excluding NUL terminator).
+ */
+size_t b64_encode_into(const unsigned char *src, size_t len, char *dst);
+
+/**
+ * Compute upper-bound decoded size (excluding NUL terminator) for `len` Base64 bytes.
+ */
+size_t b64_decoded_max_size(size_t len);
+
+/**
+ * Decode `src` of length `len` directly into `dst` (must hold `b64_decoded_max_size(len) + 1` bytes).
+ * Returns 0 on success (writing decoded length to `*decsize`), -1 on invalid input.
+ */
+int b64_decode_into(const char *src, size_t len, unsigned char *dst, size_t *decsize);
 
 /**
  * Encode `unsigned char *' source with `size_t' size.

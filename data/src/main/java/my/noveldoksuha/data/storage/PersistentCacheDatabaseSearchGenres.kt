@@ -2,14 +2,14 @@ package my.noveldokusha.data.storage
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.android.scopes.ViewModelScoped
 import kotlinx.serialization.builtins.ListSerializer
 import my.noveldokusha.scraper.DatabaseInterface
 import my.noveldokusha.scraper.SearchGenre
 import java.io.File
 import javax.inject.Inject
-import javax.inject.Singleton
 
-@Singleton
+@ViewModelScoped
 class PersistentCacheDatabaseSearchGenresProvider @Inject constructor(
     @ApplicationContext private val appContext: Context,
 ) {

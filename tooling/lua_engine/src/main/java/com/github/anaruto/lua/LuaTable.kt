@@ -144,6 +144,14 @@ class NativeLuaTable internal constructor(
         Globals.nativeTableGet(ptr, ref, key)
     }
 
+    override operator fun get(key: String): LuaValue = withNativeRead(NIL) { ptr ->
+        Globals.nativeTableGetString(ptr, ref, key)
+    }
+
+    override operator fun get(key: Int): LuaValue = withNativeRead(NIL) { ptr ->
+        Globals.nativeTableGetInt(ptr, ref, key)
+    }
+
     override operator fun set(key: LuaValue, value: LuaValue) {
         withNativeWrite { ptr -> Globals.nativeTableSet(ptr, ref, key, value) }
     }
@@ -158,6 +166,11 @@ class NativeLuaTable internal constructor(
     override fun length(): Int = withNativeRead(0) { ptr ->
         Globals.nativeTableLength(ptr, ref)
     }
+
+    internal fun extractStringMatrix(keys: Array<String>, modes: IntArray): Array<String?>? =
+        withNativeRead(null) { ptr ->
+            Globals.nativeExtractTableRows(ptr, ref, keys, modes)
+        }
 
     override fun keys(): List<LuaValue> = withNativeRead(emptyList()) { ptr ->
         Globals.nativeTableKeys(ptr, ref).toList()

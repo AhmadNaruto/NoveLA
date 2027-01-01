@@ -105,6 +105,44 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 )
 
 # Compiler & Linker optimizations for ARM64 (high-performance vectorization, LTO, 16KB page alignment)
+# Keep third-party parsers optimized even in Debug builds so HTML/Regex tests remain responsive.
+set_source_files_properties(
+    ${CPP_DIR}/src/extensions/html/lexbor.c
+    ${CPP_DIR}/src/extensions/json/cJSON.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_auto_possess.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_chartables.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_chkdint.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_compile.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_compile_cgroup.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_compile_class.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_config.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_context.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_convert.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_dfa_match.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_error.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_extuni.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_find_bracket.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_jit_compile.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_maketables.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_match.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_match_data.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_match_next.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_newline.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_ord2utf.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_pattern_info.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_script_run.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_serialize.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_string_utils.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_study.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_substitute.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_substring.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_tables.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_ucd.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_valid_utf.c
+    ${CPP_DIR}/src/extensions/pcre2/src/pcre2_xclass.c
+    PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CONFIG:Release>>:-O2>"
+)
+
 target_compile_options(${PROJECT_NAME} PRIVATE
     -ffunction-sections
     -fdata-sections

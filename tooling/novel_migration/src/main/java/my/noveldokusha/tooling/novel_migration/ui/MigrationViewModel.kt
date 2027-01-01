@@ -16,7 +16,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import my.noveldokusha.core.Response
 import my.noveldokusha.data.BookChaptersRepository
-import my.noveldokusha.data.LibraryBooksRepository
 import my.noveldokusha.data.ScraperRepository
 import my.noveldokusha.scraper.SourceInterface
 import my.noveldokusha.scraper.domain.BookResult
@@ -62,7 +61,6 @@ class MigrationViewModel @Inject constructor(
     private val application: Application,
     private val scraperRepository: ScraperRepository,
     private val migrationRepository: MigrationRepository,
-    private val libraryBooks: LibraryBooksRepository,
     private val bookChapters: BookChaptersRepository,
 ) : ViewModel() {
 

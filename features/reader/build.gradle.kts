@@ -21,7 +21,6 @@ dependencies {
     implementation(projects.navigation)
     implementation(projects.tooling.localDatabase)
     implementation(projects.tooling.textTranslator.domain)
-    implementation(projects.networking)
 
     implementation(libs.compose.androidx.material.icons.core)
     implementation(libs.androidx.lifecycle.livedata.ktx)
@@ -35,7 +34,6 @@ dependencies {
     implementation(libs.coil)
     implementation(libs.compose.coil)
     implementation(libs.coil.network.okhttp)
-    implementation(libs.okhttp)
     implementation(libs.jsoup)
     implementation(libs.timber)
 

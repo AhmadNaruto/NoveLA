@@ -14,6 +14,7 @@ dependencies {
     // Networking
     implementation(libs.okhttp)
     implementation(libs.okhttp.interceptor.brotli)
+    implementation(libs.androidx.webkit)
     debugImplementation(libs.okhttp.interceptor.logging)
 
     // Logging
@@ -24,4 +25,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.test.junit)
+    testImplementation(libs.test.androidx.core.ktx)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

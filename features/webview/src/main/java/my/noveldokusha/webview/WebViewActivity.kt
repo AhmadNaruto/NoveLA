@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
@@ -21,9 +22,13 @@ import my.noveldokusha.coreui.AppThemeProvider
 import my.noveldokusha.core.Toasty
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.TranslationSettingsResolver
-import my.noveldokusha.network.interceptors.CloudflareBypassSignal
+import my.noveldokusha.core.cloudflare.ChallengeUrlPolicy
+import my.noveldokusha.core.cloudflare.ClearanceSnapshot
+import my.noveldokusha.core.cloudflare.CloudflareBypassSignal
 import my.noveldokusha.network.interceptors.PluginUARegistry
+import my.noveldokusha.network.interceptors.WebViewSolveProxyManager
 import my.noveldokusha.network.interceptors.resolveUserAgent
+import my.noveldokusha.network.interceptors.sanitizeUserAgent
 import my.noveldokusha.text_translator.domain.TranslationManager
 import org.json.JSONTokener
 import timber.log.Timber
@@ -48,9 +53,11 @@ class WebViewActivity : ComponentActivity() {
     private var bookUrl: String = ""
     private var isBypassMode: Boolean = false
     private var oldCfClearance: String = ""
+    private var intentUserAgent: String? = null
     private var hasAutoClosed: Boolean = false  // ponytail: dedup guard for auto-close paths
+    private var proxyFallbackRetried: Boolean = false
     private lateinit var webView: WebView
-    private lateinit var translateBridge: NovelaTranslateBridge
+    private var translateBridge: NovelaTranslateBridge? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,12 +67,20 @@ class WebViewActivity : ComponentActivity() {
         val host = Uri.parse(currentTargetUrl).host ?: ""
         val presetUA = PluginUARegistry.getPresetForHost(host)
             ?.let { PluginUARegistry.resolveUAString(it) }
+            ?.let(::sanitizeUserAgent)
         webView = WebView(this).apply {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                userAgentString = presetUA ?: resolveUserAgent(appPreferences)
-                setAllowFileAccess(false)
+                databaseEnabled = true
+                userAgentString = intentUserAgent ?: presetUA ?: resolveUserAgent(appPreferences, this@WebViewActivity)
+                allowFileAccess = false
+                allowContentAccess = false
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                setSupportZoom(true)
+                builtInZoomControls = true
+                displayZoomControls = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             }
         }
@@ -79,6 +94,8 @@ class WebViewActivity : ComponentActivity() {
             var isReady by remember { mutableStateOf(isBypassMode) }
             var currentUrl by remember { mutableStateOf(currentTargetUrl) }
             var isTranslated by remember { mutableStateOf(false) }
+            var loadProgress by remember { mutableIntStateOf(0) }
+            var canGoBack by remember { mutableStateOf(false) }
 
             // Резолв target: сначала по bookUrl (если передан), затем по URL WebView.
             // scraper.getCompatibleSource ищет sourceId по baseUrl плагина.
@@ -93,7 +110,25 @@ class WebViewActivity : ComponentActivity() {
             }
             val translationEnabled = !isBypassMode && resolvedTarget.isNotBlank()
 
+            webView.webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    loadProgress = newProgress
+                }
+            }
+
             webView.webViewClient = object : WebViewClient() {
+
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): WebResourceResponse? {
+                    // Explicit short-circuit: never let subresource/AdBlock filters touch bypass flows,
+                    // main-frame navigations, or Cloudflare / Turnstile / DDoS-Guard /cdn-cgi/ URLs.
+                    if (isBypassMode || ChallengeUrlPolicy.shouldBypassAdBlock(request)) {
+                        return null
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
 
                 // ✅ ИСПРАВЛЕНИЕ: обработка SSL-ошибок (handshake failed, net_error -100)
                 // Без этого WebView молча отменяет запрос при любой проблеме с сертификатом,
@@ -129,13 +164,19 @@ class WebViewActivity : ComponentActivity() {
                     }
                 }
 
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    canGoBack = view?.canGoBack() == true
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    canGoBack = view?.canGoBack() == true
                     // Инъекция JS-обвязки перевода только вне bypass-режима и только на http(s)-документы.
                     if (!isBypassMode && url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
                         webView.evaluateJavascript(PAGE_TRANSLATOR_JS, null)
                         isTranslated = false
-                        translateBridge.setActive(false)
+                        translateBridge?.setActive(false)
                     }
                     // ponytail: auto-close on cf_clearance in bypass mode — server-set cookies
                     // are already in CookieManager by onPageFinished; Turnstile JS cookies
@@ -171,6 +212,15 @@ class WebViewActivity : ComponentActivity() {
                 ) {
                     super.onReceivedError(view, request, error)
                     Timber.e("Network error: code=${error?.errorCode}, desc=${error?.description}, url=${request?.url}")
+                    val isProxyError = request?.isForMainFrame == true &&
+                        ChallengeUrlPolicy.isProxyConnectionError(error)
+                    if (isProxyError && WebViewSolveProxyManager.default.isProxyActive() && !proxyFallbackRetried) {
+                        proxyFallbackRetried = true
+                        Timber.e("CF Proxy: WebViewActivity clearing failed proxy override and reloading directly")
+                        WebViewSolveProxyManager.default.clearActiveProxyOnError()
+                        view?.post { view.loadUrl(request?.url?.toString() ?: currentTargetUrl) }
+                        return
+                    }
                     abortBypassIfFatal(
                         url = request?.url?.toString(),
                         isMainFrame = request?.isForMainFrame == true,
@@ -203,25 +253,31 @@ class WebViewActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 var localStorageTick = 0
                 while (true) {
-                    // In bypass mode, auto-close on new clearance (catches JS-set cookies)
-                    if (isBypassMode) autoCloseOnClearance()
-                    // Re-extract localStorage every 3s to catch async-written tokens
-                    if (!isBypassMode) {
-                        localStorageTick++
-                        if (localStorageTick >= 6) {
-                            localStorageTick = 0
-                            webView.url?.let { extractLocalStorage(it) }
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        // In bypass mode, auto-close on new clearance (catches JS-set cookies)
+                        if (isBypassMode) autoCloseOnClearance()
+                        // Re-extract localStorage every 3s to catch async-written tokens
+                        if (!isBypassMode) {
+                            localStorageTick++
+                            if (localStorageTick >= 6) {
+                                localStorageTick = 0
+                                webView.url?.let { extractLocalStorage(it) }
+                            }
                         }
+                        webView.url?.let { currentUrl = it }
+                        canGoBack = webView.canGoBack()
                     }
-                    webView.url?.let { currentUrl = it }
                     delay(500)
                 }
             }
 
             // Системная back-кнопка/жест в bypass-режиме: будим интерцептор сразу,
-            // не дожидаясь MANUAL_TIMEOUT. В обычном режиме выключен — поведение прежнее.
+            // не дожидаясь MANUAL_TIMEOUT. В обычном режиме поддерживаем webView.goBack().
             BackHandler(enabled = isBypassMode) {
                 closeBypassOnUserDismiss()
+            }
+            BackHandler(enabled = !isBypassMode && canGoBack) {
+                webView.goBack()
             }
 
             Theme(themeProvider = themeProvider) {
@@ -250,13 +306,14 @@ class WebViewActivity : ComponentActivity() {
                     onReloadClicked = { webView.reload() },
                     onClearCookiesClicked = { hardResetSession() },
                     onCopyUrlClicked = { copyToClipboard(webView.url ?: currentUrl) },
+                    loadProgress = loadProgress,
                     translationEnabled = translationEnabled,
                     isTranslated = isTranslated,
                     onTranslateClicked = {
                         if (isTranslated) {
                             // Закрываем гейт моста до restore(): отказ летящего батча
                             // (устаревшей генерации) не должен показывать toast.
-                            translateBridge.setActive(false)
+                            translateBridge?.setActive(false)
                             webView.evaluateJavascript("window.__novelaPageTranslator.restore()", null)
                         } else {
                             // Целевой язык через каскад: per-novel → per-plugin → global → fallback
@@ -264,10 +321,7 @@ class WebViewActivity : ComponentActivity() {
                                 resolvedTarget,
                                 Locale.getDefault().language
                             )
-                            // Микроокно (мс) между setActive(true) и исполнением start() в JS:
-                            // гейт уже открыт, но перевод ещё не начался — вызов translateAsync
-                            // в этом окне пропустится (ограничение проектирования, см. NovelaTranslateBridge).
-                            translateBridge.setActive(true)
+                            translateBridge?.setActive(true)
                             webView.evaluateJavascript("window.__novelaPageTranslator.start('$target')", null)
                         }
                         isTranslated = !isTranslated
@@ -276,15 +330,17 @@ class WebViewActivity : ComponentActivity() {
             }
         }
 
-        // Мост JS→Kotlin→JS регистрируется безусловно (в bypass-режиме он просто
-        // не используется — JS-обвязка в onPageFinished не инъецируется, кнопка скрыта).
-        translateBridge = NovelaTranslateBridge(
-            webView,
-            translationManager,
-            lifecycleScope,
-            onError = { toasty.show("Translation failed") }
-        )
-        webView.addJavascriptInterface(translateBridge, "NovelaTranslate")
+        // Мост JS→Kotlin→JS подключаем только вне bypass-режима.
+        if (!isBypassMode) {
+            translateBridge = NovelaTranslateBridge(
+                webView,
+                translationManager,
+                lifecycleScope,
+                onError = { toasty.show("Translation failed") }
+            ).also { bridge ->
+                webView.addJavascriptInterface(bridge, "NovelaTranslate")
+            }
+        }
         webView.loadUrl(currentTargetUrl)
     }
 
@@ -297,6 +353,7 @@ class WebViewActivity : ComponentActivity() {
             ?: return
         Timber.d("onNewIntent: loading $url")
         currentTargetUrl = url
+        intentUserAgent?.let { ua -> webView.settings.userAgentString = ua }
         webView.loadUrl(url)
     }
 
@@ -305,6 +362,7 @@ class WebViewActivity : ComponentActivity() {
         bookUrl = intent.getStringExtra("bookUrl").orEmpty()
         isBypassMode = intent.getBooleanExtra("isBypassMode", false)
         oldCfClearance = intent.getStringExtra("oldCfClearance") ?: ""
+        intentUserAgent = sanitizeUserAgent(intent.getStringExtra("userAgent"))
     }
 
     private fun hardResetSession() {
@@ -323,21 +381,11 @@ class WebViewActivity : ComponentActivity() {
         toasty.show("Link copied")
     }
 
-    // ponytail: extract cf_clearance value from cookie string, return empty if absent
-    private fun extractCfClearance(cookies: String): String {
-        return cookies.split(";")
-            .map { it.trim() }
-            .firstOrNull { it.startsWith("cf_clearance=") }
-            ?.removePrefix("cf_clearance=")
-            ?: ""
-    }
-
     // ponytail: safe auto-close — correct order (flush → signal → finish), dedup, guard
     private fun autoCloseOnClearance() {
         if (isFinishing || hasAutoClosed || !isBypassMode) return
         val cookies = CookieManager.getInstance().getCookie(currentTargetUrl) ?: ""
-        val newCf = extractCfClearance(cookies)
-        if (newCf.isEmpty() || newCf == oldCfClearance) return
+        if (ClearanceSnapshot.detectChangedClearance(cookies, oldCfClearance) == null) return
         hasAutoClosed = true
         val host = Uri.parse(currentTargetUrl).host ?: ""
         Timber.d("CF: cf_clearance detected in bypass WebView, auto-closing (host=$host)")
@@ -359,15 +407,6 @@ class WebViewActivity : ComponentActivity() {
         finish()
     }
 
-    // Неустранимые сетевые ошибки главного фрейма: перезагрузка не поможет.
-    private companion object {
-        val FATAL_MAIN_FRAME_ERROR_CODES = setOf(
-            WebViewClient.ERROR_HOST_LOOKUP,
-            WebViewClient.ERROR_CONNECT,
-            WebViewClient.ERROR_TIMEOUT,
-        )
-    }
-
     private fun isChallengePlatformUrl(url: String?): Boolean {
         val u = url ?: return false
         return u.contains("challenge-platform", ignoreCase = true) ||
@@ -381,7 +420,7 @@ class WebViewActivity : ComponentActivity() {
     private fun abortBypassIfFatal(url: String?, isMainFrame: Boolean, errorCode: Int?) {
         if (!isBypassMode || isFinishing) return
         val fatal = isMainFrame && (
-            isChallengePlatformUrl(url) || errorCode in FATAL_MAIN_FRAME_ERROR_CODES
+            isChallengePlatformUrl(url) || errorCode in ChallengeUrlPolicy.FATAL_MAIN_FRAME_ERROR_CODES
         )
         if (!fatal) return
         val host = Uri.parse(currentTargetUrl).host ?: return
@@ -404,16 +443,27 @@ class WebViewActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) webView.onResume()
+    }
+
     override fun onPause() {
         // Каждый уход в фон может быть последним перед убийством процесса:
         // сбрасываем куки на диск, иначе залогиненная сессия теряется.
-        if (::webView.isInitialized) CookieManager.getInstance().flush()
+        if (::webView.isInitialized) {
+            webView.onPause()
+            CookieManager.getInstance().flush()
+        }
         super.onPause()
     }
 
     override fun onDestroy() {
         if (::webView.isInitialized) {
             webView.stopLoading()
+            webView.webChromeClient = null
+            webView.webViewClient = WebViewClient()
+            webView.removeAllViews()
             webView.destroy()
         }
         super.onDestroy()

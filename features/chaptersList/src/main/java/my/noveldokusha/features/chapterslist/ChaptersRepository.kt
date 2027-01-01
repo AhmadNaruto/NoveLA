@@ -15,11 +15,11 @@ import my.noveldokusha.core.appPreferences.TernaryState
 import my.noveldokusha.feature.local_database.DAOs.ChapterBodyDao
 import my.noveldokusha.feature.local_database.tables.Book
 import my.noveldokusha.core.utils.normalizeBookUrl
+import dagger.hilt.android.scopes.ViewModelScoped
 import java.util.Locale
 import javax.inject.Inject
-import javax.inject.Singleton
 
-@Singleton
+@ViewModelScoped
 internal class ChaptersRepository @Inject constructor(
     private val appRepository: AppRepository,
     private val downloaderRepository: DownloaderRepository,

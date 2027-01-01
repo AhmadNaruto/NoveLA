@@ -58,7 +58,7 @@ internal fun BookActionsBottomSheet(
 ) {
     val buttonTextSize = 12.sp
     val buttonShape = RoundedCornerShape(8.dp)
-    var selectedCategory by remember { mutableStateOf(book.category) }
+    var selectedCategory by remember(book.url, book.category) { mutableStateOf(book.category) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -109,13 +109,17 @@ internal fun BookActionsBottomSheet(
             )
 
             // Build category list with labels
-            val categoryLabels = categories.map { category ->
-                val label = when (category) {
-                    "" -> stringResource(StringsR.string.reading)
-                    "Completed" -> stringResource(StringsR.string.completed)
-                    else -> category
+            val readingLabel = stringResource(StringsR.string.reading)
+            val completedLabel = stringResource(StringsR.string.completed)
+            val categoryLabels = remember(categories, readingLabel, completedLabel) {
+                categories.map { category ->
+                    val label = when (category) {
+                        "" -> readingLabel
+                        "Completed" -> completedLabel
+                        else -> category
+                    }
+                    category to label
                 }
-                category to label
             }
 
             // Show 2 columns of buttons for categories

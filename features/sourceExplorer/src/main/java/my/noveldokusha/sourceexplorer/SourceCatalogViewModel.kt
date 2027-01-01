@@ -36,7 +36,7 @@ import my.noveldokusha.core.utils.normalizeBookUrl
 import my.noveldokusha.feature.local_database.BookMetadata
 import my.noveldokusha.feature.local_database.DAOs.BookTranslationDao
 import my.noveldokusha.feature.local_database.tables.BookTranslation
-import my.noveldokusha.network.interceptors.CloudflareBypassSignal
+import my.noveldokusha.core.cloudflare.CloudflareBypassSignal
 import kotlinx.serialization.json.Json
 import my.noveldokusha.scraper.ActiveFilters
 import my.noveldokusha.scraper.FilterHistoryEntry

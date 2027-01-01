@@ -20,7 +20,7 @@
 > ⭐️ **Если вам нравится NoveLA, пожалуйста, поставьте звезду репозиторию!** Это помогает проекту развиваться и мотивирует поддерживать его дальше.
 
 <br/>
-<img src="preview_v2.png" alt="NoveLA preview" width="100%"/>
+<img src="screenshots/preview_v2.png" alt="NoveLA preview" width="100%"/>
 </div>
 
 ---
