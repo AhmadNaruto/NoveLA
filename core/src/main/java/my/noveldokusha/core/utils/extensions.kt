@@ -1,6 +1,5 @@
 package my.noveldokusha.core.utils
 
-import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -17,14 +16,6 @@ import kotlinx.coroutines.launch
 val STRIP_HTML_TAGS = Regex("</?\\w+(?:\\s+\\w+=(?:\"[^\"]*\"|\\S+))*\\s*/?>")
 
 val View.inflater: LayoutInflater get() = LayoutInflater.from(context)
-
-@Suppress("DEPRECATION")
-fun Context.isServiceRunning(serviceClass: Class<*>): Boolean {
-    val className = serviceClass.name
-    val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-    return manager.getRunningServices(Integer.MAX_VALUE)
-        .any { className == it.service.className }
-}
 
 fun Context.actionCopyToClipboard(text: String) {
     val clipboard = getSystemService(ComponentActivity.CLIPBOARD_SERVICE) as ClipboardManager

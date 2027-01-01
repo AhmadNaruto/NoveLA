@@ -29,8 +29,8 @@ import my.noveldokusha.core.utils.Extra_Boolean
 import my.noveldokusha.core.utils.Extra_Int
 import my.noveldokusha.core.utils.Extra_Uri
 import my.noveldokusha.core.utils.Extra_String
-import my.noveldokusha.core.utils.isServiceRunning
 import my.noveldokusha.feature.local_database.AppDatabase
+import java.util.concurrent.atomic.AtomicBoolean
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -105,6 +105,7 @@ class BackupDataService : Service() {
 
     companion object {
         private const val AUTO_BACKUP_PREFIX = "auto_backup_"
+        private val isServiceActive = AtomicBoolean(false)
 
         fun start(
             ctx: Context,
@@ -113,7 +114,7 @@ class BackupDataService : Service() {
             backupSettings: Boolean = true,
             backupPlugins: Boolean = true
         ) {
-            if (!isRunning(ctx))
+            if (!isRunning())
                 ContextCompat.startForegroundService(ctx, IntentData(ctx, uri, backupImages, backupSettings, backupPlugins))
         }
 
@@ -125,7 +126,7 @@ class BackupDataService : Service() {
             backupSettings: Boolean = true,
             backupPlugins: Boolean = true
         ) {
-            if (!isRunning(ctx)) {
+            if (!isRunning()) {
                 // Generate filename with timestamp
                 val pattern = "yyyyMMdd_HHmmss"
                 val timestamp = SimpleDateFormat(pattern, Locale.US).format(Date())
@@ -161,8 +162,7 @@ class BackupDataService : Service() {
             }
         }
 
-        private fun isRunning(context: Context): Boolean =
-            context.isServiceRunning(BackupDataService::class.java)
+        private fun isRunning(): Boolean = isServiceActive.get()
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -181,6 +181,7 @@ class BackupDataService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceActive.set(false)
         job?.cancel()
         scope.cancel()
         super.onDestroy()
@@ -188,34 +189,45 @@ class BackupDataService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(notificationId, notificationBuilder.build())
-        if (intent == null) return START_NOT_STICKY
+        if (intent == null) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (!isServiceActive.compareAndSet(false, true)) {
+            Timber.w("BackupDataService: backup already active, dropping duplicate request")
+            return START_NOT_STICKY
+        }
         val intentData = IntentData(intent)
 
         job = scope.launch {
-            tryAsResponse {
-                backupData(intentData.uri, intentData.backupImages, intentData.backupSettings, intentData.backupPlugins)
-            }.onError {
-                Timber.e(it.exception)
-                notificationsCenter.showNotification(
-                    notificationId = "Backup failed".hashCode(),
-                    channelId = channelId,
-                    channelName = channelName
-                ) {
-                    title = getString(R.string.backup)
-                    text = getString(R.string.failed_to_make_backup)
-                }
-            }.onSuccess {
-                // If auto-backup, run rotation only after a successful backup
-                if (intentData.isAutoBackup && intentData.directoryUri.isNotEmpty()) {
-                    try {
-                        rotateAutoBackups(intentData.directoryUri, intentData.maxCount)
-                    } catch (e: Exception) {
-                        Timber.e(e, "BackupDataService: Failed to rotate auto backups")
+            try {
+                tryAsResponse {
+                    backupData(intentData.uri, intentData.backupImages, intentData.backupSettings, intentData.backupPlugins)
+                }.onError {
+                    Timber.e(it.exception)
+                    notificationsCenter.showNotification(
+                        notificationId = "Backup failed".hashCode(),
+                        channelId = channelId,
+                        channelName = channelName
+                    ) {
+                        title = getString(R.string.backup)
+                        text = getString(R.string.failed_to_make_backup)
+                    }
+                }.onSuccess {
+                    // If auto-backup, run rotation only after a successful backup
+                    if (intentData.isAutoBackup && intentData.directoryUri.isNotEmpty()) {
+                        try {
+                            rotateAutoBackups(intentData.directoryUri, intentData.maxCount)
+                        } catch (e: Exception) {
+                            Timber.e(e, "BackupDataService: Failed to rotate auto backups")
+                        }
                     }
                 }
+            } finally {
+                isServiceActive.set(false)
+                stopSelf()
             }
-
-            stopSelf(startId)
         }
         return START_NOT_STICKY
     }

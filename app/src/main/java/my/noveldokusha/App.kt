@@ -83,6 +83,9 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
                 }
             } catch (_: Throwable) {}
 
+            // Public Download copies are debug-only so release stacktraces stay inside app-private storage.
+            if (!BuildConfig.DEBUG) return
+
             // 1. Direct file write to /sdcard/Download
             try {
                 java.io.File("/sdcard/Download/novela_crash.txt").writeText(text)

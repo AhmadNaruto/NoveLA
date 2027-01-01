@@ -27,13 +27,16 @@ class ScraperCookieJar : CookieJar {
 
     private fun manager(): CookieManager? {
         cachedManager?.let { return it }
-        return try {
-            CookieManager.getInstance().apply {
-                setAcceptCookie(true)
-            }.also { cachedManager = it }
-        } catch (e: Exception) {
-            Timber.e(e, "CookieManager init failed")
-            null
+        return synchronized(this) {
+            cachedManager?.let { return@synchronized it }
+            try {
+                CookieManager.getInstance().apply {
+                    setAcceptCookie(true)
+                }.also { cachedManager = it }
+            } catch (e: Exception) {
+                Timber.e(e, "CookieManager init failed")
+                null
+            }
         }
     }
 
@@ -73,28 +76,17 @@ class ScraperCookieJar : CookieJar {
             ) {
                 hasCriticalCookie = true
             }
-            // cookie.toString() возвращает только "name=value" без атрибутов.
-            // Строим Set-Cookie строку вручную чтобы сохранить expires и domain,
-            // иначе cf_clearance протухнет сразу после закрытия приложения.
-            val setCookieString = buildString {
-                append("${cookie.name}=${cookie.value}")
-
-                if (cookie.domain.isNotEmpty()) {
-                    append("; Domain=${cookie.domain}")
-                }
-                append("; Path=${cookie.path}")
-
-                if (cookie.expiresAt != Long.MIN_VALUE && cookie.expiresAt != Long.MAX_VALUE && dateFormat != null) {
-                    append("; Expires=${dateFormat.format(Date(cookie.expiresAt))}")
-                }
-
-                if (cookie.secure) append("; Secure")
-                if (cookie.httpOnly) append("; HttpOnly")
+            val expiresFormatted = if (
+                cookie.expiresAt != Long.MIN_VALUE &&
+                cookie.expiresAt != Long.MAX_VALUE &&
+                dateFormat != null
+            ) {
+                dateFormat.format(Date(cookie.expiresAt))
+            } else {
+                null
             }
-
-            // Сохраняем на домен самой куки (может быть .example.com),
-            // а не просто на host запроса — критично для cf_clearance
-            val saveUrl = "${url.scheme}://${cookie.domain.trimStart('.')}"
+            val setCookieString = formatSetCookieHeader(cookie, expiresFormatted)
+            val saveUrl = cookieSaveTargetUrl(url, cookie)
             cm.setCookie(saveUrl, setCookieString)
         }
 
@@ -109,7 +101,7 @@ class ScraperCookieJar : CookieJar {
         }
     }
 
-    private companion object {
+    internal companion object {
         private const val FLUSH_THROTTLE_MS = 2_000L
         private val COOKIE_DATE_FORMAT = object : ThreadLocal<SimpleDateFormat>() {
             override fun initialValue(): SimpleDateFormat =
@@ -117,5 +109,27 @@ class ScraperCookieJar : CookieJar {
                     timeZone = TimeZone.getTimeZone("GMT")
                 }
         }
+
+        /**
+         * Preserves cookie attributes without turning host-only cookies into domain cookies
+         * (RFC 6265: omitting `Domain=` keeps the cookie scoped strictly to the origin host).
+         */
+        internal fun formatSetCookieHeader(cookie: Cookie, expiresFormatted: String?): String =
+            buildString {
+                append("${cookie.name}=${cookie.value}")
+                if (!cookie.hostOnly && cookie.domain.isNotEmpty()) {
+                    append("; Domain=${cookie.domain}")
+                }
+                append("; Path=${cookie.path}")
+                if (expiresFormatted != null) {
+                    append("; Expires=$expiresFormatted")
+                }
+                if (cookie.secure) append("; Secure")
+                if (cookie.httpOnly) append("; HttpOnly")
+            }
+
+        internal fun cookieSaveTargetUrl(requestUrl: HttpUrl, cookie: Cookie): String =
+            if (cookie.hostOnly) "${requestUrl.scheme}://${requestUrl.host}"
+            else "${requestUrl.scheme}://${cookie.domain.trimStart('.')}"
     }
 }

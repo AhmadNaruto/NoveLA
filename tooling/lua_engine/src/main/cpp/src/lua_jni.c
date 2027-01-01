@@ -1175,7 +1175,8 @@ static int compile_jstring_chunk(JNIEnv *env, lua_State *L, jstring jscript, jst
         return 0;
     }
     char *name = jname ? jstring_to_utf8_dup(env, jname, NULL) : NULL;
-    int status = luaL_loadbuffer(L, script, scriptLen, name ? name : "chunk");
+    // Reject raw binary bytecode in text chunk loaders; bytecode cache uses nativeLoadBytes.
+    int status = luaL_loadbufferx(L, script, scriptLen, name ? name : "chunk", "t");
     free(script);
     if (name) free(name);
 
@@ -2053,7 +2054,7 @@ Java_com_github_anaruto_lua_Globals_nativeDoString(JNIEnv *env, jclass clazz, jl
     lua_pushcfunction(L, lua_error_traceback_handler);
     int err_handler = base + 1;
 
-    int status = luaL_loadbuffer(L, script, scriptLen, "script");
+    int status = luaL_loadbufferx(L, script, scriptLen, "script", "t");
     free(script);
 
     if (status != LUA_OK) {

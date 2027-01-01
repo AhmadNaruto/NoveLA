@@ -39,8 +39,8 @@ import my.noveldokusha.core.AppFileResolver
 import my.noveldokusha.core.tryAsResponse
 import my.noveldokusha.core.utils.Extra_Boolean
 import my.noveldokusha.core.utils.Extra_Uri
-import my.noveldokusha.core.utils.isServiceRunning
 import my.noveldokusha.feature.local_database.AppDatabase
+import java.util.concurrent.atomic.AtomicBoolean
 import my.noveldokusha.feature.local_database.tables.Book
 import org.json.JSONObject
 import timber.log.Timber
@@ -119,23 +119,22 @@ class RestoreDataService : Service() {
             val usedPercent = getHeapUsedPercent()
             when {
                 usedPercent > 85 -> {
-                    System.gc()
-                    delay(500)
-                    val newPercent = getHeapUsedPercent()
-                    if (newPercent > 85 && chunkSize > 50) {
+                    delay(100)
+                    if (chunkSize > 50) {
                         chunkSize = maxOf(50, chunkSize / 2)
-                        Timber.w("processInChunks($label): heap ${"%.1f".format(newPercent)}%, chunk reduced to $chunkSize")
+                        Timber.w("processInChunks($label): heap ${"%.1f".format(usedPercent)}%, chunk reduced to $chunkSize")
                     }
                 }
                 usedPercent > 70 -> {
-                    System.gc()
-                    delay(200)
+                    delay(50)
                 }
             }
         }
     }
 
     companion object {
+        private val isServiceActive = AtomicBoolean(false)
+
         // Identity and stage of the running restore attempt, used to explain
         // why a repeated start request gets dropped instead of relaunched.
         @Volatile
@@ -145,15 +144,14 @@ class RestoreDataService : Service() {
         private var activeStage: String = "idle"
 
         fun start(ctx: Context, uri: Uri, overwritePlugins: Boolean = true) {
-            if (!isRunning(ctx)) {
+            if (!isRunning()) {
                 ContextCompat.startForegroundService(ctx, IntentData(ctx, uri, overwritePlugins))
             } else {
                 Timber.w("RestoreDataService: start dropped, restore already active (uri=$activeUri, stage=$activeStage), requested uri=$uri")
             }
         }
 
-        private fun isRunning(context: Context): Boolean =
-            context.isServiceRunning(RestoreDataService::class.java)
+        private fun isRunning(): Boolean = isServiceActive.get()
     }
 
     private val channelName by lazy { getString(R.string.notification_channel_name_restore_backup) }
@@ -176,6 +174,9 @@ class RestoreDataService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceActive.set(false)
+        activeStage = "idle"
+        activeUri = null
         job?.cancel()
         scope.cancel()
         super.onDestroy()
@@ -185,44 +186,50 @@ class RestoreDataService : Service() {
         startForeground(notificationId, notificationBuilder.build())
         if (intent == null) {
             Timber.e("RestoreDataService: intent is null")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         val intentData = IntentData(intent)
 
-        if (job?.isActive == true) {
+        if (job?.isActive == true || !isServiceActive.compareAndSet(false, true)) {
             Timber.w("RestoreDataService: job already active (uri=$activeUri, stage=$activeStage), dropping duplicate request")
             return START_NOT_STICKY
         }
         activeUri = intentData.uri
         activeStage = "starting"
         job = scope.launch {
-            tryAsResponse {
-                Timber.d("RestoreDataService: Starting restore from URI: ${intentData.uri}")
-                val restored = restoreData(intentData.uri, intentData.overwritePlugins)
-                if (restored) {
-                    appRepository.eventDataRestored.emit(Unit)
-                    Timber.d("RestoreDataService: Restore completed successfully")
-                } else {
-                    // restoreData already reported the failure to the user
-                    Timber.w("RestoreDataService: Restore did not complete, skipping data-restored event")
+            try {
+                tryAsResponse {
+                    Timber.d("RestoreDataService: Starting restore from URI: ${intentData.uri}")
+                    val restored = restoreData(intentData.uri, intentData.overwritePlugins)
+                    if (restored) {
+                        appRepository.eventDataRestored.emit(Unit)
+                        Timber.d("RestoreDataService: Restore completed successfully")
+                    } else {
+                        // restoreData already reported the failure to the user
+                        Timber.w("RestoreDataService: Restore did not complete, skipping data-restored event")
+                    }
+                }.onError {
+                    Timber.e(it.exception, "RestoreDataService: Restore failed with error")
+                    notificationsCenter.showNotification(
+                        channelName = channelName,
+                        channelId = channelId,
+                        notificationId = "Backup restore failure".hashCode()
+                    ) {
+                        removeProgressBar()
+                        title = getString(R.string.failed_to_restore_cant_access_file)
+                        text = getString(R.string.failed_to_restore_error, it.exception.message?.take(100) ?: "Unknown error")
+                    }
                 }
-            }.onError {
-                Timber.e(it.exception, "RestoreDataService: Restore failed with error")
-                notificationsCenter.showNotification(
-                    channelName = channelName,
-                    channelId = channelId,
-                    notificationId = "Backup restore failure".hashCode()
-                ) {
-                    removeProgressBar()
-                    title = getString(R.string.failed_to_restore_cant_access_file)
-                    text = getString(R.string.failed_to_restore_error, it.exception.message?.take(100) ?: "Unknown error")
-                }
+            } finally {
+                activeStage = "idle"
+                activeUri = null
+                isServiceActive.set(false)
+                stopSelf()
             }
-            activeStage = "idle"
-            activeUri = null
-            stopSelf(startId)
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     /**
