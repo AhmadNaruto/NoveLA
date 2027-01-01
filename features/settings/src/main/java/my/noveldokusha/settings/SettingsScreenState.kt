@@ -3,6 +3,7 @@ package my.noveldokusha.settings
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import my.noveldokusha.core.AppLogFiles
 import my.noveldokusha.core.domain.RemoteAppVersion
 import my.noveldokusha.coreui.theme.AppTheme
 import my.noveldokusha.coreui.theme.DarkMode
@@ -62,6 +63,9 @@ data class SettingsScreenState(
     val isCleaningNovelCache: State<Boolean>,
     val logsSize: MutableState<String> = mutableStateOf("…"),
     val isCleaningLogs: State<Boolean> = mutableStateOf(false),
+    val showLogsDialog: MutableState<Boolean> = mutableStateOf(false),
+    val isLoadingLogs: State<Boolean> = mutableStateOf(false),
+    val logEntries: State<List<AppLogFiles.LogEntryContent>> = mutableStateOf(emptyList()),
     val cleanConfirmationType: MutableState<CleanConfirmationType?>,
     val appVersion: String = "",
 ) {

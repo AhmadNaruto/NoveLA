@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import my.noveldokusha.coreui.icons.outlined.BugReport
 import my.noveldokusha.coreui.icons.outlined.DeleteSweep
 import my.noveldokusha.coreui.icons.outlined.Save
 import androidx.compose.material3.CircularProgressIndicator
@@ -23,6 +24,7 @@ import my.noveldokusha.strings.R
 internal fun SettingsSupport(
     logsSize: String,
     isCleaningLogs: Boolean,
+    onViewLogs: () -> Unit = {},
     onExportLogs: () -> Unit,
     onRequestCleanLogs: () -> Unit,
 ) {
@@ -32,6 +34,18 @@ internal fun SettingsSupport(
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.textPadding(),
             color = colorAccent()
+        )
+        SlimListItem(
+            headlineContent = {
+                Text(text = stringResource(R.string.view_logs))
+            },
+            supportingContent = {
+                Text(text = stringResource(R.string.view_logs_description))
+            },
+            leadingContent = {
+                Icon(Icons.Outlined.BugReport, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            },
+            modifier = Modifier.clickable { onViewLogs() }
         )
         SlimListItem(
             headlineContent = {

@@ -53,6 +53,7 @@ import my.noveldokusha.settings.sections.SettingsTheme
 import my.noveldokusha.settings.sections.SettingsRegexCleanup
 import my.noveldokusha.settings.sections.SettingsSupport
 import my.noveldokusha.settings.sections.SettingsAbout
+import my.noveldokusha.settings.sections.SettingsLogsDialog
 import my.noveldokusha.strings.R
 
 @Composable
@@ -98,6 +99,10 @@ internal fun SettingsScreenBody(
     onAutoBackupIncludeImagesChange: (Boolean) -> Unit,
     onAutoBackupIncludeSettingsChange: (Boolean) -> Unit,
     onAutoBackupIncludePluginsChange: (Boolean) -> Unit,
+    onViewLogs: () -> Unit = {},
+    onDismissLogs: () -> Unit = {},
+    onRefreshLogs: () -> Unit = {},
+    onCopyLogs: (Int) -> Unit = {},
     onExportLogs: () -> Unit = {},
     onRequestCleanLogs: () -> Unit = {},
 ) {
@@ -229,6 +234,7 @@ internal fun SettingsScreenBody(
         SettingsSupport(
             logsSize = state.logsSize.value,
             isCleaningLogs = state.isCleaningLogs.value,
+            onViewLogs = onViewLogs,
             onExportLogs = onExportLogs,
             onRequestCleanLogs = onRequestCleanLogs,
         )
@@ -255,6 +261,18 @@ internal fun SettingsScreenBody(
             novelPrompts = state.translationNovelPrompts.value,
             onDeleteNovelPrompt = onDeleteNovelPrompt,
             onDismiss = { showNovelPromptsDialog.value = false },
+        )
+    }
+
+    if (state.showLogsDialog.value) {
+        SettingsLogsDialog(
+            entries = state.logEntries.value,
+            isLoading = state.isLoadingLogs.value,
+            logsSize = state.logsSize.value,
+            onRefresh = onRefreshLogs,
+            onCopy = onCopyLogs,
+            onExport = onExportLogs,
+            onDismiss = onDismissLogs,
         )
     }
 

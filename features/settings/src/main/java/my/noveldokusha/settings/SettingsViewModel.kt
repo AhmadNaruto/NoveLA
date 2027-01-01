@@ -23,6 +23,7 @@ import my.noveldokusha.core.AppLogFiles
 import my.noveldokusha.core.isCoverValid
 import my.noveldokusha.core.Toasty
 import my.noveldokusha.core.appPreferences.AppPreferences
+import my.noveldokusha.core.utils.actionCopyToClipboard
 import my.noveldokusha.tooling.application_workers.AppWorkersInteractions
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -55,6 +56,9 @@ internal class SettingsViewModel @Inject constructor(
     var isCleaningImages = mutableStateOf(false)
     var isCleaningNovelCache = mutableStateOf(false)
     var isCleaningLogs = mutableStateOf(false)
+    private val showLogsDialog = mutableStateOf(false)
+    private val isLoadingLogs = mutableStateOf(false)
+    private val logEntries = mutableStateOf<List<AppLogFiles.LogEntryContent>>(emptyList())
 
     private val appThemePref = appPreferences.APP_THEME.state(viewModelScope)
     private val darkModePref = appPreferences.THEME_DARK_MODE.state(viewModelScope)
@@ -129,6 +133,9 @@ internal class SettingsViewModel @Inject constructor(
         isCleaningNovelCache = isCleaningNovelCache,
         logsSize = mutableStateOf("…"),
         isCleaningLogs = isCleaningLogs,
+        showLogsDialog = showLogsDialog,
+        isLoadingLogs = isLoadingLogs,
+        logEntries = logEntries,
         cleanConfirmationType = mutableStateOf(null),
         appVersion = appRemoteRepository.getDisplayVersion(),
     )
@@ -464,6 +471,47 @@ internal class SettingsViewModel @Inject constructor(
         } else {
             toasty.show(R.string.logs_export_failed)
         }
+    }
+
+    fun openLogsViewer() {
+        showLogsDialog.value = true
+        refreshLogsViewer()
+    }
+
+    fun closeLogsViewer() {
+        showLogsDialog.value = false
+        logEntries.value = emptyList()
+    }
+
+    fun refreshLogsViewer() = viewModelScope.launch {
+        isLoadingLogs.value = true
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                AppLogFiles.readLogsForViewing(context)
+            }
+            logEntries.value = loaded
+            updateLogsSizeAndWait()
+        } finally {
+            isLoadingLogs.value = false
+        }
+    }
+
+    fun copyLogs(selectedIndex: Int) = viewModelScope.launch {
+        val current = logEntries.value
+        if (current.isEmpty()) {
+            toasty.show(R.string.no_logs_available)
+            return@launch
+        }
+        val targets = if (selectedIndex in current.indices) listOf(current[selectedIndex]) else current
+        val (text, truncated) = withContext(Dispatchers.Default) {
+            AppLogFiles.formatEntriesForClipboard(targets)
+        }
+        if (text.isBlank()) {
+            toasty.show(R.string.no_logs_available)
+            return@launch
+        }
+        context.actionCopyToClipboard(text)
+        toasty.show(if (truncated) R.string.logs_copied_truncated else R.string.copied_to_clipboard)
     }
 
     fun confirmCleanAction() {

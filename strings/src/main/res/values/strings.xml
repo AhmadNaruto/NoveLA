@@ -810,6 +810,12 @@
 
     <!-- Support & About -->
     <string name="support">Support</string>
+    <string name="view_logs">View logs</string>
+    <string name="view_logs_description">View and copy app logs and crash reports</string>
+    <string name="logs_viewer_all">All</string>
+    <string name="logs_viewer_empty">No logs available yet.</string>
+    <string name="logs_truncated_notice">Showing latest logs (total %1$s). Use Export logs for the full file.</string>
+    <string name="logs_copied_truncated">Copied latest logs to clipboard (too large for full copy; use Export logs for complete file)</string>
     <string name="export_logs">Export logs</string>
     <string name="export_logs_description">Save log files to a chosen folder</string>
     <string name="no_logs_available">No logs available</string>
