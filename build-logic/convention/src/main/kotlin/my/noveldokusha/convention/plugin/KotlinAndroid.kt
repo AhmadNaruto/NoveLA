@@ -10,7 +10,11 @@ internal fun Project.configureAndroid(
     commonExtension: CommonExtension
 ) {
     commonExtension.apply {
-        compileSdk = appConfig.COMPILE_SDK
+        compileSdk {
+            version = release(appConfig.COMPILE_SDK) {
+                minorApiLevel = appConfig.COMPILE_SDK_MINOR
+            }
+        }
 
         defaultConfig.apply {
             minSdk = appConfig.MIN_SDK
