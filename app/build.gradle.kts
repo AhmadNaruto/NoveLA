@@ -36,8 +36,8 @@ android {
 
     defaultConfig {
         applicationId = "my.novela"
-        versionCode = 41
-        versionName = "1.7.0"
+        versionCode = 42
+        versionName = "1.8.0"
         base.archivesName.set("NoveLA_v$versionName")
         manifestPlaceholders["appLabel"] = "NoveLA"
         ndk {
