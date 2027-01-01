@@ -38,11 +38,11 @@ jobs:
       - name: Generate Room schema for local_database tests
         run: ./gradlew :tooling:local_database:kspDebugKotlin --stacktrace
 
-      - name: Run unit tests (core, networking, data, scraper, db, backup, webview, reader, chaptersList)
-        run: ./gradlew :core:testDebugUnitTest :networking:testDebugUnitTest :data:testDebugUnitTest :scraper:testDebugUnitTest :tooling:local_database:testDebugUnitTest :tooling:backup_restore:testDebugUnitTest :features:webview:testDebugUnitTest :features:reader:testDebugUnitTest :features:chaptersList:testDebugUnitTest --stacktrace
+      - name: Run unit tests (core, networking, data, db, backup, webview, reader, chaptersList)
+        run: ./gradlew :core:testDebugUnitTest :networking:testDebugUnitTest :data:testDebugUnitTest :tooling:local_database:testDebugUnitTest :tooling:backup_restore:testDebugUnitTest :features:webview:testDebugUnitTest :features:reader:testDebugUnitTest :features:chaptersList:testDebugUnitTest --stacktrace
 
-      - name: Verify debug build (networking, webview, app)
-        run: ./gradlew :networking:compileDebugKotlin :features:webview:compileDebugKotlin assembleDebug --stacktrace
+      - name: Verify debug build (networking, scraper, webview, workers, app)
+        run: ./gradlew :networking:compileDebugKotlin :scraper:compileDebugKotlin :tooling:application_workers:compileDebugKotlin :features:webview:compileDebugKotlin assembleDebug --stacktrace
 
       - name: Upload Room schemas (local_database)
         if: always()
