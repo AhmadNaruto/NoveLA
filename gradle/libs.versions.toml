@@ -53,7 +53,7 @@ okhttp-interceptor-logging = "5.5.1"
 readability4j = "1.0.8"
 
 timber = "5.0.1"
-kotlin-metadata-jvm = "2.4.21"
+kotlin-metadata-jvm = "2.5.0"
 sora-editor = "0.24.7"
 [libraries]
 
