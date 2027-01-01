@@ -113,4 +113,19 @@ class TextToItemsConverterTest {
             bodies.map { it.text }
         )
     }
+
+    @Test
+    fun imgSrc_unescapesNamedAndNumericHtmlEntities() = runTest {
+        val text = """<img src="https://cdn.example.com/img?a=1&amp;b=&#38;c&#x3D;ok&amp;q=&quot;x&quot;&amp;u=&unknown;" yrel="1.2">"""
+        val items = textToItemsConverter(
+            chapterUrl = chapterUrl,
+            chapterIndex = 0,
+            chapterItemPositionDisplacement = 0,
+            text = text,
+        )
+        assertEquals(1, items.size)
+        val image = items[0] as ReaderItem.Image
+        assertEquals("""https://cdn.example.com/img?a=1&b=&c=ok&q="x"&u=&unknown;""", image.image.path)
+        assertEquals(1.2f, image.image.yrel)
+    }
 }

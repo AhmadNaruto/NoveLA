@@ -6,11 +6,11 @@ import my.noveldokusha.core.models.RegexRule
 import my.noveldokusha.core.utils.STRIP_HTML_TAGS
 import my.noveldokusha.features.reader.domain.ImgEntry
 import my.noveldokusha.features.reader.domain.ReaderItem
-import org.jsoup.nodes.Entities
 import timber.log.Timber
 
 private val IMG_TAG_REGEX = Regex("<img\\b", RegexOption.IGNORE_CASE)
 private val IMG_ATTR_REGEX = Regex("""([a-zA-Z_:][-a-zA-Z0-9_.:]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
+private val HTML_ENTITY_REGEX = Regex("&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]*);")
 private val PARAGRAPH_BREAK = Regex("\\n\\s*\\n")
 private val compiledRegexCache = boundedLruMap<String, Regex>(64)
 
@@ -132,9 +132,36 @@ private fun extractImgTag(text: String, tagStart: Int, tagEnd: Int): Pair<String
         }
     }
     val rawSrc = (src?.takeIf { it.isNotBlank() } ?: dataSrc?.takeIf { it.isNotBlank() }) ?: return null
-    val resolvedSrc = if (rawSrc.contains('&')) Entities.unescape(rawSrc) else rawSrc
+    val resolvedSrc = if (rawSrc.contains('&')) unescapeHtmlEntities(rawSrc) else rawSrc
     val yrel = yrelRaw?.toFloatOrNull()?.takeIf { it >= 0.01f } ?: 1.45f
     return Pair(resolvedSrc, yrel)
+}
+
+private fun unescapeHtmlEntities(input: String): String =
+    HTML_ENTITY_REGEX.replace(input) { match ->
+        val token = match.groupValues[1]
+        when {
+            token.startsWith("#x", ignoreCase = true) -> {
+                val code = token.substring(2).toIntOrNull(16)
+                codePointToString(code) ?: match.value
+            }
+            token.startsWith("#") -> {
+                val code = token.substring(1).toIntOrNull(10)
+                codePointToString(code) ?: match.value
+            }
+            token == "amp" -> "&"
+            token == "lt" -> "<"
+            token == "gt" -> ">"
+            token == "quot" -> "\""
+            token == "apos" -> "'"
+            token == "nbsp" -> "\u00A0"
+            else -> match.value
+        }
+    }
+
+private fun codePointToString(code: Int?): String? {
+    if (code == null || code <= 0 || code > 0x10FFFF || code in 0xD800..0xDFFF) return null
+    return String(Character.toChars(code))
 }
 
 private fun normalizeBodyText(raw: String): String {

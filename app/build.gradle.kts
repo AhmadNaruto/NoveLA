@@ -159,10 +159,6 @@ dependencies {
     // Dependency injection (Hilt core + compiler provided by noveldokusha.android.application)
     implementation(libs.hilt.workmanager)
 
-    // HTML text extractor
-    implementation(libs.readability4j)
-    implementation(libs.jsoup)
-
     // Jetpack compose
     implementation(libs.compose.androidx.activity)
     implementation(libs.compose.androidx.animation)

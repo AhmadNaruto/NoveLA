@@ -11,7 +11,6 @@ android {
 dependencies {
     implementation(projects.strings)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.jsoup)
     implementation(libs.timber)
     implementation(libs.compose.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.core.ktx)

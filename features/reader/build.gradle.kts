@@ -34,7 +34,6 @@ dependencies {
     implementation(libs.coil)
     implementation(libs.compose.coil)
     implementation(libs.coil.network.okhttp)
-    implementation(libs.jsoup)
     implementation(libs.timber)
 
     testImplementation(libs.test.junit)
