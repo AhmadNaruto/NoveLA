@@ -12,7 +12,14 @@ class ScraperCookieJarTest {
     @Test
     fun `host-only cookie omits Domain attribute and saves under request host`() {
         val url = "https://sub.example.com/books/1".toHttpUrl()
-        val cookie = Cookie.parse(url, "sid=abc123; Path=/; HttpOnly; Secure")!!
+        val cookie = Cookie.Builder()
+            .name("sid")
+            .value("abc123")
+            .hostOnlyDomain("sub.example.com")
+            .path("/")
+            .secure()
+            .httpOnly()
+            .build()
 
         assertTrue(cookie.hostOnly)
         val header = ScraperCookieJar.formatSetCookieHeader(cookie, null)
@@ -24,7 +31,13 @@ class ScraperCookieJarTest {
     @Test
     fun `domain cookie preserves Domain attribute and saves under cookie domain`() {
         val url = "https://sub.example.com/books/1".toHttpUrl()
-        val cookie = Cookie.parse(url, "cf_clearance=xyz; Domain=.example.com; Path=/; Secure")!!
+        val cookie = Cookie.Builder()
+            .name("cf_clearance")
+            .value("xyz")
+            .domain("example.com")
+            .path("/")
+            .secure()
+            .build()
 
         assertFalse(cookie.hostOnly)
         val header = ScraperCookieJar.formatSetCookieHeader(cookie, "Wed, 01 Jan 2027 00:00:00 GMT")
