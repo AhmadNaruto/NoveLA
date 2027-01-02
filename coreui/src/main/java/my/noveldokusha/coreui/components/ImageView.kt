@@ -13,13 +13,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,9 +35,7 @@ import coil3.network.httpHeaders
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Precision
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import my.noveldokusha.core.AppCacheConfig
 import my.noveldokusha.core.utils.refererFor
 import my.noveldokusha.coreui.R
@@ -83,37 +80,40 @@ fun ImageView(
         )
     } else {
         val context by rememberUpdatedState(LocalContext.current)
-        val scope = rememberCoroutineScope()
-        val retryCount = remember { mutableIntStateOf(0) }
-        var retryJob by remember { mutableStateOf<Job?>(null) }
-        var isError by remember { mutableStateOf(false) }
+        val retryCount = remember(model) { mutableIntStateOf(0) }
+        var isError by remember(model) { mutableStateOf(false) }
+
+        LaunchedEffect(isError, retryCount.intValue, model) {
+            if (isError && retryCount.intValue < AppCacheConfig.IMAGE_RETRY_ATTEMPTS && shouldShowRetry(model)) {
+                delay(AppCacheConfig.IMAGE_RETRY_DELAY_MS)
+                retryCount.intValue++
+            }
+        }
 
         // ponytail: crossfade, allowHardware, allowRgb565 — задаются глобально в App.kt.
         val placeholderPainter = placeholder?.let { painterResource(it) }
-        val imageRequest by remember(model, forceCache, retryCount.intValue, referer) {
-            derivedStateOf {
-                // Приоритет — referer вызывающего, иначе выводим из хоста картинки.
-                val effectiveReferer = referer?.takeIf { it.isNotBlank() }
-                    ?: (model as? String)?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let(::refererFor)
-                ImageRequest
-                    .Builder(context)
-                    .data(model)
-                    .precision(Precision.INEXACT)
-                    .apply {
-                        if (!effectiveReferer.isNullOrEmpty()) {
-                            httpHeaders(
-                                NetworkHeaders.Builder()
-                                    .set("Referer", effectiveReferer)
-                                    .build()
-                            )
-                        }
-                        if (forceCache) {
-                            diskCachePolicy(CachePolicy.ENABLED)
-                            memoryCachePolicy(CachePolicy.ENABLED)
-                        }
+        val imageRequest = remember(model, forceCache, retryCount.intValue, referer, context) {
+            // Приоритет — referer вызывающего, иначе выводим из хоста картинки.
+            val effectiveReferer = referer?.takeIf { it.isNotBlank() }
+                ?: (model as? String)?.takeIf { it.startsWith("http://") || it.startsWith("https://") }?.let(::refererFor)
+            ImageRequest
+                .Builder(context)
+                .data(model)
+                .precision(Precision.INEXACT)
+                .apply {
+                    if (!effectiveReferer.isNullOrEmpty()) {
+                        httpHeaders(
+                            NetworkHeaders.Builder()
+                                .set("Referer", effectiveReferer)
+                                .build()
+                        )
                     }
-                    .build()
-            }
+                    if (forceCache) {
+                        diskCachePolicy(CachePolicy.ENABLED)
+                        memoryCachePolicy(CachePolicy.ENABLED)
+                    }
+                }
+                .build()
         }
         // ponytail: error-painter не задействован — retry button показывается
         // поверх AsyncImage через isError state.
@@ -140,13 +140,6 @@ fun ImageView(
                     },
                     onError = {
                         isError = true
-                        if (retryCount.intValue < AppCacheConfig.IMAGE_RETRY_ATTEMPTS) {
-                            retryJob?.cancel()
-                            retryJob = scope.launch {
-                                delay(AppCacheConfig.IMAGE_RETRY_DELAY_MS)
-                                retryCount.intValue++
-                            }
-                        }
                     }
                 )
             }

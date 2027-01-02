@@ -486,13 +486,13 @@ class AppPreferences @Inject constructor(
         override var value by SharedPreference_Int(name, preferences, 3)
     }
     // Позиция полосы источника на карточке книги в библиотеке:
-    // кромка обложки (OnCover) или плашка под обложкой (BelowCover — дефолт).
+    // кромка обложки (OnCover), плашка под обложкой (BelowCover) или чистая карточка под обложкой (InfoPanel — дефолт).
     val LIBRARY_SOURCE_STRIP_POSITION =
         object : Preference<SourceStripPosition>("LIBRARY_SOURCE_STRIP_POSITION") {
             override var value by SharedPreference_Enum(
                 name,
                 preferences,
-                SourceStripPosition.BelowCover
+                SourceStripPosition.InfoPanel
             ) { enumValueOf(it) }
         }
     val SOURCE_SORT_ORDER = object : Preference<SortOrder>("SOURCE_SORT_ORDER") {

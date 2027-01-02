@@ -12,8 +12,8 @@ object AppCacheConfig {
     // Coil: изображения (обложки, иконки источников).
     const val IMAGE_DISK_CACHE_DIR = "image_cache"
     const val IMAGE_DISK_CACHE_BYTES = 100L * 1024 * 1024 // 100 MB
-    const val IMAGE_MEMORY_CACHE_PERCENT = 0.25
-    const val IMAGE_CROSSFADE_MS = 300
+    const val IMAGE_MEMORY_CACHE_PERCENT = 0.16
+    const val IMAGE_CROSSFADE_MS = 150
 
     // OkHttp: HTTP-ответы скрапера.
     const val NETWORK_CACHE_DIR = "network_cache"

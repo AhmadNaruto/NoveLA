@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,14 +27,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -131,7 +135,72 @@ open class MainActivity : BaseActivity() {
             }
 
             Theme(themeProvider = themeProvider) {
-                Box(Modifier.fillMaxSize()) {
+                Scaffold(
+                    contentWindowInsets = WindowInsets(0),
+                    bottomBar = {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding()
+                                        .height(56.dp)
+                                        .selectableGroup(),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    pages.forEachIndexed { pageIndex, page ->
+                                        val isSelected = activePageIndex == pageIndex
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .selectable(
+                                                    selected = isSelected,
+                                                    onClick = { activePageIndex = pageIndex },
+                                                    role = Role.Tab,
+                                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                                    indication = ripple(bounded = false, radius = 28.dp),
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(56.dp)
+                                                    .height(32.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(
+                                                        if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                                                        else Color.Transparent
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(id = page.iconRes),
+                                                    contentDescription = stringResource(id = page.stringRes),
+                                                    modifier = Modifier.size(22.dp),
+                                                    tint = if (isSelected) {
+                                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ) { innerPadding ->
                     // Only the active tab stays in composition & semantics tree while scroll/UI state
                     // is preserved across tab switches via SaveableStateHolder.
                     Crossfade(
@@ -140,6 +209,8 @@ open class MainActivity : BaseActivity() {
                         label = "mainTab",
                         modifier = Modifier
                             .fillMaxSize()
+                            .padding(bottom = innerPadding.calculateBottomPadding())
+                            .consumeWindowInsets(innerPadding)
                             .background(MaterialTheme.colorScheme.surface)
                     ) { pageIndex ->
                         stateHolder.SaveableStateProvider(pageIndex) {
@@ -153,63 +224,6 @@ open class MainActivity : BaseActivity() {
                                         recreate()
                                     }
                                 )
-                            }
-                        }
-                    }
-
-                    // Floating slim icon-only bottom bar
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(horizontal = 64.dp, vertical = 16.dp)
-                            .height(52.dp),
-                        shape = RoundedCornerShape(26.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.95f),
-                        shadowElevation = 8.dp,
-                        tonalElevation = 4.dp
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .selectableGroup(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            pages.forEachIndexed { pageIndex, page ->
-                                val isSelected = activePageIndex == pageIndex
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .selectable(
-                                            selected = isSelected,
-                                            onClick = { activePageIndex = pageIndex },
-                                            role = Role.Tab,
-                                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                            indication = null // Clean click
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    // Animated background for selection
-                                    Surface(
-                                        modifier = Modifier.size(40.dp),
-                                        shape = CircleShape,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(id = page.iconRes),
-                                            contentDescription = stringResource(id = page.stringRes),
-                                            modifier = Modifier
-                                                .padding(8.dp)
-                                                .size(24.dp),
-                                            tint = if (isSelected) 
-                                                MaterialTheme.colorScheme.onPrimaryContainer 
-                                            else 
-                                                MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f)
-                                        )
-                                    }
-                                }
                             }
                         }
                     }

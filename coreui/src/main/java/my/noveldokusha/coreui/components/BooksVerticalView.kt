@@ -48,8 +48,8 @@ fun BooksVerticalView(
     onWebViewOpen: () -> Unit = {},
     // Количество колонок из общего preference BOOKS_GRID_COLUMNS (2..6, дефолт 3)
     gridColumns: Int = 3,
-    // Позиция полосы источника: кромка обложки / плашка под обложкой / InfoPanel
-    sourceStripPosition: SourceStripPosition = SourceStripPosition.BelowCover,
+    // Позиция полосы источника: кромка обложки / плашка под обложкой / чистая карточка под обложкой
+    sourceStripPosition: SourceStripPosition = SourceStripPosition.InfoPanel,
     innerPadding: PaddingValues = PaddingValues(),
     // Готовый заголовок Referer для загрузки обложек; null → из хоста картинки.
     referer: String? = null,
@@ -87,7 +87,7 @@ fun BooksVerticalView(
         modifier = Modifier
             .fillMaxWidth()
             .padding(innerPadding),
-        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 160.dp)
+        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 24.dp)
     ) {
         items(
             items = list,
