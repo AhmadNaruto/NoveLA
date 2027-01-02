@@ -216,9 +216,9 @@ internal class SettingsViewModel @Inject constructor(
             isCleaningImages.value = true
             toasty.show(R.string.cleaning_images_folder)
 
-            val libraryBooks = appRepository.libraryBooks.getAllInLibrary()
-            val libraryFolderNames = libraryBooks.asSequence()
-                .map { appFileResolver.getLocalBookFolderName(it.url) }
+            val libraryBookUrls = appRepository.libraryBooks.getAllInLibraryUrls()
+            val libraryFolderNames = libraryBookUrls.asSequence()
+                .map { appFileResolver.getLocalBookFolderName(it) }
                 .toSet()
 
             val booksFolder = appRepository.settings.folderBooks

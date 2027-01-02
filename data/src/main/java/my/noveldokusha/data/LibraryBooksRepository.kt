@@ -98,6 +98,7 @@ class LibraryBooksRepository @Inject constructor(
     suspend fun count() = libraryDao.count()
     suspend fun getChunk(limit: Int, offset: Int) = libraryDao.getChunk(limit, offset)
     suspend fun getAllInLibrary() = libraryDao.getAllInLibrary()
+    suspend fun getAllInLibraryUrls(): List<String> = libraryDao.getAllInLibrary().map { it.url }
     suspend fun existInLibrary(url: String) = libraryDao.existInLibrary(url)
 
     /**
