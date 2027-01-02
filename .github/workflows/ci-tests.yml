@@ -44,6 +44,13 @@ jobs:
       - name: Verify debug build (networking, scraper, webview, workers, app)
         run: ./gradlew :networking:compileDebugKotlin :scraper:compileDebugKotlin :tooling:application_workers:compileDebugKotlin :features:webview:compileDebugKotlin assembleDebug --stacktrace
 
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 1
+
       - name: Upload Room schemas (local_database)
         if: always()
         uses: actions/upload-artifact@v7
@@ -51,7 +58,7 @@ jobs:
           name: room-schemas
           path: tooling/local_database/schemas/
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 1
 
       - name: Upload Compose compiler reports (libraryExplorer & reader)
         if: always()
@@ -63,5 +70,5 @@ jobs:
             features/libraryExplorer/build/compose_metrics/
             features/reader/build/compose_reports/
             features/reader/build/compose_metrics/
-          if-no-files-found: warn
-          retention-days: 7
+          if-no-files-found: ignore
+          retention-days: 1

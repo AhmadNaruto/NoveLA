@@ -154,19 +154,21 @@ internal class SettingsViewModel @Inject constructor(
     }
 
     fun clearNetworkCache() = appScope.launch(Dispatchers.IO) {
-        runCatching {
+        try {
             networkClient.clearNetworkCache()
             context.getSharedPreferences("lua_localStorage", Context.MODE_PRIVATE).edit().clear().apply()
             withContext(Dispatchers.Main) {
-                runCatching {
+                try {
                     WebStorage.getInstance().deleteAllData()
                     val cm = CookieManager.getInstance()
                     cm.removeAllCookies { cm.flush() }
+                } catch (_: Throwable) {
+                    // Ignore WebView storage errors when WebView provider isn't initialized
                 }
                 toasty.show(R.string.network_cache_cleared)
             }
-        }.onFailure {
-            Timber.e(it, "Failed to clear network cache")
+        } catch (t: Throwable) {
+            Timber.e(t, "Failed to clear network cache")
         }
     }
 

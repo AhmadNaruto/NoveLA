@@ -218,7 +218,7 @@ class WebViewActivity : ComponentActivity() {
                         proxyFallbackRetried = true
                         Timber.e("CF Proxy: WebViewActivity clearing failed proxy override and reloading directly")
                         WebViewSolveProxyManager.default.clearActiveProxyOnError()
-                        view?.post { view.loadUrl(request?.url?.toString() ?: currentTargetUrl) }
+                        view?.post { view.loadUrl(request.url?.toString() ?: currentTargetUrl) }
                         return
                     }
                     abortBypassIfFatal(

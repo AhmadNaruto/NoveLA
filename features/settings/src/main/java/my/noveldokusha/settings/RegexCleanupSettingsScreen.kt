@@ -492,7 +492,9 @@ private fun RegexRuleBottomSheetContent(
 
     LaunchedEffect(pattern) {
         isPatternValid = try {
-            if (pattern.isNotEmpty()) Regex(pattern)
+            if (pattern.isNotEmpty()) {
+                Regex(pattern).pattern
+            }
             true
         } catch (e: Exception) {
             false

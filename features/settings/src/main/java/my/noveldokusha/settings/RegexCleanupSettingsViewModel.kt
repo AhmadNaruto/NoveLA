@@ -259,8 +259,7 @@ class RegexCleanupSettingsViewModel @Inject constructor(
 
     private fun validateRegex(pattern: String): Boolean {
         return try {
-            Regex(pattern)
-            true
+            Regex(pattern).pattern.isNotEmpty() || pattern.isEmpty()
         } catch (e: Exception) {
             false
         }

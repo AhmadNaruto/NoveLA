@@ -49,9 +49,11 @@ class FileTree(
     init {
         writerScope.launch {
             synchronized(AppLogFiles.lock) {
-                runCatching {
+                try {
                     file.parentFile?.mkdirs()
                     rotateIfNeeded()
+                } catch (_: Exception) {
+                    // Ignore log dir/rotation failure during startup
                 }
             }
             for (entry in queue) {

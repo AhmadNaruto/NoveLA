@@ -124,7 +124,11 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
             val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
                 writeCrashLog(throwable, thread.name)
-                runCatching { Timber.e(throwable, "FATAL uncaught on ${thread.name}") }
+                try {
+                    Timber.e(throwable, "FATAL uncaught on ${thread.name}")
+                } catch (_: Throwable) {
+                    // Swallow logging errors inside uncaught exception handler
+                }
                 defaultHandler?.uncaughtException(thread, throwable)
             }
         }
@@ -178,16 +182,17 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
                 "app start ${BuildConfig.VERSION_NAME}-${if (BuildConfig.DEBUG) "debug" else "release"} " +
                 "(${BuildConfig.GIT_COMMIT_HASH}) API${Build.VERSION.SDK_INT} ${Build.MANUFACTURER} ${Build.MODEL} ===\n"
         applicationScope.launch(Dispatchers.IO) {
-            runCatching {
+            try {
                 logFile.parentFile?.mkdirs()
                 logFile.appendText(sessionHeader)
+            } catch (_: Throwable) {
+                // Ignore session header write errors
             }
-            // Инициализируем DownloadManager лениво в фоне, чтобы не тормозить холодный старт на Main thread,
-            // но при этом восстановить незавершённые загрузки из БД сразу после запуска.
-            runCatching {
+            // Lazy init DownloadManager in background so cold start isn't blocked on Main thread.
+            try {
                 EntryPoints.get(this@App, HiltAppEntryPoint::class.java).downloadManager()
-            }.onFailure {
-                Timber.e(it, "Background DownloadManager init failed")
+            } catch (t: Throwable) {
+                Timber.e(t, "Background DownloadManager init failed")
             }
         }
         appendStartupLog("App.onCreate finished successfully")

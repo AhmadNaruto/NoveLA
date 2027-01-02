@@ -12,7 +12,11 @@ fun atomicWrite(target: File, bytes: ByteArray) {
         FileOutputStream(tmp).use { fos ->
             fos.write(bytes)
             fos.flush()
-            runCatching { fos.fd.sync() }
+            try {
+                fos.fd.sync()
+            } catch (_: Throwable) {
+                // Ignore sync errors on virtual/pseudo filesystems
+            }
         }
         Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
     } catch (e: Exception) {

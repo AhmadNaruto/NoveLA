@@ -27,7 +27,13 @@ private suspend fun Call.await(): Response = withContext(Dispatchers.IO) {
                 continuation.resume(response)
             }
         })
-        continuation.invokeOnCancellation { runCatching { cancel() } }
+        continuation.invokeOnCancellation {
+            try {
+                cancel()
+            } catch (_: Throwable) {
+                // Ignore cancellation failure
+            }
+        }
     }
 }
 

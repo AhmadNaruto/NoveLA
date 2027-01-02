@@ -18,9 +18,14 @@ suspend fun backfillCovers(
     books: List<Book>,
     appFileResolver: AppFileResolver,
     coverRepository: CoverRepository,
-    // scraper необязателен: вызывающие без зависимости от scraper модуля
-    // получают прежний same-origin referer.
-    scraper: Scraper? = null,
+): List<String> = backfillCovers(books, appFileResolver, coverRepository, scraper = null)
+
+suspend fun backfillCovers(
+    books: List<Book>,
+    appFileResolver: AppFileResolver,
+    coverRepository: CoverRepository,
+    // scraper is optional: callers without a :scraper dependency use the 3-arg overload above.
+    scraper: Scraper?,
 ): List<String> {
     val failedUrls = mutableListOf<String>()
     for (book in books) {
