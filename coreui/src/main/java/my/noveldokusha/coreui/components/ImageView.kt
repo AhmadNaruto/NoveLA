@@ -57,13 +57,11 @@ fun ImageView(
     // Готовый заголовок Referer от вызывающего; null → выводится из хоста самой картинки.
     referer: String? = null,
 ) {
-    val model by remember(imageModel, error) {
-        derivedStateOf {
-            when (imageModel) {
-                is String -> imageModel.ifBlank { error }
-                null -> error
-                else -> imageModel
-            }
+    val model = remember(imageModel, error) {
+        when (imageModel) {
+            is String -> imageModel.ifBlank { error }
+            null -> error
+            else -> imageModel
         }
     }
     if (LocalInspectionMode.current) {
