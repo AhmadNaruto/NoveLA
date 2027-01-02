@@ -46,11 +46,11 @@ jobs:
       - name: Generate Room schema for local_database tests
         run: ./gradlew :tooling:local_database:kspDebugKotlin --stacktrace
 
-      - name: Run unit tests (core, networking, data, db, backup, webview, reader, chaptersList)
-        run: ./gradlew :core:testDebugUnitTest :networking:testDebugUnitTest :data:testDebugUnitTest :tooling:local_database:testDebugUnitTest :tooling:backup_restore:testDebugUnitTest :features:webview:testDebugUnitTest :features:reader:testDebugUnitTest :features:chaptersList:testDebugUnitTest --stacktrace
+      - name: Run unit tests (core, coreui, networking, data, db, backup, features)
+        run: ./gradlew :core:testDebugUnitTest :coreui:testDebugUnitTest :networking:testDebugUnitTest :data:testDebugUnitTest :tooling:local_database:testDebugUnitTest :tooling:backup_restore:testDebugUnitTest :features:webview:testDebugUnitTest :features:reader:testDebugUnitTest :features:chaptersList:testDebugUnitTest :features:sourceExplorer:testDebugUnitTest --stacktrace
 
-      - name: Verify debug build (networking, scraper, webview, workers, app)
-        run: ./gradlew :networking:compileDebugKotlin :scraper:compileDebugKotlin :tooling:application_workers:compileDebugKotlin :features:webview:compileDebugKotlin assembleDebug --stacktrace
+      - name: Verify debug build and lint (networking, scraper, webview, workers, app)
+        run: ./gradlew :networking:compileDebugKotlin :scraper:compileDebugKotlin :tooling:application_workers:compileDebugKotlin :features:webview:compileDebugKotlin assembleDebug :app:lintDebug --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7

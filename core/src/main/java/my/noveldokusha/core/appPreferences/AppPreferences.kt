@@ -17,9 +17,13 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import my.noveldokusha.core.SharedPreference_Boolean
 import my.noveldokusha.core.SharedPreference_Enum
 import my.noveldokusha.core.SharedPreference_Float
@@ -28,7 +32,7 @@ import my.noveldokusha.core.SharedPreference_Serializable
 import my.noveldokusha.core.SharedPreference_String
 import my.noveldokusha.core.SharedPreference_StringSet
 import my.noveldokusha.core.models.RegexRule
-import kotlinx.serialization.Serializable
+import my.noveldokusha.core.utils.AppJson
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -39,9 +43,16 @@ data class NovelPromptData(
     val appendMode: Boolean = false,
 )
 
+@Serializable
 data class TranslationLangPair(
     val source: String = "",
     val target: String = "",
+)
+
+@Serializable
+private data class PromptPresetWire(
+    val n: String,
+    val p: String,
 )
 
 @Serializable
@@ -62,71 +73,52 @@ data class FilterHistoryEntry(
 val TranslationLangPair.isComplete: Boolean
     get() = source.isNotBlank() && target.isNotBlank()
 
-internal fun encodeTranslationPairMap(map: Map<String, TranslationLangPair>): String {
-    val obj = org.json.JSONObject()
-    map.forEach { (url, pair) ->
-        obj.put(
-            url,
-            org.json.JSONObject().apply {
-                put("source", pair.source)
-                put("target", pair.target)
-            }
-        )
-    }
-    return obj.toString()
-}
+internal fun encodeTranslationPairMap(map: Map<String, TranslationLangPair>): String =
+    AppJson.encodeToString(map)
 
 internal fun decodeTranslationPairMap(raw: String): Map<String, TranslationLangPair> =
     try {
-        val obj = org.json.JSONObject(raw)
+        val obj = AppJson.parseToJsonElement(raw) as? JsonObject ?: return emptyMap()
         val result = mutableMapOf<String, TranslationLangPair>()
-        for (key in obj.keys()) {
-            val value = obj.get(key)
-            if (value is org.json.JSONObject) {
-                result[key] = TranslationLangPair(
-                    source = value.optString("source", ""),
-                    target = value.optString("target", ""),
-                )
+        for ((key, value) in obj) {
+            if (value is JsonObject) {
+                result[key] = AppJson.decodeFromJsonElement<TranslationLangPair>(value)
             }
         }
         result
     } catch (_: Exception) { emptyMap() }
 
-internal fun encodeTranslationPairs(pairs: List<TranslationLangPair>): String {
-    val arr = org.json.JSONArray()
-    pairs.forEach { pair ->
-        arr.put(org.json.JSONObject().apply {
-            put("source", pair.source)
-            put("target", pair.target)
-        })
-    }
-    return arr.toString()
-}
+internal fun encodeTranslationPairs(pairs: List<TranslationLangPair>): String =
+    AppJson.encodeToString(pairs)
 
 internal fun decodeTranslationPairs(json: String): List<TranslationLangPair> =
     try {
-        val arr = org.json.JSONArray(json)
-        (0 until arr.length()).map { i ->
-            val obj = arr.getJSONObject(i)
-            TranslationLangPair(
-                source = obj.optString("source", ""),
-                target = obj.optString("target", ""),
-            )
-        }
+        AppJson.decodeFromString<List<TranslationLangPair>>(json)
     } catch (_: Exception) { emptyList() }
 
-internal fun encodeEnabledMap(map: Map<String, Boolean>): String {
-    val obj = org.json.JSONObject()
-    map.forEach { (url, enabled) -> obj.put(url, enabled) }
-    return obj.toString()
-}
+internal fun encodeEnabledMap(map: Map<String, Boolean>): String =
+    AppJson.encodeToString(map)
 
 internal fun decodeEnabledMap(raw: String): Map<String, Boolean> =
     try {
-        val obj = org.json.JSONObject(raw)
+        val obj = AppJson.parseToJsonElement(raw) as? JsonObject ?: return emptyMap()
         val result = mutableMapOf<String, Boolean>()
-        for (key in obj.keys()) {
-            result[key] = obj.optBoolean(key, false)
+        for ((key, value) in obj) {
+            val boolVal = (value as? JsonPrimitive)?.booleanOrNull ?: false
+            result[key] = boolVal
+        }
+        result
+    } catch (_: Exception) { emptyMap() }
+
+internal fun encodeStringMap(map: Map<String, String>): String =
+    AppJson.encodeToString(map)
+
+internal fun decodeStringMap(raw: String, defaultValue: String = ""): Map<String, String> =
+    try {
+        val obj = AppJson.parseToJsonElement(raw) as? JsonObject ?: return emptyMap()
+        val result = mutableMapOf<String, String>()
+        for ((key, value) in obj) {
+            result[key] = (value as? JsonPrimitive)?.contentOrNull ?: defaultValue
         }
         result
     } catch (_: Exception) { emptyMap() }
@@ -257,11 +249,11 @@ internal fun migrateLegacyEnabledToPairs(
     globalTarget: String,
 ): Map<String, TranslationLangPair> {
     if (legacyJson.isNullOrBlank()) return pairs
-    val enabled = runCatching { org.json.JSONObject(legacyJson) }.getOrNull() ?: return pairs
+    val enabled = runCatching { AppJson.parseToJsonElement(legacyJson) as? JsonObject }.getOrNull() ?: return pairs
     val hasGlobalPair = globalSource.isNotBlank() && globalTarget.isNotBlank()
     val result = pairs.toMutableMap()
-    enabled.keys().forEach { url ->
-        if (enabled.optBoolean(url)) {
+    enabled.forEach { (url, elem) ->
+        if ((elem as? JsonPrimitive)?.booleanOrNull == true) {
             if (hasGlobalPair && !result.containsKey(url)) {
                 result[url] = TranslationLangPair(source = globalSource, target = globalTarget)
             }
@@ -458,8 +450,8 @@ class AppPreferences @Inject constructor(
             name = name,
             sharedPreferences = preferences,
             defaultValue = listOf(),
-            encode = { Json.encodeToString(it) },
-            decode = { Json.decodeFromString(it) }
+            encode = { AppJson.encodeToString(it) },
+            decode = { AppJson.decodeFromString(it) }
         )
     }
     val FINDER_SOURCES_PINNED = object : Preference<Set<String>>("FINDER_SOURCES_PINNED") {
@@ -477,8 +469,8 @@ class AppPreferences @Inject constructor(
             name,
             preferences,
             SortConfig.DEFAULT,
-            encode = { Json.encodeToString(it) },
-            decode = { Json.decodeFromString(it) }
+            encode = { AppJson.encodeToString(it) },
+            decode = { AppJson.decodeFromString(it) }
         )
     }
 
@@ -563,8 +555,8 @@ class AppPreferences @Inject constructor(
             name = name,
             sharedPreferences = preferences,
             defaultValue = listOf(),
-            encode = { Json.encodeToString(it) },
-            decode = { Json.decodeFromString(it) }
+            encode = { AppJson.encodeToString(it) },
+            decode = { AppJson.decodeFromString(it) }
         )
     }
 
@@ -624,21 +616,8 @@ class AppPreferences @Inject constructor(
                 name = name,
                 sharedPreferences = preferences,
                 defaultValue = emptyMap(),
-                encode = { map ->
-                    val obj = org.json.JSONObject()
-                    map.forEach { (id, provider) -> obj.put(id, provider) }
-                    obj.toString()
-                },
-                decode = { raw ->
-                    try {
-                        val obj = org.json.JSONObject(raw)
-                        val result = mutableMapOf<String, String>()
-                        for (key in obj.keys()) {
-                            result[key] = obj.optString(key, "")
-                        }
-                        result
-                    } catch (_: Exception) { emptyMap() }
-                }
+                encode = { encodeStringMap(it) },
+                decode = { decodeStringMap(it, "") }
             )
         }
 
@@ -649,21 +628,8 @@ class AppPreferences @Inject constructor(
                 name = name,
                 sharedPreferences = preferences,
                 defaultValue = emptyMap(),
-                encode = { map ->
-                    val obj = org.json.JSONObject()
-                    map.forEach { (id, scope) -> obj.put(id, scope) }
-                    obj.toString()
-                },
-                decode = { raw ->
-                    try {
-                        val obj = org.json.JSONObject(raw)
-                        val result = mutableMapOf<String, String>()
-                        for (key in obj.keys()) {
-                            result[key] = obj.optString(key, TRANSLATION_SCOPE_STANDARD)
-                        }
-                        result
-                    } catch (_: Exception) { emptyMap() }
-                }
+                encode = { encodeStringMap(it) },
+                decode = { decodeStringMap(it, TRANSLATION_SCOPE_STANDARD) }
             )
         }
 
@@ -674,21 +640,8 @@ class AppPreferences @Inject constructor(
                 name = name,
                 sharedPreferences = preferences,
                 defaultValue = emptyMap(),
-                encode = { map ->
-                    val obj = org.json.JSONObject()
-                    map.forEach { (id, prompt) -> obj.put(id, prompt) }
-                    obj.toString()
-                },
-                decode = { raw ->
-                    try {
-                        val obj = org.json.JSONObject(raw)
-                        val result = mutableMapOf<String, String>()
-                        for (key in obj.keys()) {
-                            result[key] = obj.optString(key, "")
-                        }
-                        result
-                    } catch (_: Exception) { emptyMap() }
-                }
+                encode = { encodeStringMap(it) },
+                decode = { decodeStringMap(it, "") }
             )
         }
 
@@ -1155,17 +1108,11 @@ class AppPreferences @Inject constructor(
                 sharedPreferences = preferences,
                 defaultValue = listOf(),
                 encode = { list ->
-                    val arr = org.json.JSONArray()
-                    list.forEach { (n, p) -> arr.put(org.json.JSONObject().put("n", n).put("p", p)) }
-                    arr.toString()
+                    AppJson.encodeToString(list.map { PromptPresetWire(it.first, it.second) })
                 },
                 decode = { raw ->
                     try {
-                        val arr = org.json.JSONArray(raw)
-                        (0 until arr.length()).map { i ->
-                            val obj = arr.getJSONObject(i)
-                            obj.getString("n") to obj.getString("p")
-                        }
+                        AppJson.decodeFromString<List<PromptPresetWire>>(raw).map { it.n to it.p }
                     } catch (_: Exception) { listOf() }
                 }
             )
@@ -1188,30 +1135,15 @@ class AppPreferences @Inject constructor(
                 name = name,
                 sharedPreferences = preferences,
                 defaultValue = emptyMap(),
-                encode = { map ->
-                    val obj = org.json.JSONObject()
-                    map.forEach { (url, data) ->
-                        obj.put(url, org.json.JSONObject().apply {
-                            put("title", data.title)
-                            put("prompt", data.prompt)
-                            put("appendMode", data.appendMode)
-                        })
-                    }
-                    obj.toString()
-                },
+                encode = { map -> AppJson.encodeToString(map) },
                 decode = { raw ->
                     try {
-                        val obj = org.json.JSONObject(raw)
+                        val obj = AppJson.parseToJsonElement(raw) as? JsonObject ?: return@SharedPreference_Serializable emptyMap()
                         val result = mutableMapOf<String, NovelPromptData>()
-                        for (key in obj.keys()) {
-                            val value = obj.get(key)
-                            result[key] = when (value) {
-                                is String -> NovelPromptData(prompt = value)
-                                is org.json.JSONObject -> NovelPromptData(
-                                    title = value.optString("title", ""),
-                                    prompt = value.optString("prompt", ""),
-                                    appendMode = value.optBoolean("appendMode", false),
-                                )
+                        for ((url, value) in obj) {
+                            result[url] = when (value) {
+                                is JsonPrimitive -> NovelPromptData(prompt = value.content)
+                                is JsonObject -> AppJson.decodeFromJsonElement<NovelPromptData>(value)
                                 else -> NovelPromptData(prompt = value.toString())
                             }
                         }
@@ -1313,8 +1245,8 @@ class AppPreferences @Inject constructor(
             name = name,
             sharedPreferences = preferences,
             defaultValue = listOf(),
-            encode = { Json.encodeToString(it) },
-            decode = { Json.decodeFromString(it) }
+            encode = { AppJson.encodeToString(it) },
+            decode = { AppJson.decodeFromString(it) }
         )
     }
 
@@ -1325,8 +1257,8 @@ class AppPreferences @Inject constructor(
             name = name,
             sharedPreferences = preferences,
             defaultValue = listOf(),
-            encode = { Json.encodeToString(it) },
-            decode = { Json.decodeFromString(it) }
+            encode = { AppJson.encodeToString(it) },
+            decode = { AppJson.decodeFromString(it) }
         )
     }
 
@@ -1339,8 +1271,8 @@ class AppPreferences @Inject constructor(
             name = name,
             sharedPreferences = preferences,
             defaultValue = emptyMap(),
-            encode = { Json.encodeToString(it) },
-            decode = { Json.decodeFromString(it) }
+            encode = { AppJson.encodeToString(it) },
+            decode = { AppJson.decodeFromString(it) }
         )
     }
 
@@ -1407,7 +1339,7 @@ class AppPreferences @Inject constructor(
     fun getFilterPresets(sourceId: String): List<FilterPreset> {
         val raw = preferences.getString("filter_presets_$sourceId", null) ?: return emptyList()
         return try {
-            Json.decodeFromString<List<FilterPreset>>(raw)
+            AppJson.decodeFromString<List<FilterPreset>>(raw)
         } catch (e: Exception) {
             Timber.w(e, "Failed to deserialize filter presets for $sourceId")
             emptyList()
@@ -1416,14 +1348,14 @@ class AppPreferences @Inject constructor(
 
     fun saveFilterPresets(sourceId: String, presets: List<FilterPreset>) {
         preferences.edit()
-            .putString("filter_presets_$sourceId", Json.encodeToString(presets))
+            .putString("filter_presets_$sourceId", AppJson.encodeToString(presets))
             .apply()
     }
 
     fun getTextHistory(sourceId: String): List<FilterHistoryEntry> {
         val raw = preferences.getString("text_history_$sourceId", null) ?: return emptyList()
         return try {
-            Json.decodeFromString<List<FilterHistoryEntry>>(raw)
+            AppJson.decodeFromString<List<FilterHistoryEntry>>(raw)
         } catch (e: Exception) {
             Timber.w(e, "Failed to deserialize text history for $sourceId")
             emptyList()
@@ -1435,7 +1367,7 @@ class AppPreferences @Inject constructor(
         current.removeAll { it.filterKey == entry.filterKey && it.value == entry.value }
         current.add(0, entry)
         preferences.edit()
-            .putString("text_history_$sourceId", Json.encodeToString(current.take(20)))
+            .putString("text_history_$sourceId", AppJson.encodeToString(current.take(20)))
             .apply()
     }
 
@@ -1449,7 +1381,7 @@ class AppPreferences @Inject constructor(
         val current = getTextHistory(sourceId).toMutableList()
         current.removeAll { it.filterKey == filterKey && it.value == value }
         preferences.edit()
-            .putString("text_history_$sourceId", Json.encodeToString(current.take(20)))
+            .putString("text_history_$sourceId", AppJson.encodeToString(current.take(20)))
             .apply()
     }
 
