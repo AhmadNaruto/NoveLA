@@ -40,6 +40,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import timber.log.Timber
+import my.noveldokusha.core.AppLogFiles
 import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.withLock
 import kotlin.coroutines.resume
@@ -234,7 +235,7 @@ internal class CloudFareVerificationInterceptor(
         Timber.d( "CF: Challenge detected. URL: ${bufferedRequest.url}")
         Timber.e(
             "CF: challenge resp code=${response.code} cf-mitigated=${response.header("cf-mitigated")} " +
-                "server=${response.header("Server")} bodyHead=${bodyPreview.take(160).replace("\n", " ")}"
+                "server=${response.header("Server")} bodyHead=${AppLogFiles.formatBodyPreview(bodyPreview, response.header("Content-Encoding"))}"
         )
 
         response.close()

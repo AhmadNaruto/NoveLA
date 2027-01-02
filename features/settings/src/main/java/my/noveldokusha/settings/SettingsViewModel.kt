@@ -445,6 +445,9 @@ internal class SettingsViewModel @Inject constructor(
             toasty.show(R.string.cleaning_logs)
 
             AppLogFiles.clearLogs(context)
+            withContext(Dispatchers.Main) {
+                logEntries.value = emptyList()
+            }
             updateLogsSizeAndWait()
             toasty.show(R.string.logs_cleaned)
         } catch (e: Exception) {

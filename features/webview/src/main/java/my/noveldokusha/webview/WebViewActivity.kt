@@ -16,6 +16,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filter
+import my.noveldokusha.core.AppLogFiles
 import my.noveldokusha.core.LocaleManager
 import my.noveldokusha.coreui.theme.Theme
 import my.noveldokusha.coreui.AppThemeProvider
@@ -194,11 +195,14 @@ class WebViewActivity : ComponentActivity() {
                     errorResponse: WebResourceResponse?
                 ) {
                     super.onReceivedHttpError(view, request, errorResponse)
-                    // isForMainFrame различает навигацию от subresource/fetch.
-                    Timber.w("HTTP error ${errorResponse?.statusCode} for ${request?.url} isForMainFrame=${request?.isForMainFrame}")
+                    val isMainFrame = request?.isForMainFrame == true
+                    val urlString = request?.url?.toString()
+                    val logUrl = AppLogFiles.truncateUrlForLog(urlString)
+                    val msg = "HTTP error ${errorResponse?.statusCode} for $logUrl isForMainFrame=$isMainFrame"
+                    if (isMainFrame) Timber.w(msg) else Timber.d(msg)
                     abortBypassIfFatal(
-                        url = request?.url?.toString(),
-                        isMainFrame = request?.isForMainFrame == true,
+                        url = urlString,
+                        isMainFrame = isMainFrame,
                         errorCode = null
                     )
                 }
@@ -210,7 +214,10 @@ class WebViewActivity : ComponentActivity() {
                     error: WebResourceError?
                 ) {
                     super.onReceivedError(view, request, error)
-                    Timber.e("Network error: code=${error?.errorCode}, desc=${error?.description}, url=${request?.url}")
+                    val isMainFrame = request?.isForMainFrame != false
+                    val logUrl = AppLogFiles.truncateUrlForLog(request?.url?.toString())
+                    val msg = "Network error: code=${error?.errorCode}, desc=${error?.description}, url=$logUrl"
+                    if (isMainFrame) Timber.e(msg) else Timber.d(msg)
                     val isProxyError = request?.isForMainFrame == true &&
                         ChallengeUrlPolicy.isProxyConnectionError(error)
                     if (isProxyError && WebViewSolveProxyManager.default.isProxyActive() && !proxyFallbackRetried) {

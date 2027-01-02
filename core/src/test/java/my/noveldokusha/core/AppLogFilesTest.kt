@@ -67,4 +67,42 @@ class AppLogFilesTest {
         assertTrue("Crash log must be preserved at top", formatted.contains("NullPointerException at Foo.bar"))
         assertTrue("Tail of app.log should be retained", formatted.contains("log line number 40"))
     }
+
+    @Test
+    fun sanitizeForTextLog_stripsNulAndControlBytesPreservingNewlinesAndTabs() {
+        val raw = "ok\u0000text\u0007\u001B\nline2\tindented"
+        val cleaned = AppLogFiles.sanitizeForTextLog(raw)
+
+        assertFalse(cleaned.contains('\u0000'))
+        assertFalse(cleaned.contains('\u0007'))
+        assertFalse(cleaned.contains('\u001B'))
+        assertTrue(cleaned.contains("\nline2\tindented"))
+    }
+
+    @Test
+    fun formatBodyPreview_replacesBinaryOrEncodedPayloadsAndKeepsHtml() {
+        val gzipGarbage = "\u001F\uFFFD\u0000\u0008binary\u0003\uFFFD"
+        assertEquals(
+            "<binary/encoded (gzip)>",
+            AppLogFiles.formatBodyPreview(gzipGarbage, contentEncoding = "gzip"),
+        )
+
+        val html = "<!DOCTYPE html>\n<html>\t<title>Just a moment...</title></html>"
+        assertEquals(
+            "<!DOCTYPE html> <html> <title>Just a moment...</title></html>",
+            AppLogFiles.formatBodyPreview(html, contentEncoding = null),
+        )
+    }
+
+    @Test
+    fun truncateUrlForLog_capsOverlongUrlsCleanly() {
+        val shortUrl = "https://example.com/book/1"
+        assertEquals(shortUrl, AppLogFiles.truncateUrlForLog(shortUrl))
+        assertEquals("null", AppLogFiles.truncateUrlForLog(null))
+
+        val hugeUrl = "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/pat/" + "a".repeat(300)
+        val truncated = AppLogFiles.truncateUrlForLog(hugeUrl, maxLength = 80)
+        assertEquals(80 + "...<truncated>".length, truncated.length)
+        assertTrue(truncated.endsWith("...<truncated>"))
+    }
 }

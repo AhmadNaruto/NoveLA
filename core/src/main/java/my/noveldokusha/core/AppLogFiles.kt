@@ -137,7 +137,7 @@ object AppLogFiles {
                     raf.readFully(bytes)
                     return@use LogEntryContent(
                         label = label,
-                        content = String(bytes, Charsets.UTF_8),
+                        content = sanitizeForTextLog(String(bytes, Charsets.UTF_8)),
                         totalBytes = length,
                         isTruncated = false,
                     )
@@ -149,7 +149,7 @@ object AppLogFiles {
                 while (offset < bytes.size && offset < 3 && (bytes[offset].toInt() and 0xC0) == 0x80) {
                     offset++
                 }
-                val raw = String(bytes, offset, bytes.size - offset, Charsets.UTF_8)
+                val raw = sanitizeForTextLog(String(bytes, offset, bytes.size - offset, Charsets.UTF_8))
                 val firstNewline = raw.indexOf('\n')
                 val aligned = if (firstNewline in 0 until raw.length - 1) {
                     raw.substring(firstNewline + 1)
@@ -247,4 +247,57 @@ object AppLogFiles {
             tail
         }
     }
+
+    /**
+     * Strips NUL and non-printable ASCII control characters (keeping tab, CR, LF)
+     * so log files remain valid plain text and never degrade into binary output.
+     */
+    fun sanitizeForTextLog(text: String): String {
+        if (text.none { ch -> ch.code < 0x20 && ch != '\n' && ch != '\r' && ch != '\t' }) {
+            return text
+        }
+        val sb = StringBuilder(text.length)
+        for (ch in text) {
+            when {
+                ch == '\n' || ch == '\r' || ch == '\t' || ch.code >= 0x20 -> sb.append(ch)
+                else -> sb.append(' ')
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Formats an HTTP response body snippet for error logs, replacing compressed/binary
+     * payloads with a short placeholder instead of writing binary/NUL bytes to disk.
+     */
+    fun formatBodyPreview(
+        body: String,
+        contentEncoding: String? = null,
+        maxChars: Int = 160,
+    ): String {
+        if (body.isEmpty() || maxChars <= 0) return ""
+        val sample = body.take(maxChars)
+        val nonPrintableCount = sample.count { ch ->
+            ch == '\uFFFD' || (ch.code < 0x20 && ch != '\n' && ch != '\r' && ch != '\t')
+        }
+        val encodingTag = contentEncoding?.trim()?.takeIf { it.isNotEmpty() }
+        if ((encodingTag != null && nonPrintableCount > 0) || nonPrintableCount * 4 > sample.length) {
+            return if (encodingTag != null) "<binary/encoded ($encodingTag)>" else "<binary/encoded>"
+        }
+        return sanitizeForTextLog(sample)
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+    }
+
+    /**
+     * Truncates overly long diagnostic URLs (e.g. Cloudflare PAT challenge tokens)
+     * so individual log lines stay readable.
+     */
+    fun truncateUrlForLog(url: String?, maxLength: Int = 200): String {
+        if (url == null) return "null"
+        if (maxLength <= 0 || url.length <= maxLength) return url
+        return url.take(maxLength) + "...<truncated>"
+    }
+
+    private val WHITESPACE_REGEX = Regex("\\s+")
 }

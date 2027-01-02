@@ -86,11 +86,17 @@ class FileTree(
 
     private fun inferCallerTag(): String {
         val element = Throwable().stackTrace.firstOrNull { frame ->
-            val cls = frame.className
-            !cls.startsWith("timber.log.") && !cls.startsWith("my.noveldokusha.logging.")
+            !isIgnoredLogFrame(frame.className)
         } ?: return "unknown"
         val simpleName = element.className.substringAfterLast('.').substringBefore('$')
         return simpleName.take(MAX_TAG_LENGTH).ifEmpty { "unknown" }
+    }
+
+    private fun isIgnoredLogFrame(className: String): Boolean {
+        if (IGNORED_CLASS_PREFIXES.any { className.startsWith(it) }) return true
+        return IGNORED_EXACT_CLASSES.any { exact ->
+            className == exact || className.startsWith("$exact\$")
+        }
     }
 
     private fun writeEntry(entry: QueuedLog) {
@@ -99,14 +105,26 @@ class FileTree(
                 file.parentFile?.mkdirs()
                 rotateIfNeeded()
                 val timestamp = DATE_FORMAT.format(Date(entry.timestampMs))
-                val stack = Log.getStackTraceString(entry.throwable)
-                val stackSuffix = if (stack.isEmpty()) "" else "\n$stack"
-                val line = "$timestamp ${entry.level}/${entry.tag ?: "unknown"}: ${entry.message}$stackSuffix\n"
+                val fullMessage = appendThrowableStackIfMissing(entry.message, entry.throwable)
+                val sanitized = AppLogFiles.sanitizeForTextLog(fullMessage)
+                val line = "$timestamp ${entry.level}/${entry.tag ?: "unknown"}: $sanitized\n"
                 file.appendText(line)
             } catch (_: Exception) {
                 // Swallow — logging should never crash the app
             }
         }
+    }
+
+    /**
+     * Timber's prepareLog() already appends the throwable stack trace into [message]
+     * before invoking log(). Only append here when a caller passes [t] directly without
+     * Timber having embedded it yet, preventing duplicate stack traces.
+     */
+    internal fun appendThrowableStackIfMissing(message: String, t: Throwable?): String {
+        if (t == null) return message
+        val stack = t.stackTraceToString().trimEnd()
+        if (stack.isEmpty() || message.contains(stack)) return message
+        return if (message.isEmpty()) stack else "$message\n$stack"
     }
 
     // Must be called only while holding AppLogFiles.lock.
@@ -123,5 +141,19 @@ class FileTree(
         private const val MAX_FILE_SIZE = 5L * 1024 * 1024 // 5 MB
         private const val QUEUE_CAPACITY = 256
         private const val MAX_TAG_LENGTH = 40
+
+        private val IGNORED_CLASS_PREFIXES = listOf(
+            "timber.log.",
+            "my.noveldokusha.logging.",
+            "kotlin.coroutines.jvm.internal.",
+        )
+
+        // Include runtime class names so R8-obfuscated Timber/FileTree frames are still skipped.
+        private val IGNORED_EXACT_CLASSES = listOf(
+            Timber::class.java.name,
+            Timber.Tree::class.java.name,
+            Timber.Forest::class.java.name,
+            FileTree::class.java.name,
+        )
     }
 }

@@ -268,10 +268,12 @@ internal fun SettingsScreenBody(
         SettingsLogsDialog(
             entries = state.logEntries.value,
             isLoading = state.isLoadingLogs.value,
+            isCleaningLogs = state.isCleaningLogs.value,
             logsSize = state.logsSize.value,
             onRefresh = onRefreshLogs,
             onCopy = onCopyLogs,
             onExport = onExportLogs,
+            onClearLogs = onRequestCleanLogs,
             onDismiss = onDismissLogs,
         )
     }
