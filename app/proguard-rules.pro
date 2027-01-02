@@ -74,6 +74,9 @@
     public static int i(...);
 }
 
+-keepnames class timber.log.Timber
+-keepnames class timber.log.Timber$*
+
 -assumenosideeffects class timber.log.Timber* {
     public static *** d(...);
     public static *** v(...);

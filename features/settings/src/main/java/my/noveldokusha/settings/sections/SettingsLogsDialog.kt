@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import my.noveldokusha.core.AppLogFiles
 import my.noveldokusha.coreui.icons.filled.ContentCopy
+import my.noveldokusha.coreui.icons.outlined.DeleteSweep
 import my.noveldokusha.coreui.icons.outlined.Save
 import my.noveldokusha.strings.R
 
@@ -56,10 +57,12 @@ import my.noveldokusha.strings.R
 internal fun SettingsLogsDialog(
     entries: List<AppLogFiles.LogEntryContent>,
     isLoading: Boolean,
+    isCleaningLogs: Boolean,
     logsSize: String,
     onRefresh: () -> Unit,
     onCopy: (selectedIndex: Int) -> Unit,
     onExport: () -> Unit,
+    onClearLogs: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -138,19 +141,40 @@ internal fun SettingsLogsDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(onClick = onRefresh, enabled = !isLoading) {
+                    IconButton(onClick = onRefresh, enabled = !isLoading && !isCleaningLogs) {
                         Icon(
                             imageVector = Icons.Filled.Refresh,
                             contentDescription = stringResource(R.string.refresh),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(onClick = onExport, enabled = entries.isNotEmpty() && !isLoading) {
+                    IconButton(onClick = onExport, enabled = entries.isNotEmpty() && !isLoading && !isCleaningLogs) {
                         Icon(
                             imageVector = Icons.Outlined.Save,
                             contentDescription = stringResource(R.string.export_logs),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    IconButton(
+                        onClick = onClearLogs,
+                        enabled = entries.isNotEmpty() && !isLoading && !isCleaningLogs,
+                    ) {
+                        if (isCleaningLogs) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteSweep,
+                                contentDescription = stringResource(R.string.clear_logs),
+                                tint = if (entries.isNotEmpty() && !isLoading) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                },
+                            )
+                        }
                     }
                 }
 

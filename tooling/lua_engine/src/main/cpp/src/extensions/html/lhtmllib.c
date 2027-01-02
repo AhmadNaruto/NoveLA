@@ -1533,27 +1533,37 @@ static int html_parse(lua_State *L) {
     return push_parsed_document(L, html, len, base);
 }
 
-/* Legacy NoveLA helpers: html_select(html, css) & html_select_first(html, css) */
-static int html_select_global(lua_State *L) {
-    size_t hlen = 0, css_len = 0;
-    const char *html = luaL_checklstring(L, 1, &hlen);
+/* Legacy NoveLA helpers: html_select(target, css) & html_select_first(target, css) */
+static int html_select_common(lua_State *L, bool first_only) {
+    size_t css_len = 0;
     const char *css = luaL_checklstring(L, 2, &css_len);
+
+    LuaHtmlElement *el = (LuaHtmlElement *)luaL_testudata(L, 1, HTML_ELEMENT_MT);
+    if (el != NULL) {
+        return run_css_selector(L, el->node, 1, css, css_len, first_only);
+    }
+
+    LuaHtmlDocument *doc = (LuaHtmlDocument *)luaL_testudata(L, 1, HTML_DOCUMENT_MT);
+    if (doc != NULL) {
+        lxb_dom_node_t *root = doc->doc ? lxb_dom_interface_node(doc->doc) : NULL;
+        return run_css_selector(L, root, 1, css, css_len, first_only);
+    }
+
+    size_t hlen = 0;
+    const char *html = luaL_checklstring(L, 1, &hlen);
     push_parsed_document(L, html, hlen, NULL);
     int doc_idx = lua_gettop(L);
-    LuaHtmlDocument *doc = (LuaHtmlDocument *)lua_touserdata(L, doc_idx);
-    lxb_dom_node_t *root = lxb_dom_interface_node(doc->doc);
-    return run_css_selector(L, root, doc_idx, css, css_len, false);
+    doc = (LuaHtmlDocument *)lua_touserdata(L, doc_idx);
+    lxb_dom_node_t *root = (doc && doc->doc) ? lxb_dom_interface_node(doc->doc) : NULL;
+    return run_css_selector(L, root, doc_idx, css, css_len, first_only);
+}
+
+static int html_select_global(lua_State *L) {
+    return html_select_common(L, false);
 }
 
 static int html_select_first_global(lua_State *L) {
-    size_t hlen = 0, css_len = 0;
-    const char *html = luaL_checklstring(L, 1, &hlen);
-    const char *css = luaL_checklstring(L, 2, &css_len);
-    push_parsed_document(L, html, hlen, NULL);
-    int doc_idx = lua_gettop(L);
-    LuaHtmlDocument *doc = (LuaHtmlDocument *)lua_touserdata(L, doc_idx);
-    lxb_dom_node_t *root = lxb_dom_interface_node(doc->doc);
-    return run_css_selector(L, root, doc_idx, css, css_len, true);
+    return html_select_common(L, true);
 }
 
 /* One-shot C fast path: zero userdata allocation */
