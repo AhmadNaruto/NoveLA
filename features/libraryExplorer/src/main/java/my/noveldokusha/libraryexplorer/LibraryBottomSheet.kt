@@ -126,7 +126,7 @@ internal fun LibraryBottomSheet(
                     SliderState(
                         value = gridColumns.toFloat(),
                         steps = 3, // шаги: 2, 3, 4, 5, 6 → 3 внутренних шага
-                        valueRange = 2f..6f,
+                        trackRange = 2f..6f,
                     )
                 }
                 LaunchedEffect(gridColumns) {
