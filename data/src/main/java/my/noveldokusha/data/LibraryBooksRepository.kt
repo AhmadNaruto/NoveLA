@@ -71,6 +71,8 @@ class LibraryBooksRepository @Inject constructor(
 
     suspend fun get(url: String) = libraryDao.get(url)
 
+    suspend fun getTitle(url: String): String? = libraryDao.get(url)?.title
+
     suspend fun updateLastReadChapter(bookUrl: String, lastReadChapterUrl: String) =
         libraryDao.updateLastReadChapter(
             bookUrl = bookUrl,

@@ -61,7 +61,7 @@ class RegexCleanupSettingsViewModel @Inject constructor(
         val url = bookUrl
         if (url != null) {
             viewModelScope.launch(Dispatchers.IO) {
-                val title = appRepository.libraryBooks.get(url)?.title.orEmpty()
+                val title = appRepository.libraryBooks.getTitle(url).orEmpty()
                 withContext(Dispatchers.Main) { novelTitle.value = title }
             }
         }

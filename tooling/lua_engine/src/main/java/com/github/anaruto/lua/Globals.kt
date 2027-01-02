@@ -57,13 +57,13 @@ class Globals private constructor(internal var statePtr: Long) : LuaTable(), Clo
         init {
             val customLibPath = System.getProperty("novela.lua.native.path")?.takeIf { it.isNotBlank() }
             try {
-                runCatching { android.util.Log.i("NOVELA_LUA", "Loading liblua.so...") }
+                try { android.util.Log.i("NOVELA_LUA", "Loading liblua.so...") } catch (_: Throwable) {}
                 if (customLibPath != null) {
                     System.load(customLibPath)
                 } else {
                     System.loadLibrary("lua")
                 }
-                runCatching { android.util.Log.i("NOVELA_LUA", "liblua.so loaded successfully") }
+                try { android.util.Log.i("NOVELA_LUA", "liblua.so loaded successfully") } catch (_: Throwable) {}
             } catch (e: Throwable) {
                 val stack = e.stackTraceToString()
                 val text = "=== FATAL: Failed to load native lua library ===\n$stack\n"
