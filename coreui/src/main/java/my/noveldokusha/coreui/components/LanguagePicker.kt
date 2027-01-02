@@ -128,7 +128,7 @@ fun LanguageSearchDialog(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
-            skipPartiallyExpanded = true,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         ),
     ) {
         Column(modifier = Modifier.padding(horizontal = 24.dp)) {

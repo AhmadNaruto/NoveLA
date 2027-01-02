@@ -65,7 +65,7 @@ internal fun BookActionsBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
-            skipPartiallyExpanded = true,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         ),
     ) {
         Column(
