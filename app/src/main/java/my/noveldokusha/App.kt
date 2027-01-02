@@ -250,8 +250,10 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
         if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
         ) {
-            runCatching {
+            try {
                 SingletonImageLoader.get(this).memoryCache?.clear()
+            } catch (_: Throwable) {
+                // Ignore if image loader is not initialized or already released
             }
         }
     }
