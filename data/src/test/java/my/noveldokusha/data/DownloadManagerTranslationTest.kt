@@ -184,7 +184,7 @@ class DownloadManagerTranslationTest {
 
             val bookRow = db.bookTranslationDao().get(bookUrl, "zh", "ru")
             assertEquals("MLKit Judul", bookRow?.titleTranslation)
-            val chapterRow = db.chapterTranslationDao().get(chapterUrl, "zh", "ru")
+            val chapterRow = db.chapterTranslationDao().getTranslations(chapterUrl, "zh", "ru")
             assertEquals("MLKit Judul", chapterRow?.titleTranslation)
         }
     }
