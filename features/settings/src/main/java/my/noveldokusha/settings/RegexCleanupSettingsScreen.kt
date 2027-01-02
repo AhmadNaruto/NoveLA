@@ -491,14 +491,7 @@ private fun RegexRuleBottomSheetContent(
     val focusManager = LocalFocusManager.current
 
     LaunchedEffect(pattern) {
-        isPatternValid = try {
-            if (pattern.isNotEmpty()) {
-                Regex(pattern).pattern
-            }
-            true
-        } catch (e: Exception) {
-            false
-        }
+        isPatternValid = pattern.isEmpty() || runCatching { Regex(pattern) }.isSuccess
     }
 
     Column(

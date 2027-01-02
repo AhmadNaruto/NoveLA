@@ -173,10 +173,25 @@ open class LuaSourceAdapter(
     }
 
     private fun registerUAPreset(script: LuaValue) {
-        val fn = try { script.get("getUserAgentPreset") } catch (_: Exception) { Timber.w("registerUAPreset: get failed id=$id"); return }
-        if (fn.isnil()) { Timber.w("registerUAPreset: isnil id=$id"); return }
-        val presetName = fn.call().optjstring(null) ?: run { Timber.w("registerUAPreset: call returned null id=$id"); return }
-        if (presetName.isBlank()) { Timber.w("registerUAPreset: blank preset id=$id"); return }
+        val fn = try {
+            script.get("getUserAgentPreset")
+        } catch (e: Exception) {
+            Timber.d(e, "registerUAPreset: get failed id=$id")
+            return
+        }
+        // getUserAgentPreset is optional in Lua plugins; omitting it is normal.
+        if (fn.isnil()) return
+        if (!fn.isfunction()) {
+            Timber.w("registerUAPreset: getUserAgentPreset is not a function id=$id")
+            return
+        }
+        val presetName = try {
+            fn.call().optjstring(null)
+        } catch (e: Exception) {
+            Timber.w(e, "registerUAPreset: call failed id=$id")
+            return
+        }
+        if (presetName.isNullOrBlank()) return
         PluginUARegistry.register(id, presetName)
         if (baseUrl.isNotEmpty()) {
             try {

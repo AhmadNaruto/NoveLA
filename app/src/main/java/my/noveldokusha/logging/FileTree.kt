@@ -72,15 +72,25 @@ class FileTree(
             Log.DEBUG -> "D"
             else -> "V"
         }
+        val resolvedTag = tag ?: inferCallerTag()
         queue.trySend(
             QueuedLog(
                 timestampMs = System.currentTimeMillis(),
                 level = level,
-                tag = tag,
+                tag = resolvedTag,
                 message = message,
                 throwable = t,
             )
         )
+    }
+
+    private fun inferCallerTag(): String {
+        val element = Throwable().stackTrace.firstOrNull { frame ->
+            val cls = frame.className
+            !cls.startsWith("timber.log.") && !cls.startsWith("my.noveldokusha.logging.")
+        } ?: return "unknown"
+        val simpleName = element.className.substringAfterLast('.').substringBefore('$')
+        return simpleName.take(MAX_TAG_LENGTH).ifEmpty { "unknown" }
     }
 
     private fun writeEntry(entry: QueuedLog) {
@@ -112,5 +122,6 @@ class FileTree(
         private val DATE_FORMAT = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
         private const val MAX_FILE_SIZE = 5L * 1024 * 1024 // 5 MB
         private const val QUEUE_CAPACITY = 256
+        private const val MAX_TAG_LENGTH = 40
     }
 }
