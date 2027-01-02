@@ -1,17 +1,15 @@
 package my.noveldokusha.settings
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -121,139 +119,168 @@ internal fun SettingsScreenBody(
     }
 
     val showNovelPromptsDialog = remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
-    Column(
-        modifier = modifier.verticalScroll(rememberScrollState()),
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val currentLanguageObj = remember(state.currentLanguage.value) {
-            AppLanguageProvider.fromCode(state.currentLanguage.value)
-                ?: AppLanguageProvider.supportedLanguages.first()
+        item(key = "language_and_theme", contentType = "settings_section") {
+            val currentLanguageObj = remember(state.currentLanguage.value) {
+                AppLanguageProvider.fromCode(state.currentLanguage.value)
+                    ?: AppLanguageProvider.supportedLanguages.first()
+            }
+            SettingsSectionCard {
+                SettingsLanguage(
+                    currentLanguage = currentLanguageObj,
+                    onLanguageChange = onLanguageChange,
+                )
+                SettingsTheme(
+                    currentAppTheme = state.currentAppTheme.value,
+                    currentDarkMode = state.currentDarkMode.value,
+                    onAppThemeChange = onAppThemeSelected,
+                    onDarkModeChange = onDarkModeSelected,
+                )
+            }
         }
-        SettingsLanguage(
-            currentLanguage = currentLanguageObj,
-            onLanguageChange = onLanguageChange,
-        )
-        HorizontalDivider()
-        SettingsTheme(
-            currentAppTheme = state.currentAppTheme.value,
-            currentDarkMode = state.currentDarkMode.value,
-            onAppThemeChange = onAppThemeSelected,
-            onDarkModeChange = onDarkModeSelected,
-        )
-        HorizontalDivider()
-        SettingsData(
-            databaseSize = state.databaseSize.value,
-            imagesFolderSize = state.imageFolderSize.value,
-            novelCacheSize = state.novelCacheSize.value,
-            isCleaningDatabase = state.isCleaningDatabase.value,
-            isCleaningImages = state.isCleaningImages.value,
-            isCleaningNovelCache = state.isCleaningNovelCache.value,
-            onRequestCleanDatabase = onRequestCleanDatabase,
-            onRequestCleanImageFolder = onRequestCleanImageFolder,
-            onRequestCleanNovelCache = onRequestCleanNovelCache,
-        )
-        HorizontalDivider()
-        val context = LocalContext.current
-        SettingsNetwork(
-            context = context,
-            scraperUserAgent = state.scraperUserAgent,
-            cloudflareBypassEnabled = state.cloudflareBypassEnabled,
-            cloudflareChallengeTimeoutSeconds = state.cloudflareChallengeTimeoutSeconds,
-            ipv4Only = state.ipv4Only,
-            dohMode = state.dohMode,
-            massAddDelayMs = state.massAddDelayMs,
-            onMassAddDelayChange = onMassAddDelayChange,
-            downloadDelayMs = state.downloadDelayMs,
-            onDownloadDelayChange = onDownloadDelayChange,
-            onClearNetworkCache = onClearNetworkCache,
-        )
-        HorizontalDivider()
-        SettingsBackup(
-            onBackupData = onBackupData,
-            onRestoreData = onRestoreData,
-            autoBackupEnabled = state.autoBackupEnabled.value,
-            onAutoBackupEnabledChange = onAutoBackupEnabledChange,
-            autoBackupDirectoryUri = state.autoBackupDirectoryUri.value,
-            autoBackupDirectoryDisplayName = state.autoBackupDirectoryDisplayName.value,
-            onAutoBackupSelectDirectory = onAutoBackupSelectDirectory,
-            autoBackupMaxCount = state.autoBackupMaxCount.value,
-            onAutoBackupMaxCountChange = onAutoBackupMaxCountChange,
-            autoBackupIntervalMinutes = state.autoBackupIntervalMinutes.value,
-            onAutoBackupIntervalMinutesChange = onAutoBackupIntervalMinutesChange,
-            autoBackupIncludeImages = state.autoBackupIncludeImages.value,
-            onAutoBackupIncludeImagesChange = onAutoBackupIncludeImagesChange,
-            autoBackupIncludeSettings = state.autoBackupIncludeSettings.value,
-            onAutoBackupIncludeSettingsChange = onAutoBackupIncludeSettingsChange,
-            autoBackupIncludePlugins = state.autoBackupIncludePlugins.value,
-            onAutoBackupIncludePluginsChange = onAutoBackupIncludePluginsChange,
-            autoBackupLastTimestamp = state.autoBackupLastTimestamp.value,
-        )
-        SettingsGeminiTranslation(
-                translationProvider            = state.translationProvider.value,
-                onTranslationProviderChange    = onTranslationProviderChange,
-                translationGlobalMode          = state.translationGlobalMode.value,
-                onTranslationGlobalModeChange  = onTranslationGlobalModeChange,
-                hasGlobalPair                  = state.hasGlobalPair.value,
-                geminiApiKey                   = state.geminiApiKey.value,
-                geminiModel                    = state.geminiModel.value,
-                googlePaApiKeys                = state.googlePaApiKeys.value,
-                openAiBaseUrl                  = state.openAiBaseUrl.value,
-                openAiApiKeys                  = state.openAiApiKeys.value,
-                openAiModel                    = state.openAiModel.value,
-                activeSystemPrompt             = state.activeSystemPrompt.value,
-                promptPresets                  = state.promptPresets.value,
-                promptUseEnglishLocale         = state.promptUseEnglishLocale.value,
-                onGeminiApiKeyChange           = onGeminiApiKeyChange,
-                onGeminiModelChange            = onGeminiModelChange,
-                onGooglePaApiKeysChange        = onGooglePaApiKeysChange,
-                onOpenAiBaseUrlChange          = onOpenAiBaseUrlChange,
-                onOpenAiApiKeysChange          = onOpenAiApiKeysChange,
-                onOpenAiModelChange            = onOpenAiModelChange,
-                onActiveSystemPromptChange     = onActiveSystemPromptChange,
-                onPromptUseEnglishLocaleChange = onPromptUseEnglishLocaleChange,
-                onSavePreset                   = onSavePreset,
-                onDeletePreset                 = onDeletePreset,
-                llmBatchSize                   = state.llmBatchSize.value,
-                llmMaxOutputTokens             = state.llmMaxOutputTokens.value,
-                onLlmBatchSizeChange           = onLlmBatchSizeChange,
-                onLlmMaxOutputTokensChange     = onLlmMaxOutputTokensChange,
-                novelPromptCount               = state.translationNovelPrompts.value.size,
-                onNovelPromptsClick            = { showNovelPromptsDialog.value = true },
+
+        item(key = "data", contentType = "settings_section") {
+            SettingsSectionCard {
+                SettingsData(
+                    databaseSize = state.databaseSize.value,
+                    imagesFolderSize = state.imageFolderSize.value,
+                    novelCacheSize = state.novelCacheSize.value,
+                    isCleaningDatabase = state.isCleaningDatabase.value,
+                    isCleaningImages = state.isCleaningImages.value,
+                    isCleaningNovelCache = state.isCleaningNovelCache.value,
+                    onRequestCleanDatabase = onRequestCleanDatabase,
+                    onRequestCleanImageFolder = onRequestCleanImageFolder,
+                    onRequestCleanNovelCache = onRequestCleanNovelCache,
+                )
+            }
+        }
+
+        item(key = "network", contentType = "settings_section") {
+            SettingsSectionCard {
+                SettingsNetwork(
+                    context = context,
+                    scraperUserAgent = state.scraperUserAgent,
+                    cloudflareBypassEnabled = state.cloudflareBypassEnabled,
+                    cloudflareChallengeTimeoutSeconds = state.cloudflareChallengeTimeoutSeconds,
+                    ipv4Only = state.ipv4Only,
+                    dohMode = state.dohMode,
+                    massAddDelayMs = state.massAddDelayMs,
+                    onMassAddDelayChange = onMassAddDelayChange,
+                    downloadDelayMs = state.downloadDelayMs,
+                    onDownloadDelayChange = onDownloadDelayChange,
+                    onClearNetworkCache = onClearNetworkCache,
+                )
+            }
+        }
+
+        item(key = "backup", contentType = "settings_section") {
+            SettingsSectionCard {
+                SettingsBackup(
+                    onBackupData = onBackupData,
+                    onRestoreData = onRestoreData,
+                    autoBackupEnabled = state.autoBackupEnabled.value,
+                    onAutoBackupEnabledChange = onAutoBackupEnabledChange,
+                    autoBackupDirectoryUri = state.autoBackupDirectoryUri.value,
+                    autoBackupDirectoryDisplayName = state.autoBackupDirectoryDisplayName.value,
+                    onAutoBackupSelectDirectory = onAutoBackupSelectDirectory,
+                    autoBackupMaxCount = state.autoBackupMaxCount.value,
+                    onAutoBackupMaxCountChange = onAutoBackupMaxCountChange,
+                    autoBackupIntervalMinutes = state.autoBackupIntervalMinutes.value,
+                    onAutoBackupIntervalMinutesChange = onAutoBackupIntervalMinutesChange,
+                    autoBackupIncludeImages = state.autoBackupIncludeImages.value,
+                    onAutoBackupIncludeImagesChange = onAutoBackupIncludeImagesChange,
+                    autoBackupIncludeSettings = state.autoBackupIncludeSettings.value,
+                    onAutoBackupIncludeSettingsChange = onAutoBackupIncludeSettingsChange,
+                    autoBackupIncludePlugins = state.autoBackupIncludePlugins.value,
+                    onAutoBackupIncludePluginsChange = onAutoBackupIncludePluginsChange,
+                    autoBackupLastTimestamp = state.autoBackupLastTimestamp.value,
+                )
+            }
+        }
+
+        item(key = "translation_and_cleanup", contentType = "settings_section") {
+            SettingsSectionCard {
+                SettingsGeminiTranslation(
+                    translationProvider = state.translationProvider.value,
+                    onTranslationProviderChange = onTranslationProviderChange,
+                    translationGlobalMode = state.translationGlobalMode.value,
+                    onTranslationGlobalModeChange = onTranslationGlobalModeChange,
+                    hasGlobalPair = state.hasGlobalPair.value,
+                    geminiApiKey = state.geminiApiKey.value,
+                    geminiModel = state.geminiModel.value,
+                    googlePaApiKeys = state.googlePaApiKeys.value,
+                    openAiBaseUrl = state.openAiBaseUrl.value,
+                    openAiApiKeys = state.openAiApiKeys.value,
+                    openAiModel = state.openAiModel.value,
+                    activeSystemPrompt = state.activeSystemPrompt.value,
+                    promptPresets = state.promptPresets.value,
+                    promptUseEnglishLocale = state.promptUseEnglishLocale.value,
+                    onGeminiApiKeyChange = onGeminiApiKeyChange,
+                    onGeminiModelChange = onGeminiModelChange,
+                    onGooglePaApiKeysChange = onGooglePaApiKeysChange,
+                    onOpenAiBaseUrlChange = onOpenAiBaseUrlChange,
+                    onOpenAiApiKeysChange = onOpenAiApiKeysChange,
+                    onOpenAiModelChange = onOpenAiModelChange,
+                    onActiveSystemPromptChange = onActiveSystemPromptChange,
+                    onPromptUseEnglishLocaleChange = onPromptUseEnglishLocaleChange,
+                    onSavePreset = onSavePreset,
+                    onDeletePreset = onDeletePreset,
+                    llmBatchSize = state.llmBatchSize.value,
+                    llmMaxOutputTokens = state.llmMaxOutputTokens.value,
+                    onLlmBatchSizeChange = onLlmBatchSizeChange,
+                    onLlmMaxOutputTokensChange = onLlmMaxOutputTokensChange,
+                    novelPromptCount = state.translationNovelPrompts.value.size,
+                    onNovelPromptsClick = { showNovelPromptsDialog.value = true },
+                )
+                SettingsRegexCleanup(
+                    onNavigateToRegexCleanup = onNavigateToRegexCleanup
+                )
+            }
+        }
+
+        item(key = "updates", contentType = "settings_section") {
+            SettingsSectionCard {
+                LibraryAutoUpdate(state = state.libraryAutoUpdate)
+                AppUpdates(
+                    state = state.updateAppSetting,
+                    onCheckForUpdatesManual = onCheckForUpdatesManual
+                )
+            }
+        }
+
+        item(key = "support_and_about", contentType = "settings_section") {
+            SettingsSectionCard {
+                SettingsSupport(
+                    logsSize = state.logsSize.value,
+                    isCleaningLogs = state.isCleaningLogs.value,
+                    onViewLogs = onViewLogs,
+                    onExportLogs = onExportLogs,
+                    onRequestCleanLogs = onRequestCleanLogs,
+                )
+                SettingsAbout(
+                    appVersion = state.appVersion,
+                )
+            }
+        }
+
+        item(key = "footer", contentType = "settings_footer") {
+            Text(
+                text = "(°.°)",
+                modifier = Modifier
+                    .padding(vertical = 12.dp)
+                    .fillMaxWidth(),
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                textAlign = TextAlign.Center
             )
-        SettingsRegexCleanup(
-            onNavigateToRegexCleanup = onNavigateToRegexCleanup
-        )
-        HorizontalDivider()
-        LibraryAutoUpdate(state = state.libraryAutoUpdate)
-        HorizontalDivider()
-        AppUpdates(
-            state = state.updateAppSetting,
-            onCheckForUpdatesManual = onCheckForUpdatesManual
-        )
-        HorizontalDivider()
-        SettingsSupport(
-            logsSize = state.logsSize.value,
-            isCleaningLogs = state.isCleaningLogs.value,
-            onViewLogs = onViewLogs,
-            onExportLogs = onExportLogs,
-            onRequestCleanLogs = onRequestCleanLogs,
-        )
-        HorizontalDivider()
-        SettingsAbout(
-            appVersion = state.appVersion,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "(°.°)",
-            modifier = Modifier
-                .padding(20.dp)
-                .fillMaxWidth(),
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(120.dp))
+        }
     }
 
     if (showNovelPromptsDialog.value) {
@@ -332,6 +359,24 @@ internal fun SettingsScreenBody(
     }
 }
 
+
+@Composable
+private fun SettingsSectionCard(
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 8.dp),
+            content = content,
+        )
+    }
+}
 
 @PreviewThemes
 @Composable

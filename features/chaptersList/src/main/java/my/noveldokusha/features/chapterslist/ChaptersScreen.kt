@@ -2,7 +2,6 @@ package my.noveldokusha.features.chapterslist
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -63,9 +62,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,82 +147,79 @@ internal fun ChaptersScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             val isAtTop by lazyListState.isAtTop(threshold = 40.dp)
-            val alpha by animateFloatAsState(targetValue = if (isAtTop) 0f else 1f, label = "")
-            val backgroundColor by animateColorAsState(
-                targetValue = MaterialTheme.colorScheme.background.copy(alpha = alpha),
-                label = ""
-            )
-            val titleColor by animateColorAsState(
-                targetValue = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
-                label = ""
-            )
-            Surface(color = backgroundColor) {
-                Column {
-                    TopAppBar(
-                        scrollBehavior = scrollBehavior,
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = Color.Transparent,
-                            scrolledContainerColor = Color.Transparent,
-                        ),
-                        title = {
-                            Text(
-                                text = state.book.value.title,
-                                style = MaterialTheme.typography.headlineSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = titleColor
+            val alphaState = animateFloatAsState(targetValue = if (isAtTop) 0f else 1f, label = "chaptersTopBarAlpha")
+            val topBarBg = MaterialTheme.colorScheme.background
+            Column(
+                modifier = Modifier.drawBehind {
+                    val a = alphaState.value
+                    if (a > 0f) drawRect(topBarBg.copy(alpha = a))
+                }
+            ) {
+                TopAppBar(
+                    scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                    title = {
+                        Text(
+                            text = state.book.value.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.graphicsLayer { alpha = alphaState.value }
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onPressBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = onLibraryToggle) {
+                            Icon(
+                                if (state.book.value.inLibrary) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                                stringResource(R.string.open_the_web_view),
+                                tint = MaterialTheme.colorScheme.error
                             )
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = onPressBack) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
-                            }
-                        },
-                        actions = {
-                            IconButton(onClick = onLibraryToggle) {
-                                Icon(
-                                    if (state.book.value.inLibrary) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                                    stringResource(R.string.open_the_web_view),
-                                    tint = MaterialTheme.colorScheme.error
+                        }
+                        IconButton(onClick = { showBottomSheet = !showBottomSheet }) {
+                            Icon(
+                                Icons.Filled.FilterList,
+                                stringResource(R.string.filter),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(onClick = { showDropDown = !showDropDown }) {
+                            Icon(
+                                Icons.Filled.MoreVert,
+                                stringResource(R.string.options_panel)
+                            )
+                            DropdownMenu(
+                                expanded = showDropDown,
+                                onDismissRequest = { showDropDown = false }) {
+                                ChaptersDropDown(
+                                    isLocalSource = state.isLocalSource.value,
+                                    openInBrowser = {
+                                        if (!state.book.value.url.isLocalUri) {
+                                            onOpenInBrowser(state.book.value.url)
+                                        }
+                                    },
+                                    onSearchBookInDatabase = onSearchBookInDatabase,
+                                    onResumeReading = onResumeReading,
+                                    onChangeCover = onChangeCover,
+                                    onDownloadNext100Chapters = onDownloadNext100Chapters,
+                                    onDownloadAllChapters = onDownloadAllChapters,
+                                    onMigrateBook = onMigrateBook,
+                                    onDeleteTranslations = onDeleteTranslations,
+                                    onFixBook = onFixBook,
                                 )
-                            }
-                            IconButton(onClick = { showBottomSheet = !showBottomSheet }) {
-                                Icon(
-                                    Icons.Filled.FilterList,
-                                    stringResource(R.string.filter),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            IconButton(onClick = { showDropDown = !showDropDown }) {
-                                Icon(
-                                    Icons.Filled.MoreVert,
-                                    stringResource(R.string.options_panel)
-                                )
-                                DropdownMenu(
-                                    expanded = showDropDown,
-                                    onDismissRequest = { showDropDown = false }) {
-                                    ChaptersDropDown(
-                                        isLocalSource = state.isLocalSource.value,
-                                        openInBrowser = {
-                                            if (!state.book.value.url.isLocalUri) {
-                                                onOpenInBrowser(state.book.value.url)
-                                            }
-                                        },
-                                        onSearchBookInDatabase = onSearchBookInDatabase,
-                                        onResumeReading = onResumeReading,
-                                        onChangeCover = onChangeCover,
-                                        onDownloadNext100Chapters = onDownloadNext100Chapters,
-                                        onDownloadAllChapters = onDownloadAllChapters,
-                                        onMigrateBook = onMigrateBook,
-                                        onDeleteTranslations = onDeleteTranslations,
-                                        onFixBook = onFixBook,
-                                    )
-                                }
                             }
                         }
-                    )
-                    HorizontalDivider(Modifier.alpha(alpha))
-                }
+                    }
+                )
+                HorizontalDivider(Modifier.graphicsLayer { alpha = alphaState.value })
             }
             AnimatedVisibility(
                 visible = state.isInSelectionMode.value,

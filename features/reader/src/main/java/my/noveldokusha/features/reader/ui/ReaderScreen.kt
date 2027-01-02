@@ -4,7 +4,6 @@ import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -187,8 +186,7 @@ internal fun ReaderScreen(
                         + fadeOut(),
             ) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
-                    modifier = Modifier.animateContentSize(),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Column(
                         modifier = if (fullScreen) Modifier.displayCutoutPadding() else Modifier
@@ -211,8 +209,8 @@ internal fun ReaderScreen(
 
                         TopAppBar(
                             colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
-                                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                             ),
                             title = {
                                 Text(
@@ -220,7 +218,6 @@ internal fun ReaderScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.animateContentSize()
                                 )
                             },
                             navigationIcon = {
@@ -271,7 +268,7 @@ internal fun ReaderScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f))
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
                                     .padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -354,9 +351,8 @@ internal fun ReaderScreen(
 
                         BottomAppBar(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                                .animateContentSize(),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+                                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
                         ) {
                             val chapterCurrentNumber by state.readerInfo.chapterCurrentNumber
                             val chaptersCount by state.readerInfo.chaptersCount
