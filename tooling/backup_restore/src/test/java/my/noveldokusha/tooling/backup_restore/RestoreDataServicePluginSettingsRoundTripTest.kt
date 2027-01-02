@@ -32,6 +32,7 @@ class RestoreDataServicePluginSettingsRoundTripTest {
         prefs.TRANSLATION_PLUGIN_ENABLED_MAP.value = emptyMap()
         prefs.TRANSLATION_PLUGIN_LANG_PAIR.value = emptyMap()
         prefs.TRANSLATION_PLUGIN_PROVIDER.value = emptyMap()
+        prefs.TRANSLATION_PLUGIN_MLKIT_TITLES.value = emptyMap()
         prefs.TRANSLATION_PLUGIN_SCOPE.value = emptyMap()
         prefs.TRANSLATION_PLUGIN_PROMPTS.value = emptyMap()
     }
@@ -50,6 +51,7 @@ class RestoreDataServicePluginSettingsRoundTripTest {
             "lua_b" to TranslationLangPair("en", "de"),
         )
         prefs.TRANSLATION_PLUGIN_PROVIDER.value = mapOf("lua_a" to "GOOGLE_FREE", "lua_b" to "GEMINI")
+        prefs.TRANSLATION_PLUGIN_MLKIT_TITLES.value = mapOf("lua_a" to true)
         prefs.TRANSLATION_PLUGIN_SCOPE.value = mapOf("lua_a" to "FULL", "lua_b" to "STANDARD")
         prefs.TRANSLATION_PLUGIN_PROMPTS.value = mapOf(
             "lua_a" to "Переведи в стиле классики",
@@ -61,6 +63,7 @@ class RestoreDataServicePluginSettingsRoundTripTest {
         prefs.TRANSLATION_PLUGIN_ENABLED_MAP.value = emptyMap()
         prefs.TRANSLATION_PLUGIN_LANG_PAIR.value = emptyMap()
         prefs.TRANSLATION_PLUGIN_PROVIDER.value = emptyMap()
+        prefs.TRANSLATION_PLUGIN_MLKIT_TITLES.value = emptyMap()
         prefs.TRANSLATION_PLUGIN_SCOPE.value = emptyMap()
         prefs.TRANSLATION_PLUGIN_PROMPTS.value = emptyMap()
 
@@ -72,6 +75,7 @@ class RestoreDataServicePluginSettingsRoundTripTest {
             prefs.TRANSLATION_PLUGIN_LANG_PAIR.value,
         )
         assertEquals(mapOf("lua_a" to "GOOGLE_FREE", "lua_b" to "GEMINI"), prefs.TRANSLATION_PLUGIN_PROVIDER.value)
+        assertEquals(mapOf("lua_a" to true), prefs.TRANSLATION_PLUGIN_MLKIT_TITLES.value)
         assertEquals(mapOf("lua_a" to "FULL", "lua_b" to "STANDARD"), prefs.TRANSLATION_PLUGIN_SCOPE.value)
         assertEquals(
             mapOf("lua_a" to "Переведи в стиле классики", "lua_b" to "Кратко и по делу"),
@@ -115,6 +119,7 @@ class RestoreDataServicePluginSettingsRoundTripTest {
         )
         assertEquals(mapOf("lua_a" to true, "lua_b" to false), prefs.TRANSLATION_PLUGIN_ENABLED_MAP.value)
         assertEquals(mapOf("lua_a" to "GOOGLE_FREE", "lua_b" to "GEMINI"), prefs.TRANSLATION_PLUGIN_PROVIDER.value)
+        assertEquals(mapOf("lua_a" to true), prefs.TRANSLATION_PLUGIN_MLKIT_TITLES.value)
         assertEquals(mapOf("lua_a" to "FULL", "lua_b" to "STANDARD"), prefs.TRANSLATION_PLUGIN_SCOPE.value)
         assertEquals(
             mapOf("lua_a" to "Переведи в стиле классики", "lua_b" to "Кратко и по делу"),

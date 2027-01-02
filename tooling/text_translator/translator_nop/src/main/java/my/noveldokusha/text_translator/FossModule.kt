@@ -30,12 +30,14 @@ object FossModule {
         val googleFreeManager= TranslationManagerGoogleFree(appPreferences, networkClient)
         val googlePAManager  = TranslationManagerGooglePA(appPreferences, networkClient)
         val openAiManager    = TranslationManagerOpenAI(networkClient, appPreferences)
+        val mlKitManager     = TranslationManagerMlKit()
 
         return TranslationManagerComposite(
             geminiManager     = geminiManager,
             googleFreeManager = googleFreeManager,
             googlePAManager   = googlePAManager,
             openAiManager     = openAiManager,
+            mlKitManager      = mlKitManager,
             appPreferences    = appPreferences
         )
     }

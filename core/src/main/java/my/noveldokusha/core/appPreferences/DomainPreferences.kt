@@ -64,6 +64,7 @@ class TranslationPreferences @Inject constructor(
     val pluginEnabledMap get() = prefs.TRANSLATION_PLUGIN_ENABLED_MAP
     val pluginLangPair get() = prefs.TRANSLATION_PLUGIN_LANG_PAIR
     val pluginProvider get() = prefs.TRANSLATION_PLUGIN_PROVIDER
+    val pluginMlKitTitles get() = prefs.TRANSLATION_PLUGIN_MLKIT_TITLES
     val pluginScope get() = prefs.TRANSLATION_PLUGIN_SCOPE
     val pluginPrompts get() = prefs.TRANSLATION_PLUGIN_PROMPTS
     val pluginHideLibrary get() = prefs.TRANSLATION_PLUGIN_HIDE_LIBRARY

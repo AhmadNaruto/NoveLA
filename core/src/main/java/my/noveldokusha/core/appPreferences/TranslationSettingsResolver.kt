@@ -26,6 +26,7 @@ interface TranslationSettingsResolver {
         val target: String,
         val scope: String,
         val provider: String?,
+        val useMlKitForTitles: Boolean = false,
     )
 
     /**
@@ -41,6 +42,7 @@ interface TranslationSettingsResolver {
     fun translationScopeForBook(bookUrl: String, sourceId: String? = null): String
     fun translationProviderForBook(bookUrl: String, sourceId: String? = null): String?
     fun translationPromptForBook(bookUrl: String, sourceId: String? = null): String?
+    fun useMlKitForTitlesForBook(bookUrl: String, sourceId: String? = null): Boolean = false
 
     /**
      * Реактивный Flow эффективных настроек перевода для книги.

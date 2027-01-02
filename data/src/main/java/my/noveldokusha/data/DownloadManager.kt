@@ -1082,8 +1082,13 @@ class DownloadManager @Inject constructor(
             try {
                 val chapter = appRepository.bookChapters.get(chapterUrl)
                 if (chapter != null && chapter.title.isNotBlank()) {
+                    val titleProvider = if (translationSettingsResolver.useMlKitForTitlesForBook(bookUrl)) {
+                        TranslationManager.PROVIDER_MLKIT
+                    } else {
+                        provider
+                    }
                     val translated = translationManager.translateTitle(
-                        chapter.title, sourceLang, targetLang, provider
+                        chapter.title, sourceLang, targetLang, titleProvider
                     )
                     if (translated != null) {
                         titleTranslation = translated
@@ -1158,10 +1163,15 @@ class DownloadManager @Inject constructor(
             if (needTitle) {
                 try {
                     if (book.title.isNotBlank()) {
+                        val titleProvider = if (translationSettingsResolver.useMlKitForTitlesForBook(bookUrl)) {
+                            TranslationManager.PROVIDER_MLKIT
+                        } else {
+                            null
+                        }
                         // без override провайдера translateTitle даёт PA→Free (см. TranslationManagerComposite):
                         // для LLM-провайдеров всегда бесплатный путь, не тратит токены.
                         titleTranslation = translationManager.translateTitle(
-                            book.title, sourceLang, targetLang
+                            book.title, sourceLang, targetLang, titleProvider
                         ) ?: ""
                     }
                 } catch (e: Exception) {

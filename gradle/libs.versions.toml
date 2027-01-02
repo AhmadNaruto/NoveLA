@@ -10,7 +10,9 @@ hilt-androidx = "1.4.0"
 ksp = "2.3.15"
 
 kotlinx-coroutines-core = "1.9.0"
+kotlinx-coroutines-play-services = "1.9.0"
 kotlinx-coroutines-test = "1.11.0"
+mlkit-translate = "17.0.3"
 kotlinx-serialization-json = "1.11.0"
 
 testing-mockito-kotlin = "5.4.0"
@@ -112,7 +114,9 @@ robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectr
 # Kotlin
 kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlin" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines-core" }
+kotlinx-coroutines-play-services = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services", version.ref = "kotlinx-coroutines-play-services" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines-test" }
+mlkit-translate = { module = "com.google.mlkit:translate", version.ref = "mlkit-translate" }
 kotlin-metadata-jvm = { module = "org.jetbrains.kotlin:kotlin-metadata-jvm", version.ref = "kotlin-metadata-jvm" }
 
 # Android

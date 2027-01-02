@@ -206,10 +206,12 @@ internal class SourceCatalogViewModel @Inject constructor(
                     val targetLang = pair.target
                     val scope = appPreferences.translationScopeForPlugin(extId)
                     val provider = appPreferences.translationProviderForPlugin(extId)
+                    val useMlKitTitles = appPreferences.translationMlKitTitlesForPlugin(extId)
+                    val titleProvider = if (useMlKitTitles) TranslationManager.PROVIDER_MLKIT else provider
                     // Диагностика: почему названия в каталоге переводятся/нет.
                     Timber.d(
-                        "catalogTitles: extId=%s enabled=%s source=%s target=%s scope=%s provider=%s",
-                        extId, enabled, sourceLang, targetLang, scope, provider
+                        "catalogTitles: extId=%s enabled=%s source=%s target=%s scope=%s provider=%s mlkitTitles=%s",
+                        extId, enabled, sourceLang, targetLang, scope, provider, useMlKitTitles
                     )
                     if (!enabled) return@collect
                     if (sourceLang.isBlank() || targetLang.isBlank()) return@collect
@@ -259,15 +261,14 @@ internal class SourceCatalogViewModel @Inject constructor(
                             if (toTranslate.isNotEmpty()) {
                                 Timber.d(
                                     "catalogTrans: translating %d titles source=%s target=%s provider=%s",
-                                    toTranslate.size, sourceLang, targetLang, provider
+                                    toTranslate.size, sourceLang, targetLang, titleProvider
                                 )
                                 val translatedByTitle = withContext(Dispatchers.Default) {
-                                    translationManager.translateBatch(
+                                    translationManager.translateTitlesBatch(
                                         toTranslate.values.toList(),
                                         sourceLang,
                                         targetLang,
-                                        null,
-                                        provider
+                                        titleProvider
                                     )
                                 }
                                 toTranslate.forEach { (url, title) ->

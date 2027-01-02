@@ -807,6 +807,8 @@
     <string name="plugin_translation_hide_history">In history</string>
     <string name="plugin_translation_hide_catalog">In catalog</string>
     <string name="plugin_translation_hide_search">In search</string>
+    <string name="plugin_translation_mlkit_titles">Use ML Kit (on-device) for titles</string>
+    <string name="plugin_translation_mlkit_titles_description">Translates novel and chapter titles offline (~30 MB model per language, auto-downloaded on first use). Descriptions and chapters still use the provider above.</string>
 
     <!-- Support & About -->
     <string name="support">Support</string>

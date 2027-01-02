@@ -49,6 +49,7 @@ class TranslationPluginCascadeTest {
         prefs.TRANSLATION_PLUGIN_ENABLED_MAP.value = emptyMap()
         prefs.TRANSLATION_PLUGIN_LANG_PAIR.value = emptyMap()
         prefs.TRANSLATION_PLUGIN_PROVIDER.value = emptyMap()
+        prefs.TRANSLATION_PLUGIN_MLKIT_TITLES.value = emptyMap()
         prefs.TRANSLATION_PLUGIN_SCOPE.value = emptyMap()
         prefs.TRANSLATION_PLUGIN_PROMPTS.value = emptyMap()
     }
@@ -557,5 +558,25 @@ class TranslationPluginCascadeTest {
         prefs.setTranslationEnabledForBook("https://example.com/book/1", false)
         assertFalse(prefs.GLOBAL_TRANSLATION_ENABLED.value)
         assertFalse(prefs.TRANSLATION_BOOK_ENABLED_MAP.value.containsKey("https://example.com/book/1"))
+    }
+
+    @Test
+    fun `mlkit titles - plugin toggle applies per extension in both modes`() {
+        assertFalse(prefs.translationMlKitTitlesForPlugin("lua_cn"))
+        assertFalse(prefs.translationMlKitTitlesForBook("https://lua_cn/book/1", "lua_cn"))
+
+        prefs.setTranslationMlKitTitlesForPlugin("lua_cn", true)
+        assertTrue(prefs.translationMlKitTitlesForPlugin("lua_cn"))
+        assertTrue(prefs.translationMlKitTitlesForBook("https://lua_cn/book/1", "lua_cn"))
+        assertFalse(prefs.translationMlKitTitlesForBook("https://lua_en/book/1", "lua_en"))
+        assertFalse(prefs.translationMlKitTitlesForBook("https://lua_cn/book/1", null))
+
+        // Works regardless of global mode toggle
+        prefs.TRANSLATION_GLOBAL_MODE.value = true
+        assertTrue(prefs.translationMlKitTitlesForBook("https://lua_cn/book/1", "lua_cn"))
+
+        prefs.setTranslationMlKitTitlesForPlugin("lua_cn", false)
+        assertFalse(prefs.translationMlKitTitlesForPlugin("lua_cn"))
+        assertTrue(prefs.TRANSLATION_PLUGIN_MLKIT_TITLES.value.isEmpty())
     }
 }

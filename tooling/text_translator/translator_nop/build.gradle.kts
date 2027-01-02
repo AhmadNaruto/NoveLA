@@ -20,5 +20,13 @@ dependencies {
     // kotlinx.serialization (JsonElement API used by translators / PromptPreset)
     implementation(libs.kotlinx.serialization.json)
 
+    // On-device ML Kit translation (used optionally per-extension for titles)
+    implementation(libs.mlkit.translate)
+    implementation(libs.kotlinx.coroutines.play.services)
+
     implementation(libs.timber)
+
+    testImplementation(libs.test.junit)
+    testImplementation(libs.test.mockito.kotlin)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

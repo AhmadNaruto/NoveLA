@@ -29,6 +29,7 @@ class TranslationManagerComposite(
     private val googleFreeManager: TranslationManagerGoogleFree,
     private val googlePAManager: TranslationManagerGooglePA,
     private val openAiManager: TranslationManagerOpenAI,
+    private val mlKitManager: TranslationManagerMlKit = TranslationManagerMlKit(),
     private val appPreferences: AppPreferences
 ) : TranslationManager {
 
@@ -152,13 +153,23 @@ class TranslationManagerComposite(
 
         val providerName = provider ?: activeProvider()
 
-        when (providerName) {
+        return@withContext when (providerName) {
+            TranslationManager.PROVIDER_MLKIT -> {
+                Timber.d("translateTitle: trying ML Kit on-device")
+                val mlKitResult = try {
+                    mlKitManager.translateTitle(title, resolvedSource, targetLanguage)
+                } catch (e: Exception) {
+                    Timber.w("translateTitle: ML Kit failed (${e.message}), falling back to Google PA → Free")
+                    null
+                }
+                mlKitResult ?: translateTitleViaGoogleFallback(title, resolvedSource, targetLanguage)
+            }
             "GOOGLE_FREE" -> {
                 Timber.d( "translateTitle: using Google Free")
                 try {
-                    return@withContext googleFreeManager.translateBatch(
+                    googleFreeManager.translateBatch(
                         listOf(title), resolvedSource, targetLanguage
-                    )[title]?.takeIf { !it.isNullOrBlank() && it != title }
+                    )[title]?.takeIf { it.isNotBlank() && it != title }
                 } catch (e: Exception) {
                     Timber.w( "translateTitle: Free failed (${e.message})")
                     null
@@ -167,43 +178,83 @@ class TranslationManagerComposite(
             "GOOGLE_PA" -> {
                 Timber.d( "translateTitle: using Google PA")
                 try {
-                    return@withContext googlePAManager.translateBatch(
+                    googlePAManager.translateBatch(
                         listOf(title), resolvedSource, targetLanguage
-                    )[title]?.takeIf { !it.isNullOrBlank() && it != title }
+                    )[title]?.takeIf { it.isNotBlank() && it != title }
                 } catch (e: Exception) {
                     Timber.w( "translateTitle: PA failed (${e.message})")
                     null
                 }
             }
-            else -> {
-                // GEMINI or OPENAI — PA → Free fallback
-                try {
-                    val result = googlePAManager.translateBatch(
-                        listOf(title), resolvedSource, targetLanguage
-                    )[title]
-                    if (!result.isNullOrBlank() && result != title) {
-                        Timber.d( "translateTitle: PA succeeded")
-                        return@withContext result
-                    }
-                } catch (e: Exception) {
-                    Timber.w( "translateTitle: PA failed (${e.message}), trying Free")
-                }
-
-                try {
-                    val result = googleFreeManager.translateBatch(
-                        listOf(title), resolvedSource, targetLanguage
-                    )[title]
-                    if (!result.isNullOrBlank() && result != title) {
-                        Timber.d( "translateTitle: Free succeeded")
-                        return@withContext result
-                    }
-                } catch (e: Exception) {
-                    Timber.w( "translateTitle: Free also failed (${e.message})")
-                }
-
-                null
-            }
+            else -> translateTitleViaGoogleFallback(title, resolvedSource, targetLanguage)
         }
+    }
+
+    override suspend fun translateTitlesBatch(
+        titles: List<String>,
+        sourceLanguage: String,
+        targetLanguage: String,
+        provider: String?,
+    ): Map<String, String> = withContext(Dispatchers.IO) {
+        if (titles.isEmpty()) return@withContext emptyMap()
+        val resolvedProvider = provider ?: activeProvider()
+        if (resolvedProvider != TranslationManager.PROVIDER_MLKIT) {
+            return@withContext translateBatch(titles, sourceLanguage, targetLanguage, null, resolvedProvider)
+        }
+
+        val resolvedSource = if (sourceLanguage == "auto") {
+            val sample = titles.firstOrNull { it.isNotBlank() }?.take(200) ?: ""
+            googleFreeManager.detectLanguage(sample) ?: sourceLanguage
+        } else {
+            sourceLanguage
+        }
+
+        Timber.d("translateTitlesBatch: trying ML Kit (%d titles, %s -> %s)", titles.size, resolvedSource, targetLanguage)
+        val mlKitResult = try {
+            mlKitManager.translateBatch(titles, resolvedSource, targetLanguage)
+        } catch (e: Exception) {
+            Timber.w("translateTitlesBatch: ML Kit failed (${e.message}), falling back to online provider")
+            null
+        }
+        if (mlKitResult != null) {
+            return@withContext mlKitResult
+        }
+
+        // Unsupported language or failed download/inference: fall back to plugin/active non-MLKit online path
+        val fallbackProvider = activeProvider().takeUnless { it == TranslationManager.PROVIDER_MLKIT }
+        translateBatch(titles, resolvedSource, targetLanguage, null, fallbackProvider)
+    }
+
+    private suspend fun translateTitleViaGoogleFallback(
+        title: String,
+        sourceLanguage: String,
+        targetLanguage: String,
+    ): String? {
+        try {
+            val result = googlePAManager.translateBatch(
+                listOf(title), sourceLanguage, targetLanguage
+            )[title]
+            if (!result.isNullOrBlank() && result != title) {
+                Timber.d("translateTitle: PA succeeded")
+                return result
+            }
+        } catch (e: Exception) {
+            Timber.w("translateTitle: PA failed (${e.message}), trying Free")
+        }
+
+        try {
+            val result = googleFreeManager.translateBatch(
+                listOf(title), sourceLanguage, targetLanguage
+            )[title]
+            if (!result.isNullOrBlank() && result != title) {
+                Timber.d("translateTitle: Free succeeded")
+                return result
+            }
+        } catch (e: Exception) {
+            Timber.w("translateTitle: Free also failed (${e.message})")
+        }
+
+        return null
     }
 
     override suspend fun detectLanguage(text: String): String? {

@@ -88,6 +88,14 @@ class TranslationSettingsResolverImpl @Inject constructor(
         return pluginPrompt
     }
 
+    override fun useMlKitForTitlesForBook(bookUrl: String, sourceId: String?): Boolean {
+        val resolvedSourceId = sourceIdFor(bookUrl, sourceId)
+        return appPreferences.translationMlKitTitlesForBook(
+            bookUrl = bookUrl,
+            sourceId = resolvedSourceId,
+        )
+    }
+
     // Активный переводчик книги — первый по приоритету (пер-новел > плагин > глобал)
     // уровень, который реально переводит: его флаг enable включён И пара полная.
     // Уровень определяется НЕ по наличию сохранённой пары (карты enable и pair
@@ -149,7 +157,8 @@ class TranslationSettingsResolverImpl @Inject constructor(
                 appPreferences.TRANSLATION_PLUGIN_LANG_PAIR.flow(),
                 appPreferences.TRANSLATION_PLUGIN_SCOPE.flow(),
                 appPreferences.TRANSLATION_PLUGIN_PROVIDER.flow(),
-            ) { _, _, _, _ -> },
+                appPreferences.TRANSLATION_PLUGIN_MLKIT_TITLES.flow(),
+            ) { _, _, _, _, _ -> },
             combine(
                 appPreferences.TRANSLATION_PLUGIN_HIDE_LIBRARY.flow(),
                 appPreferences.TRANSLATION_PLUGIN_HIDE_HISTORY.flow(),
@@ -165,11 +174,12 @@ class TranslationSettingsResolverImpl @Inject constructor(
                 target = pair.target,
                 scope = translationScopeForBook(bookUrl, sourceId),
                 provider = translationProviderForBook(bookUrl, sourceId),
+                useMlKitForTitles = useMlKitForTitlesForBook(bookUrl, sourceId),
             )
         }.distinctUntilChanged()
 
     /**
-     * Сигнал: эмитит [Unit] при изменении любого из 13 преф-флоёв.
+     * Сигнал: эмитит [Unit] при изменении любого из 14 преф-флоёв.
      * Используется для триггера пересчёта в тех ViewModel, где нет привязки
      * к конкретной книге (например, библиотека).
      */
@@ -187,7 +197,8 @@ class TranslationSettingsResolverImpl @Inject constructor(
                 appPreferences.TRANSLATION_PLUGIN_LANG_PAIR.flow(),
                 appPreferences.TRANSLATION_PLUGIN_SCOPE.flow(),
                 appPreferences.TRANSLATION_PLUGIN_PROVIDER.flow(),
-            ) { _, _, _, _ -> },
+                appPreferences.TRANSLATION_PLUGIN_MLKIT_TITLES.flow(),
+            ) { _, _, _, _, _ -> },
             combine(
                 appPreferences.TRANSLATION_PLUGIN_HIDE_LIBRARY.flow(),
                 appPreferences.TRANSLATION_PLUGIN_HIDE_HISTORY.flow(),

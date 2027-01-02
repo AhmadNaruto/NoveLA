@@ -771,6 +771,8 @@
     <string name="plugin_translation_hide_history">Di riwayat</string>
     <string name="plugin_translation_hide_catalog">Di katalog</string>
     <string name="plugin_translation_hide_search">Di pencarian</string>
+    <string name="plugin_translation_mlkit_titles">Gunakan ML Kit (on-device) untuk judul</string>
+    <string name="plugin_translation_mlkit_titles_description">Menerjemahkan judul novel dan bab secara offline (~30 MB model per bahasa, diunduh otomatis saat dibutuhkan). Deskripsi dan isi bab tetap memakai penyedia di atas.</string>
     <string name="active_translator_label">Penerjemah aktif: %s</string>
     <string name="translators_all_off">Penerjemah nonaktif</string>
 

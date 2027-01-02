@@ -673,6 +673,9 @@ class ExtensionsManagerViewModel @Inject constructor(
     fun translationProvider(extensionId: String): String? =
         appPreferences.translationProviderForPlugin(extensionId)
 
+    fun translationMlKitTitles(extensionId: String): Boolean =
+        appPreferences.translationMlKitTitlesForPlugin(extensionId)
+
     fun translationScope(extensionId: String): String =
         appPreferences.translationScopeForPlugin(extensionId)
 
@@ -690,6 +693,10 @@ class ExtensionsManagerViewModel @Inject constructor(
 
     fun setTranslationProvider(extensionId: String, provider: String) {
         appPreferences.setTranslationProviderForPlugin(extensionId, provider)
+    }
+
+    fun setTranslationMlKitTitles(extensionId: String, enabled: Boolean) {
+        appPreferences.setTranslationMlKitTitlesForPlugin(extensionId, enabled)
     }
 
     fun setTranslationScope(extensionId: String, scope: String) {

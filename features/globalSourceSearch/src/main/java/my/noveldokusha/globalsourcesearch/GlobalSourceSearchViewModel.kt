@@ -176,10 +176,12 @@ internal data class SourceResults(
                         val targetLang = pair.target
                         val scope = prefs.translationScopeForPlugin(extId)
                         val provider = prefs.translationProviderForPlugin(extId)
+                        val useMlKitTitles = prefs.translationMlKitTitlesForPlugin(extId)
+                        val titleProvider = if (useMlKitTitles) TranslationManager.PROVIDER_MLKIT else provider
                         // Диагностика: почему названия в поиске переводятся/нет.
                         Timber.d(
-                            "searchTitles: extId=%s enabled=%s source=%s target=%s scope=%s provider=%s",
-                            extId, enabled, sourceLang, targetLang, scope, provider
+                            "searchTitles: extId=%s enabled=%s source=%s target=%s scope=%s provider=%s mlkitTitles=%s",
+                            extId, enabled, sourceLang, targetLang, scope, provider, useMlKitTitles
                         )
                         if (!enabled) return@collect
                         if (sourceLang.isBlank() || targetLang.isBlank()) return@collect
@@ -219,12 +221,11 @@ internal data class SourceResults(
                                 // 2) Остальное — один запрос на страницу + запись в БД.
                                 if (toTranslate.isNotEmpty()) {
                                     val translatedByTitle = withContext(Dispatchers.Default) {
-                                        manager.translateBatch(
+                                        manager.translateTitlesBatch(
                                             toTranslate.values.toList(),
                                             sourceLang,
                                             targetLang,
-                                            null,
-                                            provider
+                                            titleProvider
                                         )
                                     }
                                     toTranslate.forEach { (url, title) ->
@@ -235,7 +236,7 @@ internal data class SourceResults(
                                         // для таких заголовков.
                                         if (translated.isNullOrBlank() || translated == title) {
                                             translated = manager.translateTitle(
-                                                title, sourceLang, targetLang, provider
+                                                title, sourceLang, targetLang, titleProvider
                                             )
                                         }
                                         if (translated.isNullOrBlank() || translated == title) return@forEach

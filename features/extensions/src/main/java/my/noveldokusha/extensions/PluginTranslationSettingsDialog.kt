@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -68,6 +69,7 @@ fun PluginTranslationSettingsDialog(
     val enabled = remember(extensionId) { mutableStateOf(viewModel.translationEnabled(extensionId)) }
     val pair = remember(extensionId) { mutableStateOf(viewModel.translationPair(extensionId)) }
     val provider = remember(extensionId) { mutableStateOf(viewModel.translationProvider(extensionId) ?: "GOOGLE_PA") }
+    val mlKitTitles = remember(extensionId) { mutableStateOf(viewModel.translationMlKitTitles(extensionId)) }
     val scope = remember(extensionId) { mutableStateOf(viewModel.translationScope(extensionId)) }
     val prompt = remember(extensionId) { mutableStateOf(viewModel.translationPrompt(extensionId).orEmpty()) }
 
@@ -115,7 +117,9 @@ fun PluginTranslationSettingsDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // ── Включение перевода плагина ──
@@ -164,6 +168,43 @@ fun PluginTranslationSettingsDialog(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
+                }
+
+                // ── ML Kit on-device для заголовков ──
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val next = !mlKitTitles.value
+                            mlKitTitles.value = next
+                            viewModel.setTranslationMlKitTitles(extensionId, next)
+                        }
+                        .padding(vertical = 2.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(my.noveldokusha.strings.R.string.plugin_translation_mlkit_titles),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = stringResource(my.noveldokusha.strings.R.string.plugin_translation_mlkit_titles_description),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = mlKitTitles.value,
+                        onCheckedChange = {
+                            mlKitTitles.value = it
+                            viewModel.setTranslationMlKitTitles(extensionId, it)
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colorAccent(),
+                            checkedTrackColor = colorAccent().copy(alpha = 0.3f),
+                        ),
+                    )
                 }
 
                 HorizontalDivider()

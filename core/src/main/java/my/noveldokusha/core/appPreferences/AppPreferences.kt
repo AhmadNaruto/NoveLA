@@ -621,6 +621,19 @@ class AppPreferences @Inject constructor(
             )
         }
 
+    // Использовать ML Kit on-device для перевода заголовков (книги и главы) per-plugin: Map<sourceId, Boolean>.
+    // Ключ отсутствует = false (заголовки используют обычный провайдер).
+    val TRANSLATION_PLUGIN_MLKIT_TITLES =
+        object : Preference<Map<String, Boolean>>("TRANSLATION_PLUGIN_MLKIT_TITLES") {
+            override var value by SharedPreference_Serializable<Map<String, Boolean>>(
+                name = name,
+                sharedPreferences = preferences,
+                defaultValue = emptyMap(),
+                encode = { encodeEnabledMap(it) },
+                decode = { decodeEnabledMap(it) }
+            )
+        }
+
     // Область перевода плагина: Map<sourceId, "STANDARD"|"FULL">.
     val TRANSLATION_PLUGIN_SCOPE =
         object : Preference<Map<String, String>>("TRANSLATION_PLUGIN_SCOPE") {
@@ -821,6 +834,12 @@ class AppPreferences @Inject constructor(
     fun translationProviderForPlugin(extensionId: String): String? =
         TRANSLATION_PLUGIN_PROVIDER.value[extensionId]?.takeIf { s -> s.isNotBlank() }
 
+    fun translationMlKitTitlesForPlugin(extensionId: String): Boolean =
+        TRANSLATION_PLUGIN_MLKIT_TITLES.value[extensionId] == true
+
+    fun translationMlKitTitlesForBook(bookUrl: String, sourceId: String? = null): Boolean =
+        sourceId != null && TRANSLATION_PLUGIN_MLKIT_TITLES.value[sourceId] == true
+
     fun translationScopeForPlugin(extensionId: String): String =
         TRANSLATION_PLUGIN_SCOPE.value[extensionId] ?: TRANSLATION_SCOPE_STANDARD
 
@@ -852,6 +871,12 @@ class AppPreferences @Inject constructor(
         val current = TRANSLATION_PLUGIN_PROVIDER.value.toMutableMap()
         if (provider.isBlank()) current.remove(extensionId) else current[extensionId] = provider
         TRANSLATION_PLUGIN_PROVIDER.value = current
+    }
+
+    fun setTranslationMlKitTitlesForPlugin(extensionId: String, enabled: Boolean) {
+        val current = TRANSLATION_PLUGIN_MLKIT_TITLES.value.toMutableMap()
+        if (enabled) current[extensionId] = true else current.remove(extensionId)
+        TRANSLATION_PLUGIN_MLKIT_TITLES.value = current
     }
 
     fun setTranslationScopeForPlugin(extensionId: String, scope: String) {

@@ -77,8 +77,9 @@ interface TranslationManager {
     suspend fun detectLanguage(text: String): String? = null
 
     /**
-     * Translate a single chapter title.
+     * Translate a single chapter/book title.
      * GOOGLE_FREE / GOOGLE_PA — direct translation.
+     * MLKIT — on-device ML Kit translation with fallback to Google PA → Free if unavailable.
      * GEMINI / OPENAI — falls back to Google PA → Free to avoid wasting LLM tokens on short titles.
      * Returns null if translation is not supported or all endpoints fail.
      * @param provider optional backend override; null → active provider from settings
@@ -89,4 +90,26 @@ interface TranslationManager {
         targetLanguage: String,
         provider: String? = null
     ): String? = null
+
+    /**
+     * Translate a batch of titles (catalog, search, book/chapter titles).
+     * Defaults to [translateBatch] without a system prompt override so existing
+     * test fakes and implementations keep working without changes.
+     */
+    suspend fun translateTitlesBatch(
+        titles: List<String>,
+        sourceLanguage: String,
+        targetLanguage: String,
+        provider: String? = null,
+    ): Map<String, String> = translateBatch(
+        texts = titles,
+        sourceLanguage = sourceLanguage,
+        targetLanguage = targetLanguage,
+        systemPromptOverride = null,
+        provider = provider,
+    )
+
+    companion object {
+        const val PROVIDER_MLKIT = "MLKIT"
+    }
 }

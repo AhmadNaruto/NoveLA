@@ -117,7 +117,12 @@ internal class ReaderSession(
         translatorIsOnline = { readerLiveTranslation.isUsingOnlineTranslation() },
         translatorBatchTranslateOrNull = { readerLiveTranslation.getBatchTranslator() },
         translatorTranslateTitleOrNull = { title, sourceLang, targetLang ->
-            translationManager.translateTitle(title, sourceLang, targetLang)
+            val titleProvider = if (translationSettingsResolver.useMlKitForTitlesForBook(bookUrl)) {
+                TranslationManager.PROVIDER_MLKIT
+            } else {
+                null
+            }
+            translationManager.translateTitle(title, sourceLang, targetLang, titleProvider)
         },
         bookUrl = bookUrl,
         orderedChapters = orderedChapters,

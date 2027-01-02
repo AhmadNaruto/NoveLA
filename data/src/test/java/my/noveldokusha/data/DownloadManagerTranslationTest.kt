@@ -163,6 +163,32 @@ class DownloadManagerTranslationTest {
         }
     }
 
+    @Test
+    fun `mlkit titles toggle routes chapter and book titles to PROVIDER_MLKIT while keeping body provider`() {
+        runBlocking {
+            appPreferences.setTranslationMlKitTitlesForPlugin("lua_x", true)
+            whenever(translationManager.translateTitle(any(), eq("zh"), eq("ru"), eq(TranslationManager.PROVIDER_MLKIT)))
+                .thenReturn("MLKit Judul")
+
+            val result = manager.enqueue("Title", bookUrl, listOf(chapterUrl), translateMode = true)
+            assertTrue("ожидается Added, получено $result", result is EnqueueResult.Added)
+            awaitCompletion(bookUrl)
+
+            // Body still uses GOOGLE_FREE; description uses GOOGLE_PA
+            verify(translationManager).translateBatch(any(), eq("zh"), eq("ru"), anyOrNull(), eq("GOOGLE_FREE"))
+            verify(translationManager).getTranslator(eq("zh"), eq("ru"), anyOrNull(), eq("GOOGLE_PA"))
+
+            // Both chapter title and book title were routed to PROVIDER_MLKIT
+            verify(translationManager).translateTitle(eq("Chapter 1"), eq("zh"), eq("ru"), eq(TranslationManager.PROVIDER_MLKIT))
+            verify(translationManager).translateTitle(eq("Title"), eq("zh"), eq("ru"), eq(TranslationManager.PROVIDER_MLKIT))
+
+            val bookRow = db.bookTranslationDao().get(bookUrl, "zh", "ru")
+            assertEquals("MLKit Judul", bookRow?.titleTranslation)
+            val chapterRow = db.chapterTranslationDao().get(chapterUrl, "zh", "ru")
+            assertEquals("MLKit Judul", chapterRow?.titleTranslation)
+        }
+    }
+
     private suspend fun awaitCompletion(bookUrl: String) {
         val deadline = System.currentTimeMillis() + 30_000
         while (System.currentTimeMillis() < deadline) {

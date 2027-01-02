@@ -167,10 +167,15 @@ internal class ChaptersViewModel @Inject constructor(
                 val title = state.book.value.title
                 val description = state.book.value.description
 
-                // Заголовок/описание книги: PA→Free, не тратим LLM-токены и не требуем API-ключ.
-                // translateTitle без override провайдера сам откатывается на PA→Free для LLM.
+                // Заголовок: ML Kit on-device (если включён для плагина) или PA→Free.
+                // Описание книги: PA→Free, не тратим LLM-токены и не требуем API-ключ.
+                val titleProvider = if (translationSettingsResolver.useMlKitForTitlesForBook(bookUrl)) {
+                    TranslationManager.PROVIDER_MLKIT
+                } else {
+                    null
+                }
                 val translatedTitleText = if (title.isNotBlank())
-                    translationManager.translateTitle(title, sourceLang, targetLang)
+                    translationManager.translateTitle(title, sourceLang, targetLang, titleProvider)
                 else null
                 val translatedDescriptionText = if (description.isNotBlank())
                     try {
@@ -433,13 +438,18 @@ internal class ChaptersViewModel @Inject constructor(
                     if (existingRow?.descriptionTranslation?.isNotBlank() == true) return@collect
                     if (isTranslatingInfo.value) return@collect
 
+                    val titleProvider = if (translationSettingsResolver.useMlKitForTitlesForBook(bookUrl)) {
+                        TranslationManager.PROVIDER_MLKIT
+                    } else {
+                        provider
+                    }
                     isTranslatingInfo.value = true
                     try {
                         val translatedTitleText =
                             existingRow?.titleTranslation?.takeIf { it.isNotBlank() }
                                 ?: if (bookState.title.isNotBlank())
                                     translationManager.translateTitle(
-                                        bookState.title, sourceLang, targetLang, provider
+                                        bookState.title, sourceLang, targetLang, titleProvider
                                     ) ?: ""
                                 else ""
                         val translatedDescriptionText =

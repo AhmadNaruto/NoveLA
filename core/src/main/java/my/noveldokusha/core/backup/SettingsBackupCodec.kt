@@ -71,6 +71,11 @@ object SettingsBackupCodec {
                 put(id, provider)
             }
         })
+        put("TRANSLATION_PLUGIN_MLKIT_TITLES", JSONObject().apply {
+            appPreferences.TRANSLATION_PLUGIN_MLKIT_TITLES.value.forEach { (id, enabled) ->
+                put(id, enabled)
+            }
+        })
         put("TRANSLATION_PLUGIN_SCOPE", JSONObject().apply {
             appPreferences.TRANSLATION_PLUGIN_SCOPE.value.forEach { (id, scope) ->
                 put(id, scope)
@@ -181,6 +186,9 @@ object SettingsBackupCodec {
         }
         decodeStringMap(settingsJson, "TRANSLATION_PLUGIN_PROVIDER")?.let {
             appPreferences.TRANSLATION_PLUGIN_PROVIDER.value = it
+        }
+        decodeBooleanMap(settingsJson, "TRANSLATION_PLUGIN_MLKIT_TITLES")?.let {
+            appPreferences.TRANSLATION_PLUGIN_MLKIT_TITLES.value = it
         }
         decodeStringMap(settingsJson, "TRANSLATION_PLUGIN_SCOPE")?.let {
             appPreferences.TRANSLATION_PLUGIN_SCOPE.value = it
