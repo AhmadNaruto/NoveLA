@@ -101,6 +101,9 @@ class RestoreDataServicePluginSettingsRoundTripTest {
                 put("lua_a", "GOOGLE_FREE")
                 put("lua_b", "GEMINI")
             })
+            put("TRANSLATION_PLUGIN_MLKIT_TITLES", JSONObject().apply {
+                put("lua_a", true)
+            })
             put("TRANSLATION_PLUGIN_SCOPE", JSONObject().apply {
                 put("lua_a", "FULL")
                 put("lua_b", "STANDARD")
