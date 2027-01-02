@@ -48,7 +48,7 @@ internal fun FilterBottomSheet(
     onTextHistoryAdd: (filterKey: String, value: String) -> Unit,
     onTextHistoryRemove: (filterKey: String, value: String) -> Unit = { _, _ -> },
 ) {
-    val sheetState = rememberModalBottomSheetState()
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
 
     val sortValues    = remember { mutableStateMapOf<String, String>() }
     val sortAscending = remember { mutableStateMapOf<String, Boolean>() }

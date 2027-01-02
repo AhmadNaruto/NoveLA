@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
  * используется публичный AppDatabase.createRoom — файловая БД в песочнице Robolectric.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class ChapterTitleTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()

@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
  * пропускается).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class TranslationSettingsResolverTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()

@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
  * sourceId=null обязан давать ровно прежнее поведение (plugin-уровень пропускается).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class TranslationPluginCascadeTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()

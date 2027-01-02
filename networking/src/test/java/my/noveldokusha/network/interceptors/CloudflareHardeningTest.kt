@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class CloudflareHardeningTest {
 
     private lateinit var appPreferences: AppPreferences

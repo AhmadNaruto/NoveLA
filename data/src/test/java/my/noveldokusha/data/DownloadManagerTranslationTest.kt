@@ -43,7 +43,7 @@ import org.robolectric.annotation.Config
  * TranslationManager замокан — сетевых вызовов нет.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class DownloadManagerTranslationTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()

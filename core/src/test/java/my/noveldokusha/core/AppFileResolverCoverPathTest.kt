@@ -19,7 +19,7 @@ import java.util.Base64
  * легаси-файл, а не возвращать remote URL (тогда офлайн обложки не грузятся).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class AppFileResolverCoverPathTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()

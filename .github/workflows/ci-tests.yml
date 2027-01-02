@@ -35,6 +35,14 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6.5.0
 
+      - name: Cache Robolectric runtime SDKs
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdk33-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-sdk33-
+
       - name: Generate Room schema for local_database tests
         run: ./gradlew :tooling:local_database:kspDebugKotlin --stacktrace
 

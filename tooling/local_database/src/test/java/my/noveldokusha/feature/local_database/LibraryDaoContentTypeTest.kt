@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
  * поэтому дефолт обязан оставаться '' и не перетирать уже сохранённую метку.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class LibraryDaoContentTypeTest {
 
     private lateinit var db: AppRoomDatabase

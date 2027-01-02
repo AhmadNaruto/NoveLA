@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
  * [BackupArchiveCreator], [AutoBackupWorker], and [RestoreDataService].
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class RestoreDataServicePluginSettingsRoundTripTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()

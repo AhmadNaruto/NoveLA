@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
  * (legacy API `SupportSQLiteDatabase`) выполняются без изменений.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class MigrationsTest {
 
     private val dbFile =
@@ -272,7 +272,6 @@ class MigrationsTest {
     }
 
     @Test
-    @Config(sdk = [33])
     fun `v35 to v36 drops manga page tables and video columns while preserving chapters`() {
         dbFile.parentFile?.mkdirs()
         dbFile.delete()
