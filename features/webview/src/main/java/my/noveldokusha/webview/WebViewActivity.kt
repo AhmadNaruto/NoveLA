@@ -72,7 +72,6 @@ class WebViewActivity : ComponentActivity() {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                databaseEnabled = true
                 userAgentString = intentUserAgent ?: presetUA ?: resolveUserAgent(appPreferences, this@WebViewActivity)
                 allowFileAccess = false
                 allowContentAccess = false

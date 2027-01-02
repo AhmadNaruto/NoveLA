@@ -23,9 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFontFamilyResolver
-import androidx.compose.ui.text.Paragraph
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import my.noveldokusha.coreui.theme.ifCase
 
@@ -47,22 +45,19 @@ fun ExpandableText(
                 derivedStateOf { if (expanded) Int.MAX_VALUE else linesForExpand }
             }
             val textStyle = MaterialTheme.typography.bodyMedium
-            val density = LocalDensity.current
-            val fontFamilyResolver = LocalFontFamilyResolver.current
-            val paragraph = remember(target, constraints.maxWidth, textStyle, density, fontFamilyResolver) {
-                Paragraph(
+            val textMeasurer = rememberTextMeasurer()
+            val textLayout = remember(target, constraints.maxWidth, textStyle, textMeasurer) {
+                textMeasurer.measure(
                     text = target,
                     style = textStyle,
-                    constraints = Constraints(maxWidth = constraints.maxWidth),
-                    density = density,
-                    fontFamilyResolver = fontFamilyResolver
+                    constraints = Constraints(maxWidth = constraints.maxWidth)
                 )
             }
             val textColor = LocalContentColor.current
             val textColorEnd by animateColorAsState(
                 targetValue = when {
                     target.isBlank() -> textColor.copy(alpha = 0.25f)
-                    paragraph.lineCount <= linesForExpand -> textColor
+                    textLayout.lineCount <= linesForExpand -> textColor
                     expanded -> textColor
                     else -> textColor.copy(alpha = 0.25f)
                 },
