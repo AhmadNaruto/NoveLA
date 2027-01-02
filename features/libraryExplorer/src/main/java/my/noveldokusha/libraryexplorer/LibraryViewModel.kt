@@ -30,9 +30,9 @@ import my.noveldokusha.core.isLocalUri
 import my.noveldokusha.core.utils.asMutableStateOf
 import androidx.lifecycle.ViewModel
 import my.noveldokusha.coreui.components.ToolbarMode
-import my.noveldokusha.coreui.states.NotificationsCenter
-import my.noveldokusha.coreui.states.text
-import my.noveldokusha.coreui.states.title
+import my.noveldokusha.core.NotificationsCenter
+import my.noveldokusha.core.text
+import my.noveldokusha.core.title
 import my.noveldokusha.data.AppRepository
 import my.noveldokusha.feature.local_database.BookWithContext
 import my.noveldokusha.feature.local_database.DAOs.ReadingHistoryDao

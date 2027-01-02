@@ -16,7 +16,7 @@ import my.noveldokusha.coreui.composableActions.onDoAskForImage
 import my.noveldokusha.coreui.theme.Theme
 import my.noveldokusha.core.utils.Extra_String
 import my.noveldokusha.navigation.NavigationRoutes
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 import my.noveldokusha.feature.local_database.tables.Chapter
 import javax.inject.Inject
 

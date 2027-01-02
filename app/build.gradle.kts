@@ -112,6 +112,7 @@ dependencies {
     implementation(projects.features.libraryExplorer)
     implementation(projects.features.historyExplorer)
     implementation(projects.features.settings)
+    implementation(projects.features.regexRules)
     implementation(projects.features.webview)
 
     implementation(projects.data)
@@ -148,6 +149,7 @@ dependencies {
     androidTestImplementation(libs.test.androidx.core.ktx)
     androidTestImplementation(libs.test.androidx.junit.ktx)
     androidTestImplementation(libs.test.androidx.espresso.core)
+    androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.androidx.ui.test.junit4)
     androidTestImplementation(libs.test.androidx.rules)
     androidTestImplementation(libs.test.androidx.runner)

@@ -5,6 +5,7 @@ package my.noveldokusha.scraper
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.CancellationException
@@ -71,9 +72,15 @@ class LuaEngine @Inject constructor(
      * LuaSourceAdapter); ThreadLocal does not survive dispatcher switches.
      */
     fun <T> withForceNetwork(block: () -> T): T {
+        val previous = forceNetworkFlag.get()
         forceNetworkFlag.set(true)
-        try { return block() } finally { forceNetworkFlag.set(false) }
+        try { return block() } finally { forceNetworkFlag.set(previous) }
     }
+
+    suspend fun <T> withForceNetworkContext(block: suspend () -> T): T =
+        withContext(forceNetworkFlag.asContextElement(true)) {
+            block()
+        }
 
     private val pendingShowError = ThreadLocal<Triple<String, String, String?>?>()
 
@@ -160,8 +167,16 @@ class LuaEngine @Inject constructor(
             val result = withTimeout(10_000) { loadScriptChunk(globals, luaCode, resolvedChunk).call() }
             LoadedLuaScript(globals, wrapScriptResult(globals, result))
         } catch (t: Throwable) {
-            runCatching { globals.close() }
+            closeGlobalsQuietly(globals)
             throw t
+        }
+    }
+
+    private fun closeGlobalsQuietly(globals: Globals) {
+        try {
+            globals.close()
+        } catch (_: Throwable) {
+            // Swallow errors during Lua VM teardown
         }
     }
 
@@ -171,7 +186,7 @@ class LuaEngine @Inject constructor(
     /** Compiles and runs [luaCode] to verify syntax/init, closing its temporary VM immediately. */
     internal suspend fun validateChunk(luaCode: String, fileName: String) {
         val loaded = loadScriptWithGlobals(luaCode, fileName)
-        runCatching { loaded.globals.close() }
+        closeGlobalsQuietly(loaded.globals)
     }
 
     /**
@@ -248,7 +263,7 @@ class LuaEngine @Inject constructor(
         return try {
             createLuaSourceAdapter(context, loaded.script, this, iconUrl, null)
         } catch (t: Throwable) {
-            runCatching { loaded.globals.close() }
+            closeGlobalsQuietly(loaded.globals)
             throw t
         }
     }
@@ -258,7 +273,7 @@ class LuaEngine @Inject constructor(
         return try {
             createLuaSourceAdapter(context, loaded.script, this, iconUrl, fileName)
         } catch (t: Throwable) {
-            runCatching { loaded.globals.close() }
+            closeGlobalsQuietly(loaded.globals)
             throw t
         }
     }
@@ -1289,7 +1304,11 @@ class LuaSourceLoader @Inject constructor(
             val loaded = luaEngine.loadScriptWithGlobals(code, "$id.lua")
             val newHandle = LuaVmHandle(id, loaded.globals, loaded.script)
             val acquired = newHandle.acquire() ?: run {
-                runCatching { loaded.globals.close() }
+                try {
+                    loaded.globals.close()
+                } catch (_: Throwable) {
+                    // Swallow VM close error
+                }
                 error("Failed to acquire newly loaded Lua VM: $id")
             }
             try {
@@ -1360,7 +1379,7 @@ class LuaSourceLoader @Inject constructor(
             val adapter = createLuaSourceAdapter(context, loaded.script, luaEngine, iconUrl, id, scriptLease = lease)
             if (!isNovelContentType(adapter.contentType)) {
                 Timber.d("Skipped non-novel Lua source [$id] (${adapter.contentType})")
-                runCatching { loaded.globals.close() }
+                closeLoadedGlobalsQuietly(loaded.globals)
                 unloadSource(id)
                 LuaCfOptionsRegistry.unregisterSource(adapter.id)
                 PluginUARegistry.unregister(adapter.id)
@@ -1369,16 +1388,24 @@ class LuaSourceLoader @Inject constructor(
             diskIdToSourceId[id] = adapter.id
             // Закрываем временную VM сразу после извлечения метаданных: реальные вызовы
             // лениво открывают и кэшируют VM по требованию через scriptLease/withCachedVm.
-            runCatching { loaded.globals.close() }
+            closeLoadedGlobalsQuietly(loaded.globals)
             Timber.d("Loaded metadata from disk (lazy VM): $id")
             adapter
         } catch (e: CancellationException) {
-            runCatching { loaded.globals.close() }
+            closeLoadedGlobalsQuietly(loaded.globals)
             throw e
         } catch (e: Exception) {
-            runCatching { loaded.globals.close() }
+            closeLoadedGlobalsQuietly(loaded.globals)
             Timber.e(e, "Init error for $id")
             null
+        }
+    }
+
+    private fun closeLoadedGlobalsQuietly(globals: com.github.anaruto.lua.Globals) {
+        try {
+            globals.close()
+        } catch (_: Throwable) {
+            // Swallow VM close error
         }
     }
 

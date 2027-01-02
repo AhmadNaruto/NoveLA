@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
  * оставаться '' и не перетирать уже сохранённые значения.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class LibraryDaoStatusTest {
 
     private lateinit var db: AppRoomDatabase

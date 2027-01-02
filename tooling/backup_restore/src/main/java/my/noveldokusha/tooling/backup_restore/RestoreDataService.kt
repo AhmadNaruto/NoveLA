@@ -19,14 +19,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import my.noveldokusha.coreui.states.NotificationsCenter
-import my.noveldokusha.coreui.states.removeProgressBar
-import my.noveldokusha.coreui.states.text
-import my.noveldokusha.coreui.states.title
+import my.noveldokusha.core.NotificationsCenter
+import my.noveldokusha.core.removeProgressBar
+import my.noveldokusha.core.text
+import my.noveldokusha.core.title
 import my.noveldokusha.core.appPreferences.AppPreferences
-import my.noveldokusha.core.appPreferences.NovelPromptData
-import my.noveldokusha.core.appPreferences.TranslationLangPair
-import my.noveldokusha.core.models.RegexRule
+import my.noveldokusha.core.backup.SettingsBackupCodec
 import my.noveldokusha.core.isCoverValid
 import my.noveldokusha.data.AppRepository
 import my.noveldokusha.data.BookChaptersRepository
@@ -39,8 +37,8 @@ import my.noveldokusha.core.AppFileResolver
 import my.noveldokusha.core.tryAsResponse
 import my.noveldokusha.core.utils.Extra_Boolean
 import my.noveldokusha.core.utils.Extra_Uri
-import my.noveldokusha.core.utils.isServiceRunning
 import my.noveldokusha.feature.local_database.AppDatabase
+import java.util.concurrent.atomic.AtomicBoolean
 import my.noveldokusha.feature.local_database.tables.Book
 import org.json.JSONObject
 import timber.log.Timber
@@ -119,23 +117,22 @@ class RestoreDataService : Service() {
             val usedPercent = getHeapUsedPercent()
             when {
                 usedPercent > 85 -> {
-                    System.gc()
-                    delay(500)
-                    val newPercent = getHeapUsedPercent()
-                    if (newPercent > 85 && chunkSize > 50) {
+                    delay(100)
+                    if (chunkSize > 50) {
                         chunkSize = maxOf(50, chunkSize / 2)
-                        Timber.w("processInChunks($label): heap ${"%.1f".format(newPercent)}%, chunk reduced to $chunkSize")
+                        Timber.w("processInChunks($label): heap ${"%.1f".format(usedPercent)}%, chunk reduced to $chunkSize")
                     }
                 }
                 usedPercent > 70 -> {
-                    System.gc()
-                    delay(200)
+                    delay(50)
                 }
             }
         }
     }
 
     companion object {
+        private val isServiceActive = AtomicBoolean(false)
+
         // Identity and stage of the running restore attempt, used to explain
         // why a repeated start request gets dropped instead of relaunched.
         @Volatile
@@ -145,15 +142,14 @@ class RestoreDataService : Service() {
         private var activeStage: String = "idle"
 
         fun start(ctx: Context, uri: Uri, overwritePlugins: Boolean = true) {
-            if (!isRunning(ctx)) {
+            if (!isRunning()) {
                 ContextCompat.startForegroundService(ctx, IntentData(ctx, uri, overwritePlugins))
             } else {
                 Timber.w("RestoreDataService: start dropped, restore already active (uri=$activeUri, stage=$activeStage), requested uri=$uri")
             }
         }
 
-        private fun isRunning(context: Context): Boolean =
-            context.isServiceRunning(RestoreDataService::class.java)
+        private fun isRunning(): Boolean = isServiceActive.get()
     }
 
     private val channelName by lazy { getString(R.string.notification_channel_name_restore_backup) }
@@ -176,6 +172,9 @@ class RestoreDataService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceActive.set(false)
+        activeStage = "idle"
+        activeUri = null
         job?.cancel()
         scope.cancel()
         super.onDestroy()
@@ -185,44 +184,50 @@ class RestoreDataService : Service() {
         startForeground(notificationId, notificationBuilder.build())
         if (intent == null) {
             Timber.e("RestoreDataService: intent is null")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         val intentData = IntentData(intent)
 
-        if (job?.isActive == true) {
+        if (job?.isActive == true || !isServiceActive.compareAndSet(false, true)) {
             Timber.w("RestoreDataService: job already active (uri=$activeUri, stage=$activeStage), dropping duplicate request")
             return START_NOT_STICKY
         }
         activeUri = intentData.uri
         activeStage = "starting"
         job = scope.launch {
-            tryAsResponse {
-                Timber.d("RestoreDataService: Starting restore from URI: ${intentData.uri}")
-                val restored = restoreData(intentData.uri, intentData.overwritePlugins)
-                if (restored) {
-                    appRepository.eventDataRestored.emit(Unit)
-                    Timber.d("RestoreDataService: Restore completed successfully")
-                } else {
-                    // restoreData already reported the failure to the user
-                    Timber.w("RestoreDataService: Restore did not complete, skipping data-restored event")
+            try {
+                tryAsResponse {
+                    Timber.d("RestoreDataService: Starting restore from URI: ${intentData.uri}")
+                    val restored = restoreData(intentData.uri, intentData.overwritePlugins)
+                    if (restored) {
+                        appRepository.eventDataRestored.emit(Unit)
+                        Timber.d("RestoreDataService: Restore completed successfully")
+                    } else {
+                        // restoreData already reported the failure to the user
+                        Timber.w("RestoreDataService: Restore did not complete, skipping data-restored event")
+                    }
+                }.onError {
+                    Timber.e(it.exception, "RestoreDataService: Restore failed with error")
+                    notificationsCenter.showNotification(
+                        channelName = channelName,
+                        channelId = channelId,
+                        notificationId = "Backup restore failure".hashCode()
+                    ) {
+                        removeProgressBar()
+                        title = getString(R.string.failed_to_restore_cant_access_file)
+                        text = getString(R.string.failed_to_restore_error, it.exception.message?.take(100) ?: "Unknown error")
+                    }
                 }
-            }.onError {
-                Timber.e(it.exception, "RestoreDataService: Restore failed with error")
-                notificationsCenter.showNotification(
-                    channelName = channelName,
-                    channelId = channelId,
-                    notificationId = "Backup restore failure".hashCode()
-                ) {
-                    removeProgressBar()
-                    title = getString(R.string.failed_to_restore_cant_access_file)
-                    text = getString(R.string.failed_to_restore_error, it.exception.message?.take(100) ?: "Unknown error")
-                }
+            } finally {
+                activeStage = "idle"
+                activeUri = null
+                isServiceActive.set(false)
+                stopSelf()
             }
-            activeStage = "idle"
-            activeUri = null
-            stopSelf(startId)
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     /**
@@ -664,297 +669,7 @@ class RestoreDataService : Service() {
                     }
 
                     val settingsString = settingsInputStream.bufferedReader().readText()
-                    val settingsJson = JSONObject(settingsString)
-
-                    // Restore API keys
-                    if (settingsJson.has("TRANSLATION_GOOGLE_PA_API_KEYS")) {
-                        val backupValue = settingsJson.getString("TRANSLATION_GOOGLE_PA_API_KEYS")
-                        if (backupValue.isNotEmpty()) {
-                            val currentLines = appPreferences.TRANSLATION_GOOGLE_PA_API_KEYS.value
-                                .split("\n", "\r\n")
-                                .map { it.trim() }
-                                .filter { it.isNotEmpty() }
-                                .toMutableSet()
-                            val backupLines = backupValue.split("\n", "\r\n")
-                                .map { it.trim() }
-                                .filter { it.isNotEmpty() }
-                            currentLines.addAll(backupLines)
-                            appPreferences.TRANSLATION_GOOGLE_PA_API_KEYS.value = currentLines.joinToString("\n")
-                            Timber.d("mergeToSettings: Restored TRANSLATION_GOOGLE_PA_API_KEYS (merged ${backupLines.size} keys)")
-                        }
-                    }
-
-                    if (settingsJson.has("TRANSLATION_GEMINI_API_KEY")) {
-                        val backupValue = settingsJson.getString("TRANSLATION_GEMINI_API_KEY")
-                        if (backupValue.isNotEmpty()) {
-                            appPreferences.TRANSLATION_GEMINI_API_KEY.value = backupValue
-                            Timber.d("mergeToSettings: Restored TRANSLATION_GEMINI_API_KEY")
-                        }
-                    }
-
-                    if (settingsJson.has("TRANSLATION_GEMINI_MODEL")) {
-                        val backupValue = settingsJson.getString("TRANSLATION_GEMINI_MODEL")
-                        if (backupValue.isNotEmpty()) {
-                            appPreferences.TRANSLATION_GEMINI_MODEL.value = backupValue
-                            Timber.d("mergeToSettings: Restored TRANSLATION_GEMINI_MODEL")
-                        }
-                    }
-
-                    if (settingsJson.has("TRANSLATION_OPENAI_BASE_URL")) {
-                        val backupValue = settingsJson.getString("TRANSLATION_OPENAI_BASE_URL")
-                        if (backupValue.isNotEmpty()) {
-                            appPreferences.TRANSLATION_OPENAI_BASE_URL.value = backupValue
-                            Timber.d("mergeToSettings: Restored TRANSLATION_OPENAI_BASE_URL")
-                        }
-                    }
-
-                    if (settingsJson.has("TRANSLATION_OPENAI_API_KEYS")) {
-                        val backupValue = settingsJson.getString("TRANSLATION_OPENAI_API_KEYS")
-                        if (backupValue.isNotEmpty()) {
-                            val currentLines = appPreferences.TRANSLATION_OPENAI_API_KEYS.value
-                                .split("\n", "\r\n")
-                                .map { it.trim() }
-                                .filter { it.isNotEmpty() }
-                                .toMutableSet()
-                            val backupLines = backupValue.split("\n", "\r\n")
-                                .map { it.trim() }
-                                .filter { it.isNotEmpty() }
-                            currentLines.addAll(backupLines)
-                            appPreferences.TRANSLATION_OPENAI_API_KEYS.value = currentLines.joinToString("\n")
-                            Timber.d("mergeToSettings: Restored TRANSLATION_OPENAI_API_KEYS (merged ${backupLines.size} keys)")
-                        }
-                    }
-
-                    if (settingsJson.has("TRANSLATION_OPENAI_MODEL")) {
-                        val backupValue = settingsJson.getString("TRANSLATION_OPENAI_MODEL")
-                        if (backupValue.isNotEmpty()) {
-                            appPreferences.TRANSLATION_OPENAI_MODEL.value = backupValue
-                            Timber.d("mergeToSettings: Restored TRANSLATION_OPENAI_MODEL")
-                        }
-                    }
-
-                    // Restore categories
-                    if (settingsJson.has("LIBRARY_CUSTOM_CATEGORIES")) {
-                        val categoriesArray = settingsJson.getJSONArray("LIBRARY_CUSTOM_CATEGORIES")
-                        val categoriesList = (0 until categoriesArray.length()).map { categoriesArray.getString(it) }
-                        appPreferences.LIBRARY_CUSTOM_CATEGORIES.value = categoriesList
-                        Timber.d("mergeToSettings: Restored ${categoriesList.size} categories")
-                    }
-
-                    // Restore system prompt
-                    if (settingsJson.has("TRANSLATION_ACTIVE_SYSTEM_PROMPT")) {
-                        val backupValue = settingsJson.getString("TRANSLATION_ACTIVE_SYSTEM_PROMPT")
-                        if (backupValue.isNotEmpty()) {
-                            appPreferences.TRANSLATION_ACTIVE_SYSTEM_PROMPT.value = backupValue
-                            Timber.d("mergeToSettings: Restored TRANSLATION_ACTIVE_SYSTEM_PROMPT")
-                        }
-                    }
-
-                    // Restore prompt presets
-                    if (settingsJson.has("TRANSLATION_PROMPT_PRESETS")) {
-                        val presetsArray = settingsJson.getJSONArray("TRANSLATION_PROMPT_PRESETS")
-                        val presetsList = (0 until presetsArray.length()).map { i ->
-                            val obj = presetsArray.getJSONObject(i)
-                            obj.getString("name") to obj.getString("prompt")
-                        }
-                        appPreferences.TRANSLATION_PROMPT_PRESETS.value = presetsList
-                        Timber.d("mergeToSettings: Restored ${presetsList.size} prompt presets")
-                    }
-
-                    // Restore per-novel prompts (старый формат: строка, новый: {"title":"...","prompt":"..."})
-                    if (settingsJson.has("TRANSLATION_NOVEL_PROMPTS")) {
-                        val promptsObj = settingsJson.getJSONObject("TRANSLATION_NOVEL_PROMPTS")
-                        val promptsMap = mutableMapOf<String, NovelPromptData>()
-                        for (key in promptsObj.keys()) {
-                            val value = promptsObj.get(key)
-                            promptsMap[key] = when (value) {
-                                is String -> NovelPromptData(prompt = value)
-                                is JSONObject -> NovelPromptData(
-                                    title = value.optString("title", ""),
-                                    prompt = value.optString("prompt", ""),
-                                    appendMode = value.optBoolean("appendMode", false),
-                                )
-                                else -> NovelPromptData(prompt = value.toString())
-                            }
-                        }
-                        appPreferences.TRANSLATION_NOVEL_PROMPTS.value = promptsMap
-                        Timber.d("mergeToSettings: Restored ${promptsMap.size} novel prompts")
-                    }
-
-                    if (settingsJson.has("TRANSLATION_BOOK_LANG_PAIR")) {
-                        val pairsObj = settingsJson.getJSONObject("TRANSLATION_BOOK_LANG_PAIR")
-                        val pairsMap = mutableMapOf<String, TranslationLangPair>()
-                        for (key in pairsObj.keys()) {
-                            val value = pairsObj.get(key)
-                            if (value is JSONObject) {
-                                pairsMap[key] = TranslationLangPair(
-                                    source = value.optString("source", ""),
-                                    target = value.optString("target", ""),
-                                )
-                            }
-                        }
-                        appPreferences.TRANSLATION_BOOK_LANG_PAIR.value = pairsMap
-                        Timber.d("mergeToSettings: Restored ${pairsMap.size} novel lang pairs")
-                    }
-
-                    if (settingsJson.has("TRANSLATION_BOOK_ENABLED_MAP")) {
-                        val enabledObj = settingsJson.getJSONObject("TRANSLATION_BOOK_ENABLED_MAP")
-                        val enabledMap = mutableMapOf<String, Boolean>()
-                        for (key in enabledObj.keys()) {
-                            if (enabledObj.get(key) is Boolean) {
-                                enabledMap[key] = enabledObj.getBoolean(key)
-                            }
-                        }
-                        appPreferences.TRANSLATION_BOOK_ENABLED_MAP.value = enabledMap
-                        Timber.d("mergeToSettings: Restored ${enabledMap.size} book enabled flags")
-                    }
-
-                    if (settingsJson.has("TRANSLATION_PLUGIN_ENABLED_MAP")) {
-                        val enabledObj = settingsJson.getJSONObject("TRANSLATION_PLUGIN_ENABLED_MAP")
-                        val enabledMap = mutableMapOf<String, Boolean>()
-                        for (key in enabledObj.keys()) {
-                            val value = enabledObj.get(key)
-                            if (value is Boolean) {
-                                enabledMap[key] = value
-                            }
-                        }
-                        appPreferences.TRANSLATION_PLUGIN_ENABLED_MAP.value = enabledMap
-                        Timber.d("mergeToSettings: Restored ${enabledMap.size} plugin enabled flags")
-                    }
-
-                    if (settingsJson.has("TRANSLATION_PLUGIN_LANG_PAIR")) {
-                        val pairsObj = settingsJson.getJSONObject("TRANSLATION_PLUGIN_LANG_PAIR")
-                        val pairsMap = mutableMapOf<String, TranslationLangPair>()
-                        for (key in pairsObj.keys()) {
-                            val value = pairsObj.get(key)
-                            if (value is JSONObject) {
-                                pairsMap[key] = TranslationLangPair(
-                                    source = value.optString("source", ""),
-                                    target = value.optString("target", ""),
-                                )
-                            }
-                        }
-                        appPreferences.TRANSLATION_PLUGIN_LANG_PAIR.value = pairsMap
-                        Timber.d("mergeToSettings: Restored ${pairsMap.size} plugin lang pairs")
-                    }
-
-                    if (settingsJson.has("TRANSLATION_PLUGIN_PROVIDER")) {
-                        val providerObj = settingsJson.getJSONObject("TRANSLATION_PLUGIN_PROVIDER")
-                        val providerMap = mutableMapOf<String, String>()
-                        for (key in providerObj.keys()) {
-                            val value = providerObj.get(key)
-                            if (value is String) {
-                                providerMap[key] = value
-                            }
-                        }
-                        appPreferences.TRANSLATION_PLUGIN_PROVIDER.value = providerMap
-                        Timber.d("mergeToSettings: Restored ${providerMap.size} plugin providers")
-                    }
-
-                    if (settingsJson.has("TRANSLATION_PLUGIN_SCOPE")) {
-                        val scopeObj = settingsJson.getJSONObject("TRANSLATION_PLUGIN_SCOPE")
-                        val scopeMap = mutableMapOf<String, String>()
-                        for (key in scopeObj.keys()) {
-                            val value = scopeObj.get(key)
-                            if (value is String) {
-                                scopeMap[key] = value
-                            }
-                        }
-                        appPreferences.TRANSLATION_PLUGIN_SCOPE.value = scopeMap
-                        Timber.d("mergeToSettings: Restored ${scopeMap.size} plugin scopes")
-                    }
-
-                    if (settingsJson.has("TRANSLATION_PLUGIN_PROMPTS")) {
-                        val promptsObj = settingsJson.getJSONObject("TRANSLATION_PLUGIN_PROMPTS")
-                        val promptsMap = mutableMapOf<String, String>()
-                        for (key in promptsObj.keys()) {
-                            val value = promptsObj.get(key)
-                            if (value is String) {
-                                promptsMap[key] = value
-                            }
-                        }
-                        appPreferences.TRANSLATION_PLUGIN_PROMPTS.value = promptsMap
-                        Timber.d("mergeToSettings: Restored ${promptsMap.size} plugin prompts")
-                    }
-
-                    if (settingsJson.has("TRANSLATION_FAVORITE_LANGUAGES")) {
-                        val favArray = settingsJson.getJSONArray("TRANSLATION_FAVORITE_LANGUAGES")
-                        val favList = (0 until favArray.length()).map { favArray.getString(it) }
-                        appPreferences.TRANSLATION_FAVORITE_LANGUAGES.value = favList
-                        Timber.d("mergeToSettings: Restored ${favList.size} favorite languages")
-                    }
-
-                    if (settingsJson.has("TRANSLATION_RECENT_PAIRS")) {
-                        val pairsArray = settingsJson.getJSONArray("TRANSLATION_RECENT_PAIRS")
-                        val pairsList = (0 until pairsArray.length()).map { i ->
-                            val obj = pairsArray.getJSONObject(i)
-                            TranslationLangPair(
-                                source = obj.optString("source", ""),
-                                target = obj.optString("target", ""),
-                            )
-                        }
-                        appPreferences.TRANSLATION_RECENT_PAIRS.value = pairsList
-                        Timber.d("mergeToSettings: Restored ${pairsList.size} recent lang pairs")
-                    }
-
-                    if (settingsJson.has("TRANSLATION_GLOBAL_MODE")) {
-                        appPreferences.TRANSLATION_GLOBAL_MODE.value = settingsJson.getBoolean("TRANSLATION_GLOBAL_MODE")
-                        Timber.d("mergeToSettings: Restored TRANSLATION_GLOBAL_MODE")
-                    }
-
-                    if (settingsJson.has("GLOBAL_TRANSLATION_ENABLED")) {
-                        appPreferences.GLOBAL_TRANSLATION_ENABLED.value = settingsJson.getBoolean("GLOBAL_TRANSLATION_ENABLED")
-                        Timber.d("mergeToSettings: Restored GLOBAL_TRANSLATION_ENABLED")
-                    }
-
-                    if (settingsJson.has("GLOBAL_TRANSLATION_PREFERRED_SOURCE")) {
-                        appPreferences.GLOBAL_TRANSLATION_PREFERRED_SOURCE.value = settingsJson.getString("GLOBAL_TRANSLATION_PREFERRED_SOURCE")
-                        Timber.d("mergeToSettings: Restored GLOBAL_TRANSLATION_PREFERRED_SOURCE")
-                    }
-
-                    if (settingsJson.has("GLOBAL_TRANSLATION_PREFERRED_TARGET")) {
-                        appPreferences.GLOBAL_TRANSLATION_PREFERRED_TARGET.value = settingsJson.getString("GLOBAL_TRANSLATION_PREFERRED_TARGET")
-                        Timber.d("mergeToSettings: Restored GLOBAL_TRANSLATION_PREFERRED_TARGET")
-                    }
-
-                    if (settingsJson.has("USER_REGEX_CLEANUP_RULES")) {
-                        val rulesArray = settingsJson.getJSONArray("USER_REGEX_CLEANUP_RULES")
-                        val rules = (0 until rulesArray.length()).map { i ->
-                            val obj = rulesArray.getJSONObject(i)
-                            RegexRule(
-                                pattern = obj.getString("pattern"),
-                                replacement = obj.optString("replacement", ""),
-                                isEnabled = obj.optBoolean("isEnabled", true),
-                                description = obj.optString("description", ""),
-                                wholeWordsOnly = obj.optBoolean("wholeWordsOnly", false)
-                            )
-                        }
-                        appPreferences.USER_REGEX_CLEANUP_RULES.value = rules
-                        Timber.d("mergeToSettings: Restored ${rules.size} regex rules")
-                    }
-
-                    if (settingsJson.has("USER_REGEX_CLEANUP_RULES_PER_NOVEL")) {
-                        val novelObj = settingsJson.getJSONObject("USER_REGEX_CLEANUP_RULES_PER_NOVEL")
-                        val novelMap = mutableMapOf<String, List<RegexRule>>()
-                        for (key in novelObj.keys()) {
-                            val rulesArray = novelObj.getJSONArray(key)
-                            novelMap[key] = (0 until rulesArray.length()).map { i ->
-                                val obj = rulesArray.getJSONObject(i)
-                                RegexRule(
-                                    pattern = obj.getString("pattern"),
-                                    replacement = obj.optString("replacement", ""),
-                                    isEnabled = obj.optBoolean("isEnabled", true),
-                                    description = obj.optString("description", ""),
-                                    wholeWordsOnly = obj.optBoolean("wholeWordsOnly", false)
-                                )
-                            }
-                        }
-                        appPreferences.USER_REGEX_CLEANUP_RULES_PER_NOVEL.value = novelMap
-                        Timber.d("mergeToSettings: Restored ${novelMap.size} novels regex rules")
-                    }
-
-                    Timber.d("mergeToSettings: Settings merge completed")
-
+                    SettingsBackupCodec.decodeAndMerge(JSONObject(settingsString), appPreferences)
                 }.onError {
                     Timber.e(it.exception, "mergeToSettings: Failed to merge settings")
                 }

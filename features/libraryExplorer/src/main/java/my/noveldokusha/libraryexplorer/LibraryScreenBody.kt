@@ -2,7 +2,6 @@ package my.noveldokusha.libraryexplorer
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +45,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import my.noveldokusha.core.appPreferences.SourceStripPosition
 import my.noveldokusha.strings.R
 import my.noveldokusha.core.domain.LibraryCategory
+import my.noveldokusha.coreui.components.SlimListItem
 import my.noveldokusha.feature.local_database.BookWithContext
 
 @OptIn(
@@ -263,7 +263,7 @@ internal fun LibraryScreenBody(
                             key = { it },
                             contentType = { "custom_category" }
                         ) { category ->
-                            androidx.compose.material3.ListItem(
+                            SlimListItem(
                                 headlineContent = {
                                     Text(
                                         text = category,
@@ -278,7 +278,7 @@ internal fun LibraryScreenBody(
                                         tint = MaterialTheme.colorScheme.error
                                     )
                                 },
-                                modifier = Modifier.clickable {
+                                onClick = {
                                     showDeleteCategoryPicker = false
                                     showDeleteCategoryConfirm = category
                                 }

@@ -8,7 +8,6 @@ android {
 
 dependencies {
     implementation(projects.core)
-    implementation(projects.coreui)
     implementation(projects.networking)
     implementation(projects.scraper)
     implementation(projects.tooling.localDatabase)

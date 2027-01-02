@@ -14,7 +14,6 @@ dependencies {
     implementation(projects.data)
     implementation(projects.scraper)
     implementation(projects.tooling.localDatabase)
-    implementation(projects.features.globalSourceSearch)
     implementation(projects.navigation)
 
     implementation(libs.timber)

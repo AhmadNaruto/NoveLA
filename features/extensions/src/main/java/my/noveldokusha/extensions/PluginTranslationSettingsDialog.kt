@@ -85,13 +85,13 @@ fun PluginTranslationSettingsDialog(
     val recentPairs = remember {
         mutableStateListOf<TranslationLangPair>().apply { addAll(viewModel.recentTranslationPairs()) }
     }
-    val refreshFavorite = remember(viewModel) {
+    val refreshFavorite: () -> Unit = remember(viewModel) {
         {
             favoriteLanguages.clear()
             favoriteLanguages.addAll(viewModel.favoriteLanguages())
         }
     }
-    val refreshRecent = remember(viewModel) {
+    val refreshRecent: () -> Unit = remember(viewModel) {
         {
             recentPairs.clear()
             recentPairs.addAll(viewModel.recentTranslationPairs())

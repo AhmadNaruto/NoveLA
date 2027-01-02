@@ -54,7 +54,7 @@ import coil3.request.ImageRequest
 import coil3.size.Precision
 import my.noveldokusha.core.rememberResolvedBookImagePath
 import my.noveldokusha.core.utils.refererFor
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 import my.noveldokusha.navigation.NavigationRouteViewModel
 import my.noveldokusha.strings.R as StringsR
 import java.util.concurrent.TimeUnit

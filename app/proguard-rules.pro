@@ -79,5 +79,3 @@
     public static *** v(...);
     public static *** i(...);
 }
--keep class my.noveldokusha.text_translator.TranslationManagerGemini { *; }
--keep class my.noveldokusha.text_translator.TranslationManagerGoogleFree { *; }

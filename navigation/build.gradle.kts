@@ -8,6 +8,5 @@ android {
 
 dependencies {
     implementation(projects.core)
-    implementation(projects.tooling.localDatabase)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
 }

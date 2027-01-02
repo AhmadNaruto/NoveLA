@@ -118,6 +118,10 @@ fun SettingsScreen(
                 onAutoBackupIncludeSettingsChange = viewModel::onAutoBackupIncludeSettingsChange,
                 onAutoBackupIncludePluginsChange = viewModel::onAutoBackupIncludePluginsChange,
                 onDeleteNovelPrompt = viewModel::onDeleteNovelPrompt,
+                onViewLogs = viewModel::openLogsViewer,
+                onDismissLogs = viewModel::closeLogsViewer,
+                onRefreshLogs = viewModel::refreshLogsViewer,
+                onCopyLogs = viewModel::copyLogs,
                 onExportLogs = {
                     viewModel.requestExportLogs { suggestedFileName ->
                         logSaveLauncher.launch(suggestedFileName)

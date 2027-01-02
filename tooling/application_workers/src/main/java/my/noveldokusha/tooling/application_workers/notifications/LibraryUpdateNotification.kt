@@ -20,15 +20,15 @@ import coil3.size.Size
 import dagger.hilt.android.qualifiers.ApplicationContext
 import my.noveldokusha.core.AppFileResolver
 import my.noveldokusha.core.utils.refererFor
-import my.noveldokusha.coreui.states.NotificationsCenter
-import my.noveldokusha.coreui.states.text
-import my.noveldokusha.coreui.states.title
+import my.noveldokusha.core.NotificationsCenter
+import my.noveldokusha.core.text
+import my.noveldokusha.core.title
 import my.noveldokusha.feature.local_database.tables.Book
 import my.noveldokusha.feature.local_database.tables.Chapter
 import my.noveldokusha.navigation.NavigationRoutes
 import my.noveldokusha.strings.R
 import my.noveldokusha.coreui.R as CoreUiR
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 import javax.inject.Inject
 
 internal class LibraryUpdateNotification @Inject constructor(

@@ -72,7 +72,6 @@ class WebViewActivity : ComponentActivity() {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                databaseEnabled = true
                 userAgentString = intentUserAgent ?: presetUA ?: resolveUserAgent(appPreferences, this@WebViewActivity)
                 allowFileAccess = false
                 allowContentAccess = false
@@ -218,7 +217,7 @@ class WebViewActivity : ComponentActivity() {
                         proxyFallbackRetried = true
                         Timber.e("CF Proxy: WebViewActivity clearing failed proxy override and reloading directly")
                         WebViewSolveProxyManager.default.clearActiveProxyOnError()
-                        view?.post { view.loadUrl(request?.url?.toString() ?: currentTargetUrl) }
+                        view?.post { view.loadUrl(request.url?.toString() ?: currentTargetUrl) }
                         return
                     }
                     abortBypassIfFatal(

@@ -15,9 +15,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import my.noveldokusha.coreui.states.NotificationsCenter
-import my.noveldokusha.coreui.states.text
-import my.noveldokusha.coreui.states.title
+import my.noveldokusha.core.NotificationsCenter
+import my.noveldokusha.core.text
+import my.noveldokusha.core.title
 import my.noveldokusha.data.AppRemoteRepository
 import my.noveldokusha.core.Response
 import timber.log.Timber

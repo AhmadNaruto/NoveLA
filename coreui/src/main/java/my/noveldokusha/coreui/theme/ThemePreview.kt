@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Home
@@ -351,8 +352,7 @@ private fun PreviewTextFields() {
                 isError = true,
             )
             BasicTextField(
-                value = "BasicTextField",
-                onValueChange = {},
+                state = rememberTextFieldState("BasicTextField"),
             )
         }
     }

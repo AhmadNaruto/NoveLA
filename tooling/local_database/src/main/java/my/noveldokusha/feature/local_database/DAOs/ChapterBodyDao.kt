@@ -46,7 +46,7 @@ interface ChapterBodyDao {
     @Query("SELECT * FROM ChapterBody LIMIT :limit OFFSET :offset")
     suspend fun getChunk(limit: Int, offset: Int): List<ChapterBody>
 
-    @Query("SELECT COALESCE(SUM(LENGTH(body)), 0) FROM ChapterBody")
+    @Query("SELECT COALESCE(SUM(byteSize), 0) FROM ChapterBody")
     suspend fun getCacheSizeBytes(): Long
 
     @Query("DELETE FROM ChapterBody")
@@ -69,7 +69,7 @@ interface ChapterBodyDao {
     data class UrlSize(val url: String, val sizeBytes: Long)
 
     @Query("""
-        SELECT ChapterBody.url AS url, LENGTH(ChapterBody.body) AS sizeBytes
+        SELECT ChapterBody.url AS url, ChapterBody.byteSize AS sizeBytes
         FROM ChapterBody
         INNER JOIN Chapter ON Chapter.url = ChapterBody.url
         WHERE Chapter.bookUrl IN (:bookUrls)

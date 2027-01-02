@@ -5,6 +5,7 @@ import my.noveldokusha.core.utils.refererFor
 import my.noveldokusha.network.NetworkClient
 import my.noveldokusha.scraper.databases.BakaUpdates
 import my.noveldokusha.scraper.databases.NovelUpdates
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,7 +30,12 @@ class Scraper @Inject constructor(
         BakaUpdates(networkClient)
     )
 
-    private val scraperScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scraperScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO +
+            CoroutineExceptionHandler { _, throwable ->
+                Timber.e(throwable, "Uncaught coroutine error in Scraper")
+            }
+    )
 
     private val _luaSources = MutableStateFlow<Set<SourceInterface>>(emptySet())
     val luaSources: StateFlow<Set<SourceInterface>> = _luaSources.asStateFlow()

@@ -480,6 +480,12 @@ internal fun databaseMigrations() = arrayOf(
         // Speed up bulk BookTranslation lookups filtered by targetLang + bookUrl.
         it.execSQL("CREATE INDEX IF NOT EXISTS index_BookTranslation_targetLang_bookUrl ON BookTranslation (targetLang, bookUrl)")
     },
+    migration(37) {
+        // Store precomputed UTF-8 byte length on ChapterBody so cache-size aggregations
+        // avoid full-table body scans and reflect true UTF-8 byte sizes.
+        it.addColumnIfNotExists("ChapterBody", "byteSize", "INTEGER NOT NULL DEFAULT 0")
+        it.execSQL("UPDATE ChapterBody SET byteSize = LENGTH(CAST(body AS BLOB))")
+    },
 )
 
 internal fun migration(vi: Int, migrate: (SupportSQLiteDatabase) -> Unit) =

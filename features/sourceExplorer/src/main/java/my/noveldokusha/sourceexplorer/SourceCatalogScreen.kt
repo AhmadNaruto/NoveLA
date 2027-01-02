@@ -44,7 +44,7 @@ import my.noveldokusha.coreui.components.TopAppBarSearch
 import my.noveldokusha.core.utils.actionCopyToClipboard
 import my.noveldokusha.coreui.states.IteratorState
 import my.noveldokusha.coreui.theme.colorAccent
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 import my.noveldokusha.scraper.ActiveFilters
 import my.noveldokusha.coreui.components.LibraryBadgeMaps
 import my.noveldokusha.coreui.components.LibraryBadgeState

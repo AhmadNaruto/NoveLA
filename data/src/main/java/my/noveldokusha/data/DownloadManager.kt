@@ -8,6 +8,7 @@ import android.os.PowerManager
 import my.noveldokusha.data.DownloadForegroundService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -29,7 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.appPreferences.TranslationSettingsResolver
-import my.noveldokusha.coreui.states.NotificationsCenter
+import my.noveldokusha.core.NotificationsCenter
 import my.noveldokusha.feature.local_database.DAOs.BookTranslationDao
 import my.noveldokusha.feature.local_database.DAOs.DownloadTaskDao
 import my.noveldokusha.feature.local_database.tables.BookTranslation
@@ -123,7 +124,12 @@ class DownloadManager @Inject constructor(
     private val notificationsCenter: NotificationsCenter,
     private val downloadTaskDao: DownloadTaskDao,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default +
+            CoroutineExceptionHandler { _, throwable ->
+                Timber.e(throwable, "Uncaught coroutine error in DownloadManager")
+            }
+    )
 
     // Mutex — suspend-friendly, не блокирует поток (замена synchronized)
     private val tasksMutex = Mutex()

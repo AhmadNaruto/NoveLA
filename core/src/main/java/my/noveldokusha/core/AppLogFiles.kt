@@ -5,6 +5,7 @@ import android.net.Uri
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -15,6 +16,16 @@ import java.util.Locale
  */
 object AppLogFiles {
     val lock = Any()
+
+    data class LogEntryContent(
+        val label: String,
+        val content: String,
+        val totalBytes: Long,
+        val isTruncated: Boolean,
+    )
+
+    const val MAX_VIEW_BYTES: Int = 128 * 1024
+    const val MAX_CLIPBOARD_CHARS: Int = 256 * 1024
 
     private const val LOGS_SUBDIR = "logs"
     private const val APP_LOG_NAME = "app.log"
@@ -95,6 +106,145 @@ object AppLogFiles {
                     file.delete()
                 }
             }
+        }
+    }
+
+    fun readLogsForViewing(
+        context: Context,
+        maxBytesPerFile: Int = MAX_VIEW_BYTES,
+    ): List<LogEntryContent> = synchronized(lock) {
+        collectExistingLogFiles(context).map { (label, file) ->
+            readTailFromFile(label = label, file = file, maxBytes = maxBytesPerFile)
+        }
+    }
+
+    internal fun readTailFromFile(
+        label: String,
+        file: File,
+        maxBytes: Int = MAX_VIEW_BYTES,
+    ): LogEntryContent {
+        if (maxBytes <= 0 || !file.isFile) {
+            return LogEntryContent(label = label, content = "", totalBytes = 0L, isTruncated = false)
+        }
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val length = raf.length()
+                if (length <= 0L) {
+                    return@use LogEntryContent(label = label, content = "", totalBytes = 0L, isTruncated = false)
+                }
+                if (length <= maxBytes) {
+                    val bytes = ByteArray(length.toInt())
+                    raf.readFully(bytes)
+                    return@use LogEntryContent(
+                        label = label,
+                        content = String(bytes, Charsets.UTF_8),
+                        totalBytes = length,
+                        isTruncated = false,
+                    )
+                }
+                raf.seek(length - maxBytes)
+                val bytes = ByteArray(maxBytes)
+                raf.readFully(bytes)
+                var offset = 0
+                while (offset < bytes.size && offset < 3 && (bytes[offset].toInt() and 0xC0) == 0x80) {
+                    offset++
+                }
+                val raw = String(bytes, offset, bytes.size - offset, Charsets.UTF_8)
+                val firstNewline = raw.indexOf('\n')
+                val aligned = if (firstNewline in 0 until raw.length - 1) {
+                    raw.substring(firstNewline + 1)
+                } else {
+                    raw
+                }
+                LogEntryContent(
+                    label = label,
+                    content = aligned,
+                    totalBytes = length,
+                    isTruncated = true,
+                )
+            }
+        } catch (_: Exception) {
+            LogEntryContent(label = label, content = "", totalBytes = 0L, isTruncated = false)
+        }
+    }
+
+    fun formatEntriesForClipboard(
+        entries: List<LogEntryContent>,
+        maxTotalChars: Int = MAX_CLIPBOARD_CHARS,
+    ): Pair<String, Boolean> {
+        if (entries.isEmpty() || maxTotalChars <= 0) return "" to false
+        var truncated = entries.any { it.isTruncated }
+
+        val combined = if (entries.size == 1) {
+            entries.first().content
+        } else {
+            entries.joinToString("\n\n") { entry ->
+                "=== ${entry.label} ===\n${entry.content}"
+            }
+        }
+        if (combined.length <= maxTotalChars) {
+            return combined to truncated
+        }
+
+        truncated = true
+        if (entries.size == 1) {
+            return tailAlignedToLine(combined, maxTotalChars) to true
+        }
+
+        // Preserve crash sections first so large app.log tails cannot push crash traces out.
+        val crashEntries = entries.filter { it.label.startsWith(CRASH_LOG_NAME) }
+        val otherEntries = entries.filterNot { it.label.startsWith(CRASH_LOG_NAME) }
+
+        val builder = StringBuilder()
+        var remaining = maxTotalChars
+
+        for (entry in crashEntries) {
+            val section = "=== ${entry.label} ===\n${entry.content}"
+            val sep = if (builder.isNotEmpty()) "\n\n" else ""
+            if (sep.length + section.length <= remaining) {
+                builder.append(sep).append(section)
+                remaining -= (sep.length + section.length)
+            } else {
+                val allowed = (remaining - sep.length - entry.label.length - 9).coerceAtLeast(0)
+                if (allowed > 0) {
+                    builder.append(sep)
+                        .append("=== ").append(entry.label).append(" ===\n")
+                        .append(entry.content.take(allowed))
+                }
+                remaining = 0
+                break
+            }
+        }
+
+        if (remaining > 64 && otherEntries.isNotEmpty()) {
+            val othersJoined = otherEntries.joinToString("\n\n") { entry ->
+                "=== ${entry.label} ===\n${entry.content}"
+            }
+            val sep = if (builder.isNotEmpty()) "\n\n" else ""
+            val avail = remaining - sep.length
+            if (avail > 0) {
+                val body = if (othersJoined.length <= avail) {
+                    othersJoined
+                } else {
+                    tailAlignedToLine(othersJoined, avail)
+                }
+                if (body.isNotEmpty()) {
+                    builder.append(sep).append(body)
+                }
+            }
+        }
+
+        return builder.toString() to true
+    }
+
+    private fun tailAlignedToLine(text: String, maxChars: Int): String {
+        if (text.length <= maxChars) return text
+        val tail = text.substring(text.length - maxChars)
+        val firstNewline = tail.indexOf('\n')
+        return if (firstNewline in 0 until tail.length - 1) {
+            tail.substring(firstNewline + 1)
+        } else {
+            tail
         }
     }
 }

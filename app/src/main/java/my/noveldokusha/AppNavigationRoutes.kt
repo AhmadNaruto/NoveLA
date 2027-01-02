@@ -11,10 +11,10 @@ import my.noveldokusha.features.reader.ReaderActivity
 import my.noveldokusha.globalsourcesearch.GlobalSourceSearchActivity
 import my.noveldokusha.navigation.NavigationRoutes
 import my.noveldokusha.sourceexplorer.SourceCatalogActivity
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 import my.noveldokusha.tooling.novel_migration.MigrationActivity
 import my.noveldokusha.webview.WebViewActivity
-import my.noveldokusha.settings.RegexRulesActivity
+import my.noveldokusha.regexrules.RegexRulesActivity
 import javax.inject.Inject
 import javax.inject.Singleton
 

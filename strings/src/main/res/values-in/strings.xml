@@ -776,6 +776,12 @@
 
     <!-- Support & About -->
     <string name="support">Dukungan</string>
+    <string name="view_logs">Lihat log</string>
+    <string name="view_logs_description">Lihat dan salin log aplikasi serta crash log</string>
+    <string name="logs_viewer_all">Semua</string>
+    <string name="logs_viewer_empty">Belum ada log yang tersedia.</string>
+    <string name="logs_truncated_notice">Menampilkan log terbaru (total %1$s). Gunakan Ekspor log untuk file lengkap.</string>
+    <string name="logs_copied_truncated">Log terbaru disalin ke papan klip (terlalu besar untuk salin penuh; gunakan Ekspor log untuk file lengkap)</string>
     <string name="export_logs">Ekspor log</string>
     <string name="export_logs_description">Simpan file log ke folder tujuan pilihan</string>
     <string name="no_logs_available">Tidak ada log yang tersedia</string>

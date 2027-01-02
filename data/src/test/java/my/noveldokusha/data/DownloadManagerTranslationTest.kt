@@ -5,7 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import my.noveldokusha.core.appPreferences.AppPreferences
-import my.noveldokusha.coreui.states.NotificationsCenter
+import my.noveldokusha.core.NotificationsCenter
 import my.noveldokusha.feature.local_database.AppDatabase
 import my.noveldokusha.feature.local_database.tables.Book
 import my.noveldokusha.feature.local_database.tables.Chapter
@@ -43,7 +43,7 @@ import org.robolectric.annotation.Config
  * TranslationManager замокан — сетевых вызовов нет.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class DownloadManagerTranslationTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()

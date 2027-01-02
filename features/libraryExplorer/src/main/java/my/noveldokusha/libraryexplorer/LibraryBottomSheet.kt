@@ -27,11 +27,14 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -119,11 +122,24 @@ internal fun LibraryBottomSheet(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(end = 12.dp)
                 )
+                val sliderState = remember {
+                    SliderState(
+                        value = gridColumns.toFloat(),
+                        steps = 3, // шаги: 2, 3, 4, 5, 6 → 3 внутренних шага
+                        trackRange = 2f..6f,
+                    )
+                }
+                LaunchedEffect(gridColumns) {
+                    if (sliderState.value.toInt() != gridColumns) {
+                        sliderState.value = gridColumns.toFloat()
+                    }
+                }
                 Slider(
-                    value = gridColumns.toFloat(),
-                    onValueChange = { model.setGridColumns(it.toInt()) },
-                    valueRange = 2f..6f,
-                    steps = 3, // шаги: 2, 3, 4, 5, 6 → 3 внутренних шага
+                    state = sliderState,
+                    onValueChange = {
+                        sliderState.value = it
+                        model.setGridColumns(it.toInt())
+                    },
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,

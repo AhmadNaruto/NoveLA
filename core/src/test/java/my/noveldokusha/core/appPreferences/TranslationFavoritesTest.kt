@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
  * Проверяют чистую логику AppPreferences поверх реального SharedPreferences (Robolectric).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class TranslationFavoritesTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()

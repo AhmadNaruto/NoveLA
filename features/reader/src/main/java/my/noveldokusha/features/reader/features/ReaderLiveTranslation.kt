@@ -176,8 +176,16 @@ internal class ReaderLiveTranslation(
         },
     )
 
+    private data class TranslatorConfigKey(
+        val source: String,
+        val target: String,
+        val provider: String,
+        val systemPromptOverride: String?,
+    )
+
     var translatorState: TranslatorState? = null
         private set
+    private var activeTranslatorKey: TranslatorConfigKey? = null
 
     private val _onTranslatorChanged = MutableSharedFlow<Unit>()
     val onTranslatorChanged = _onTranslatorChanged.asSharedFlow()
@@ -247,6 +255,8 @@ internal class ReaderLiveTranslation(
         Timber.d("updateTranslatorState: enabled=$isEnabled, source=$source, target=$target")
 
         val old = translatorState
+        val oldKey = activeTranslatorKey
+        var newKey: TranslatorConfigKey? = null
         val new = when {
             !isEnabled -> {
                 Timber.d("updateTranslatorState: translation disabled")
@@ -264,6 +274,12 @@ internal class ReaderLiveTranslation(
                 try {
                     val systemPromptOverride = resolveSystemPromptOverride()
                     val provider = state.currentProvider.value
+                    newKey = TranslatorConfigKey(
+                        source = source,
+                        target = target,
+                        provider = provider,
+                        systemPromptOverride = systemPromptOverride,
+                    )
                     Timber.d("updateTranslatorState: creating translator, override='${systemPromptOverride?.take(200)}', provider=$provider")
                     translationManager.getTranslator(
                         source = source,
@@ -278,14 +294,14 @@ internal class ReaderLiveTranslation(
                     throw e
                 }
             }
-        }.also { this.translatorState = it }
+        }.also {
+            this.translatorState = it
+            this.activeTranslatorKey = newKey
+        }
 
         return when {
             old == null && new == null -> false
-            old != null && new != null -> when {
-                old.source != new.source && old.target != new.target -> true
-                else -> false
-            }
+            old != null && new != null -> oldKey != newKey || old.source != new.source || old.target != new.target
             old == null && new != null -> new.source != new.target
             old != null && new == null -> old.source != old.target
             else -> true
@@ -556,6 +572,7 @@ internal class ReaderLiveTranslation(
 
                 Timber.d("onRedoTranslation: forcing translator state update")
                 translatorState = null
+                activeTranslatorKey = null
                 val update = updateTranslatorState()
                 Timber.d("onRedoTranslation: translator state updated, triggering reload")
 

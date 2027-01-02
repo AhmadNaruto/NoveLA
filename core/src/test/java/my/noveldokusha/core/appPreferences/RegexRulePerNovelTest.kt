@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
  * декодирование старых бэкапов без этого поля и связь хранения с поведением матчинга.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class RegexRulePerNovelTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()

@@ -15,44 +15,25 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import my.noveldokusha.coreui.states.NotificationsCenter
-import my.noveldokusha.coreui.states.text
-import my.noveldokusha.coreui.states.title
+import my.noveldokusha.core.NotificationsCenter
+import my.noveldokusha.core.text
+import my.noveldokusha.core.title
 import my.noveldokusha.core.appPreferences.AppPreferences
-import my.noveldokusha.core.AppFileResolver
-import my.noveldokusha.data.AppRepository
-import my.noveldokusha.data.CoverRepository
-import my.noveldokusha.data.backfillCovers
 import my.noveldokusha.core.tryAsResponse
 import my.noveldokusha.core.utils.Extra_Boolean
 import my.noveldokusha.core.utils.Extra_Int
 import my.noveldokusha.core.utils.Extra_Uri
 import my.noveldokusha.core.utils.Extra_String
-import my.noveldokusha.core.utils.isServiceRunning
-import my.noveldokusha.feature.local_database.AppDatabase
-import java.io.File
-import java.io.FileNotFoundException
-import java.io.IOException
-import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 import timber.log.Timber
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.zip.ZipEntry
-import java.util.zip.ZipException
-import java.util.zip.ZipOutputStream
 import javax.inject.Inject
 import my.noveldokusha.strings.R
 
 @AndroidEntryPoint
 class BackupDataService : Service() {
-
-    @Inject
-    lateinit var appDatabase: AppDatabase
-
-    @Inject
-    lateinit var appRepository: AppRepository
 
     @Inject
     lateinit var notificationsCenter: NotificationsCenter
@@ -61,10 +42,7 @@ class BackupDataService : Service() {
     lateinit var appPreferences: AppPreferences
 
     @Inject
-    lateinit var appFileResolver: AppFileResolver
-
-    @Inject
-    lateinit var coverRepository: CoverRepository
+    lateinit var backupArchiveCreator: BackupArchiveCreator
 
     private val channelName by lazy { getString(R.string.notification_channel_name_backup) }
     private val channelId = "Backup"
@@ -104,7 +82,7 @@ class BackupDataService : Service() {
     }
 
     companion object {
-        private const val AUTO_BACKUP_PREFIX = "auto_backup_"
+        private val isServiceActive = AtomicBoolean(false)
 
         fun start(
             ctx: Context,
@@ -113,7 +91,7 @@ class BackupDataService : Service() {
             backupSettings: Boolean = true,
             backupPlugins: Boolean = true
         ) {
-            if (!isRunning(ctx))
+            if (!isRunning())
                 ContextCompat.startForegroundService(ctx, IntentData(ctx, uri, backupImages, backupSettings, backupPlugins))
         }
 
@@ -125,13 +103,11 @@ class BackupDataService : Service() {
             backupSettings: Boolean = true,
             backupPlugins: Boolean = true
         ) {
-            if (!isRunning(ctx)) {
-                // Generate filename with timestamp
+            if (!isRunning()) {
                 val pattern = "yyyyMMdd_HHmmss"
                 val timestamp = SimpleDateFormat(pattern, Locale.US).format(Date())
-                val fileName = "${AUTO_BACKUP_PREFIX}$timestamp.zip"
+                val fileName = "${BackupArchiveCreator.AUTO_BACKUP_PREFIX}$timestamp.zip"
 
-                // Create file in the directory using SAF
                 val treeUri = Uri.parse(directoryUri)
                 val docUri = DocumentsContract.buildDocumentUriUsingTree(
                     treeUri,
@@ -161,8 +137,7 @@ class BackupDataService : Service() {
             }
         }
 
-        private fun isRunning(context: Context): Boolean =
-            context.isServiceRunning(BackupDataService::class.java)
+        private fun isRunning(): Boolean = isServiceActive.get()
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -181,6 +156,7 @@ class BackupDataService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceActive.set(false)
         job?.cancel()
         scope.cancel()
         super.onDestroy()
@@ -188,432 +164,85 @@ class BackupDataService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(notificationId, notificationBuilder.build())
-        if (intent == null) return START_NOT_STICKY
+        if (intent == null) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (!isServiceActive.compareAndSet(false, true)) {
+            Timber.w("BackupDataService: backup already active, dropping duplicate request")
+            return START_NOT_STICKY
+        }
         val intentData = IntentData(intent)
 
         job = scope.launch {
-            tryAsResponse {
-                backupData(intentData.uri, intentData.backupImages, intentData.backupSettings, intentData.backupPlugins)
-            }.onError {
-                Timber.e(it.exception)
-                notificationsCenter.showNotification(
-                    notificationId = "Backup failed".hashCode(),
-                    channelId = channelId,
-                    channelName = channelName
-                ) {
-                    title = getString(R.string.backup)
-                    text = getString(R.string.failed_to_make_backup)
-                }
-            }.onSuccess {
-                // If auto-backup, run rotation only after a successful backup
-                if (intentData.isAutoBackup && intentData.directoryUri.isNotEmpty()) {
-                    try {
-                        rotateAutoBackups(intentData.directoryUri, intentData.maxCount)
-                    } catch (e: Exception) {
-                        Timber.e(e, "BackupDataService: Failed to rotate auto backups")
+            try {
+                tryAsResponse {
+                    backupData(intentData.uri, intentData.backupImages, intentData.backupSettings, intentData.backupPlugins)
+                }.onError {
+                    Timber.e(it.exception)
+                    notificationsCenter.showNotification(
+                        notificationId = "Backup failed".hashCode(),
+                        channelId = channelId,
+                        channelName = channelName
+                    ) {
+                        title = getString(R.string.backup)
+                        text = getString(R.string.failed_to_make_backup)
+                    }
+                }.onSuccess {
+                    if (intentData.isAutoBackup && intentData.directoryUri.isNotEmpty()) {
+                        try {
+                            backupArchiveCreator.rotateAutoBackups(intentData.directoryUri, intentData.maxCount)
+                        } catch (e: Exception) {
+                            Timber.e(e, "BackupDataService: Failed to rotate auto backups")
+                        }
                     }
                 }
+            } finally {
+                isServiceActive.set(false)
+                stopSelf()
             }
-
-            stopSelf(startId)
         }
         return START_NOT_STICKY
     }
 
-    /**
-     * Remove old auto-backup files when count exceeds maxCount.
-     * Keeps only the [maxCount] most recent files.
-     */
-    private suspend fun rotateAutoBackups(directoryUri: String, maxCount: Int) = withContext(Dispatchers.IO) {
-        if (maxCount <= 0) return@withContext
-        Timber.d("BackupDataService: Rotating auto backups, maxCount=$maxCount")
-
-        val treeUri = Uri.parse(directoryUri)
-        val docId = DocumentsContract.getTreeDocumentId(treeUri)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
-
-        val backupFiles = mutableListOf<Pair<String, Long>>() // (documentId, lastModified)
-
-        try {
-            contentResolver.query(childrenUri, null, null, null, null)?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val docIdChild = cursor.getString(
-                        cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                    )
-                    val mimeType = cursor.getString(
-                        cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                    )
-                    val displayName = cursor.getString(
-                        cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                    )
-                    val lastModified = cursor.getLong(
-                        cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-                    )
-
-                    if (displayName.startsWith(AUTO_BACKUP_PREFIX) && displayName.endsWith(".zip")) {
-                        backupFiles.add(docIdChild to lastModified)
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Timber.e(e, "BackupDataService: Failed to list auto backup files")
-            return@withContext
+    private suspend fun backupData(
+        uri: Uri,
+        backupImages: Boolean,
+        backupSettings: Boolean = true,
+        backupPlugins: Boolean = true
+    ) {
+        notificationsCenter.showNotification(
+            notificationId = notificationId,
+            channelName = channelName,
+            channelId = channelId
+        ) {
+            title = getString(R.string.backup)
+            text = getString(R.string.creating_backup)
+            setProgress(100, 0, true)
         }
 
-        // Sort by last modified ascending (oldest first)
-        backupFiles.sortBy { it.second }
-
-        Timber.d("BackupDataService: Found ${backupFiles.size} auto backup files (max $maxCount)")
-
-        // Delete oldest files if count > maxCount
-        if (backupFiles.size > maxCount) {
-            val toDelete = backupFiles.size - maxCount
-            for (i in 0 until toDelete) {
-                val docIdToDelete = backupFiles[i].first
-                try {
-                    val deleteUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docIdToDelete)
-                    if (DocumentsContract.deleteDocument(contentResolver, deleteUri)) {
-                        Timber.d("BackupDataService: Deleted old backup $docIdToDelete")
-                    }
-                } catch (e: Exception) {
-                    Timber.e(e, "BackupDataService: Failed to delete old backup $docIdToDelete")
+        backupArchiveCreator.createBackupArchive(
+            uri = uri,
+            backupImages = backupImages,
+            backupSettings = backupSettings,
+            backupPlugins = backupPlugins,
+            onStageChanged = { stage ->
+                val textRes = when (stage) {
+                    BackupArchiveCreator.Stage.CLEANING_DATABASE -> R.string.cleaning_database
+                    BackupArchiveCreator.Stage.COPYING_DATABASE -> R.string.copying_database
+                    BackupArchiveCreator.Stage.SAVING_SETTINGS -> R.string.backup_saving_settings
+                    BackupArchiveCreator.Stage.COPYING_PLUGINS -> R.string.copying_plugins
+                    BackupArchiveCreator.Stage.COPYING_IMAGES -> R.string.copying_images
                 }
-            }
-        }
-    }
-
-    /**
-     * Verifies the finished backup archive at [uri]. Throws
-     * [BackupValidationException] or [java.util.zip.ZipException] when the
-     * archive is rejected and the document must be deleted; any other
-     * exception is an infrastructure failure and the document must be kept.
-     */
-    private fun validateBackupArchive(uri: Uri) {
-        val input = contentResolver.openInputStream(uri)
-            ?: throw IOException("Cannot open backup document for validation")
-        input.use { stream -> BackupArchiveValidator.validate(stream) }
-    }
-
-    private fun deleteBackupDocument(uri: Uri) {
-        try {
-            contentResolver.delete(uri, null, null)
-        } catch (e: Exception) {
-            Timber.e(e, "BackupDataService: Failed to delete backup document")
-        }
-    }
-
-    /**
-     * Backup data function. Backups the library and images data given an uri.
-     *
-     * IMPORTANT: Before backing up, we:
-     * 1. Remove all non-library data (books with inLibrary=false and their orphan data)
-     * 2. Run VACUUM to shrink the database file
-     *
-     * This ensures the backup only contains books that are actually in the library.
-     */
-    private suspend fun backupData(uri: Uri, backupImages: Boolean, backupSettings: Boolean = true, backupPlugins: Boolean = true) = withContext(Dispatchers.IO) {
-
-        val tempDbFile = File(this@BackupDataService.cacheDir, "backup_vacuum_into_${System.currentTimeMillis()}.db")
-        try {
-            notificationsCenter.showNotification(
-                notificationId = notificationId,
-                channelName = channelName,
-                channelId = channelId
-            ) {
-                title = getString(R.string.backup)
-                text = getString(R.string.creating_backup)
-                setProgress(100, 0, true)
-            }
-
-            // Step 1: Clean up non-library data before backup
-            notificationsCenter.modifyNotification(
-                notificationBuilder,
-                notificationId = notificationId
-            ) {
-                text = getString(R.string.cleaning_database)
-            }
-
-            // Step 1: clean non-library data
-            Timber.d("BackupDataService: Cleaning non-library data before backup")
-            appRepository.settings.clearNonLibraryData()
-            Timber.d("BackupDataService: Non-library data cleaned")
-
-            // Step 2: verify source database integrity
-            val sourceIntegrity = appDatabase.integrityCheck()
-            if (sourceIntegrity != "ok") {
-                throw Exception("Source database integrity check failed: $sourceIntegrity")
-            }
-            Timber.d("BackupDataService: Source integrity OK")
-
-            // Step 3: VACUUM INTO temporary file (creates a clean snapshot without touching the original)
-            try {
-                appDatabase.vacuumInto(tempDbFile.absolutePath)
-                Timber.d("BackupDataService: VACUUM INTO completed, temp file size: ${tempDbFile.length()}")
-            } catch (e: Exception) {
-                tempDbFile.delete()
-                throw e
-            }
-
-            // Step 4: verify the snapshot integrity
-            val snapshotIntegrity = AppDatabase.checkFileIntegrity(this@BackupDataService, tempDbFile.absolutePath)
-            if (snapshotIntegrity != "ok") {
-                tempDbFile.delete()
-                throw Exception("Backup snapshot integrity check failed: $snapshotIntegrity")
-            }
-            Timber.d("BackupDataService: Snapshot integrity OK")
-
-            contentResolver.openOutputStream(uri, "wt")?.use { outputStream ->
-            val zip = ZipOutputStream(outputStream)
-
-            notificationsCenter.modifyNotification(
-                notificationBuilder,
-                notificationId = notificationId
-            ) {
-                text = getString(R.string.copying_database)
-            }
-
-            // Save database snapshot to ZIP
-            run {
-                val entry = ZipEntry("database.sqlite3")
-                entry.method = ZipOutputStream.DEFLATED
-                tempDbFile.inputStream().use {
-                    zip.putNextEntry(entry)
-                    it.copyTo(zip)
-                }
-                Timber.d("BackupDataService: Database backed up (${tempDbFile.length()} bytes)")
-            }
-
-            // Save settings (API keys + categories)
-            if (backupSettings) {
                 notificationsCenter.modifyNotification(
                     notificationBuilder,
                     notificationId = notificationId
                 ) {
-                    text = getString(R.string.backup_saving_settings)
+                    text = getString(textRes)
                 }
-
-                run {
-                    val entry = ZipEntry("settings.json")
-                    entry.method = ZipOutputStream.DEFLATED
-                    val settingsJson = JSONObject().apply {
-                        put("TRANSLATION_GOOGLE_PA_API_KEYS", appPreferences.TRANSLATION_GOOGLE_PA_API_KEYS.value)
-                        put("TRANSLATION_GEMINI_API_KEY", appPreferences.TRANSLATION_GEMINI_API_KEY.value)
-                        put("TRANSLATION_GEMINI_MODEL", appPreferences.TRANSLATION_GEMINI_MODEL.value)
-                        put("TRANSLATION_OPENAI_BASE_URL", appPreferences.TRANSLATION_OPENAI_BASE_URL.value)
-                        put("TRANSLATION_OPENAI_API_KEYS", appPreferences.TRANSLATION_OPENAI_API_KEYS.value)
-                        put("TRANSLATION_OPENAI_MODEL", appPreferences.TRANSLATION_OPENAI_MODEL.value)
-                        put("LIBRARY_CUSTOM_CATEGORIES", org.json.JSONArray(appPreferences.LIBRARY_CUSTOM_CATEGORIES.value))
-                        put("TRANSLATION_ACTIVE_SYSTEM_PROMPT", appPreferences.TRANSLATION_ACTIVE_SYSTEM_PROMPT.value)
-                        put("TRANSLATION_PROMPT_PRESETS", org.json.JSONArray(
-                            appPreferences.TRANSLATION_PROMPT_PRESETS.value.map { (name, prompt) ->
-                                org.json.JSONObject().apply {
-                                    put("name", name)
-                                    put("prompt", prompt)
-                                }
-                            }
-                        ))
-                        put("TRANSLATION_NOVEL_PROMPTS", org.json.JSONObject().apply {
-                            appPreferences.TRANSLATION_NOVEL_PROMPTS.value.forEach { (url, data) ->
-                                put(url, org.json.JSONObject().apply {
-                                    put("title", data.title)
-                                    put("prompt", data.prompt)
-                                    put("appendMode", data.appendMode)
-                                })
-                            }
-                        })
-                        put("TRANSLATION_BOOK_LANG_PAIR", org.json.JSONObject().apply {
-                            appPreferences.TRANSLATION_BOOK_LANG_PAIR.value.forEach { (url, pair) ->
-                                put(url, org.json.JSONObject().apply {
-                                    put("source", pair.source)
-                                    put("target", pair.target)
-                                })
-                            }
-                        })
-                        put("TRANSLATION_BOOK_ENABLED_MAP", org.json.JSONObject().apply {
-                            appPreferences.TRANSLATION_BOOK_ENABLED_MAP.value.forEach { (url, enabled) ->
-                                put(url, enabled)
-                            }
-                        })
-                        put("TRANSLATION_PLUGIN_ENABLED_MAP", org.json.JSONObject().apply {
-                            appPreferences.TRANSLATION_PLUGIN_ENABLED_MAP.value.forEach { (id, enabled) ->
-                                put(id, enabled)
-                            }
-                        })
-                        put("TRANSLATION_PLUGIN_LANG_PAIR", org.json.JSONObject().apply {
-                            appPreferences.TRANSLATION_PLUGIN_LANG_PAIR.value.forEach { (id, pair) ->
-                                put(id, org.json.JSONObject().apply {
-                                    put("source", pair.source)
-                                    put("target", pair.target)
-                                })
-                            }
-                        })
-                        put("TRANSLATION_PLUGIN_PROVIDER", org.json.JSONObject().apply {
-                            appPreferences.TRANSLATION_PLUGIN_PROVIDER.value.forEach { (id, provider) ->
-                                put(id, provider)
-                            }
-                        })
-                        put("TRANSLATION_PLUGIN_SCOPE", org.json.JSONObject().apply {
-                            appPreferences.TRANSLATION_PLUGIN_SCOPE.value.forEach { (id, scope) ->
-                                put(id, scope)
-                            }
-                        })
-                        put("TRANSLATION_PLUGIN_PROMPTS", org.json.JSONObject().apply {
-                            appPreferences.TRANSLATION_PLUGIN_PROMPTS.value.forEach { (id, prompt) ->
-                                put(id, prompt)
-                            }
-                        })
-                        put("TRANSLATION_FAVORITE_LANGUAGES", org.json.JSONArray(
-                            appPreferences.TRANSLATION_FAVORITE_LANGUAGES.value
-                        ))
-                        put("TRANSLATION_RECENT_PAIRS", org.json.JSONArray(
-                            appPreferences.TRANSLATION_RECENT_PAIRS.value.map { pair ->
-                                org.json.JSONObject().apply {
-                                    put("source", pair.source)
-                                    put("target", pair.target)
-                                }
-                            }
-                        ))
-                        put("TRANSLATION_GLOBAL_MODE", appPreferences.TRANSLATION_GLOBAL_MODE.value)
-                        put("GLOBAL_TRANSLATION_ENABLED", appPreferences.GLOBAL_TRANSLATION_ENABLED.value)
-                        put("GLOBAL_TRANSLATION_PREFERRED_SOURCE", appPreferences.GLOBAL_TRANSLATION_PREFERRED_SOURCE.value)
-                        put("GLOBAL_TRANSLATION_PREFERRED_TARGET", appPreferences.GLOBAL_TRANSLATION_PREFERRED_TARGET.value)
-                        put("USER_REGEX_CLEANUP_RULES", org.json.JSONArray(
-                            appPreferences.USER_REGEX_CLEANUP_RULES.value.map { rule ->
-                                org.json.JSONObject().apply {
-                                    put("pattern", rule.pattern)
-                                    put("replacement", rule.replacement)
-                                    put("isEnabled", rule.isEnabled)
-                                    put("description", rule.description)
-                                    put("wholeWordsOnly", rule.wholeWordsOnly)
-                                }
-                            }
-                        ))
-                        put("USER_REGEX_CLEANUP_RULES_PER_NOVEL", org.json.JSONObject().apply {
-                            appPreferences.USER_REGEX_CLEANUP_RULES_PER_NOVEL.value.forEach { (url, rules) ->
-                                put(url, org.json.JSONArray(rules.map { rule ->
-                                    org.json.JSONObject().apply {
-                                        put("pattern", rule.pattern)
-                                        put("replacement", rule.replacement)
-                                        put("isEnabled", rule.isEnabled)
-                                        put("description", rule.description)
-                                        put("wholeWordsOnly", rule.wholeWordsOnly)
-                                    }
-                                }))
-                            }
-                        })
-                    }.toString()
-                    zip.putNextEntry(entry)
-                    zip.write(settingsJson.toByteArray())
-                    zip.closeEntry()
-                    Timber.d("BackupDataService: Settings backed up")
-                }
-            } else {
-                Timber.d("BackupDataService: Settings excluded from backup")
-            }
-
-            // Save lua extension scripts
-            if (backupPlugins) {
-                notificationsCenter.modifyNotification(
-                    notificationBuilder,
-                    notificationId = notificationId
-                ) {
-                    text = getString(R.string.copying_plugins)
-                }
-
-                run {
-                    val luaDir = File(this@BackupDataService.filesDir, "lua_extensions")
-                    if (luaDir.exists() && luaDir.isDirectory) {
-                        luaDir.listFiles()?.filter { it.isFile && it.extension == "lua" }?.forEach { file ->
-                            val entry = ZipEntry("lua_extensions/${file.name}")
-                            entry.method = ZipOutputStream.DEFLATED
-                            file.inputStream().use {
-                                zip.putNextEntry(entry)
-                                it.copyTo(zip)
-                            }
-                        }
-                        Timber.d("BackupDataService: Lua extensions backed up (${luaDir.listFiles()?.size} files)")
-                    } else {
-                        Timber.d("BackupDataService: No lua_extensions directory found")
-                    }
-                }
-            } else {
-                Timber.d("BackupDataService: Plugins excluded from backup")
-            }
-
-            // Save books extra data (like images) — only for library books
-            if (backupImages) {
-                // Best-effort: make sure local covers exist before we back them up
-                try {
-                    val books = appRepository.libraryBooks.getAllInLibrary()
-                    backfillCovers(books, appFileResolver, coverRepository)
-                } catch (e: Exception) {
-                    Timber.e(e, "BackupDataService: cover backfill failed, continuing backup")
-                }
-
-                notificationsCenter.modifyNotification(
-                    notificationBuilder,
-                    notificationId = notificationId
-                ) {
-                    text = getString(R.string.copying_images)
-                }
-
-                Timber.d("BackupDataService: backing up images...")
-
-                // Get library book folder names to filter images
-                val libraryBooks = appRepository.libraryBooks.getAllInLibrary()
-                val libraryFolderNames = libraryBooks
-                    .map { book -> appFileResolver.getLocalBookFolderName(book.url) }
-                    .toSet()
-                Timber.d("BackupDataService: ${libraryBooks.size} library books, ${libraryFolderNames.size} unique folders")
-
-                val basePath = appRepository.settings.folderBooks.toPath().parent
-                var imageCount = 0
-                appRepository.settings.folderBooks.walkBottomUp()
-                    .filterNot { it.isDirectory }
-                    .filter { file ->
-                        // Only include images from library book folders
-                        val relativePath = basePath.relativize(file.toPath()).toString()
-                        // "books" is the root folder, second segment is the book folder
-                        val bookFolder = relativePath.split("/", "\\").getOrNull(1) ?: ""
-                        bookFolder in libraryFolderNames
-                    }
-                    .forEach { file ->
-                        val name = basePath.relativize(file.toPath()).toString()
-                        val entry = ZipEntry(name)
-                        entry.method = ZipOutputStream.DEFLATED
-                        file.inputStream().use {
-                            zip.putNextEntry(entry)
-                            it.copyTo(zip)
-                        }
-                        imageCount++
-                    }
-                Timber.d("BackupDataService: $imageCount images backed up")
-            } else {
-                Timber.d("BackupDataService: images not included in backup")
-            }
-
-            zip.close()
-        } ?: throw Exception("BackupDataService: failed to open output stream")
-        } catch (e: Exception) {
-            // The document is empty or incomplete at this point: safe to remove
-            Timber.e(e, "BackupDataService: Backup failed, deleting incomplete document")
-            deleteBackupDocument(uri)
-            throw e
-        } finally {
-            tempDbFile.delete()
-        }
-
-        try {
-            validateBackupArchive(uri)
-        } catch (e: Exception) {
-            if (e is BackupValidationException || e is ZipException) {
-                Timber.e(e, "BackupDataService: Backup archive rejected, deleting document")
-                deleteBackupDocument(uri)
-            } else {
-                Timber.e(e, "BackupDataService: Verification failed with infrastructure error, keeping document")
-            }
-            throw e
-        }
+            },
+        )
 
         notificationsCenter.showNotification(
             notificationId = "Backup saved success".hashCode(),
@@ -623,7 +252,6 @@ class BackupDataService : Service() {
             title = getString(R.string.backup_saved)
         }
 
-        // Update last auto-backup timestamp
         appPreferences.BACKUP_AUTO_LAST_TIMESTAMP.value = System.currentTimeMillis()
     }
 }

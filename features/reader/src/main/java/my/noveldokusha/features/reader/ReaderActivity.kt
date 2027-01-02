@@ -59,7 +59,7 @@ import my.noveldokusha.core.utils.dpToPx
 import my.noveldokusha.core.utils.fadeIn
 import my.noveldokusha.data.AppRepository
 import my.noveldokusha.core.models.RegexRule
-import my.noveldokusha.settings.RegexCleanupSettingsViewModel
+import my.noveldokusha.regexrules.RegexCleanupSettingsViewModel
 import my.noveldokusha.features.reader.domain.ChapterState
 import my.noveldokusha.features.reader.domain.ReaderItem
 import my.noveldokusha.features.reader.domain.ReaderItemAdapter

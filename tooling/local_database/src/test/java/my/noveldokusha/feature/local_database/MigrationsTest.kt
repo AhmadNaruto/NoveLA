@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
  * (legacy API `SupportSQLiteDatabase`) выполняются без изменений.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class MigrationsTest {
 
     private val dbFile =
@@ -272,7 +272,6 @@ class MigrationsTest {
     }
 
     @Test
-    @Config(sdk = [33])
     fun `v35 to v36 drops manga page tables and video columns while preserving chapters`() {
         dbFile.parentFile?.mkdirs()
         dbFile.delete()
@@ -358,6 +357,37 @@ class MigrationsTest {
             db.query("SELECT COUNT(*) FROM BookTranslation").use { c ->
                 c.moveToFirst()
                 assertTrue("book translation row lost", c.getInt(0) == 1)
+            }
+        }
+    }
+
+    @Test
+    fun `v37 to v38 adds ChapterBody byteSize column and backfills utf8 byte length`() {
+        dbFile.parentFile?.mkdirs()
+        dbFile.delete()
+
+        val sampleBody = "Halo — тест 中文"
+        val expectedBytes = sampleBody.toByteArray(Charsets.UTF_8).size.toLong()
+
+        helper.createDatabase(37).use { connection ->
+            val db = (connection as SupportSQLiteConnection).db
+            db.execSQL(
+                "INSERT INTO ChapterBody (url, body) VALUES ('https://book/1/ch/1', '$sampleBody')"
+            )
+        }
+
+        val migrated = helper.runMigrationsAndValidate(
+            38,
+            databaseMigrations().toList()
+        )
+        migrated.use { connection ->
+            val db = (connection as SupportSQLiteConnection).db
+            db.query("SELECT byteSize FROM ChapterBody WHERE url = 'https://book/1/ch/1'").use { c ->
+                assertTrue("ChapterBody row lost", c.moveToFirst())
+                assertTrue(
+                    "expected byteSize=$expectedBytes, got ${c.getLong(0)}",
+                    c.getLong(0) == expectedBytes
+                )
             }
         }
     }

@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
  * непустым переводом для запрошенного targetLang.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [33])
 class BookTranslationDaoTest {
 
     private lateinit var db: AppRoomDatabase

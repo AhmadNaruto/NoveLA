@@ -5,6 +5,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.encodeToString
 import my.noveldokusha.core.utils.AppJson
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,7 +32,12 @@ class LuaSourceProviderImpl @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : LuaSourceProvider {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO +
+            CoroutineExceptionHandler { _, throwable ->
+                Timber.e(throwable, "Uncaught coroutine error in LuaSourceProviderImpl")
+            }
+    )
     private val _sourcesFlow = MutableStateFlow<List<SourceInterface>>(emptyList())
     override val sourcesFlow: Flow<List<SourceInterface>> = _sourcesFlow.asStateFlow()
 
