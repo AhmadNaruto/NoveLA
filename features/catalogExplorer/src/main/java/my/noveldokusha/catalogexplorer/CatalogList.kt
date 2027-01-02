@@ -67,7 +67,7 @@ internal fun CatalogList(
     pluginEnabledMap: Map<String, Boolean> = emptyMap(),
 ) {
     LazyColumn(
-        contentPadding = PaddingValues(bottom = 300.dp),
+        contentPadding = PaddingValues(bottom = 16.dp),
         modifier = Modifier.padding(paddingValues = innerPadding)
     ) {
         item(contentType = "header") {

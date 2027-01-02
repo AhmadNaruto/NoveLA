@@ -1,7 +1,8 @@
 package my.noveldokusha
 
-import android.app.Application
 import android.app.ActivityManager
+import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
@@ -207,7 +208,7 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
 
         val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val isLowRamDevice = activityManager.isLowRamDevice
-        val memoryCachePercent = if (isLowRamDevice) 0.12 else AppCacheConfig.IMAGE_MEMORY_CACHE_PERCENT
+        val memoryCachePercent = if (isLowRamDevice) 0.10 else AppCacheConfig.IMAGE_MEMORY_CACHE_PERCENT
         val decoderParallelism = if (isLowRamDevice) 2 else 3
 
         val memoryCache = coil3.memory.MemoryCache.Builder()
@@ -241,6 +242,19 @@ class App : Application(), SingletonImageLoader.Factory, WorkConfiguration.Provi
                 .build()
 
             else -> sharedBuilder.build()
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        ) {
+            try {
+                SingletonImageLoader.get(this).memoryCache?.clear()
+            } catch (_: Throwable) {
+                // Ignore if image loader is not initialized or already released
+            }
         }
     }
 

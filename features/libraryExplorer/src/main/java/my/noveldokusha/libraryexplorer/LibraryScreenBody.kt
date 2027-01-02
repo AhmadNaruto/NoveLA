@@ -59,8 +59,8 @@ internal fun LibraryScreenBody(
     onBookClick: (BookWithContext) -> Unit,
     onBookLongClick: (BookWithContext) -> Unit,
     gridColumns: Int = 3,
-    // Позиция полосы источника на карточке книги (кромка обложки / плашка под обложкой)
-    sourceStripPosition: SourceStripPosition = SourceStripPosition.BelowCover,
+    // Позиция полосы источника на карточке книги (кромка обложки / плашка под обложкой / чистая карточка)
+    sourceStripPosition: SourceStripPosition = SourceStripPosition.InfoPanel,
     selectedBooks: Map<String, Boolean> = emptyMap(),
     isSelectionMode: Boolean = false,
     pendingRemoval: Set<String> = emptySet(),

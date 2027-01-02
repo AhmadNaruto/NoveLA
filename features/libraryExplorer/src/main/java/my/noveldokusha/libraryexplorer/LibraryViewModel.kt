@@ -51,7 +51,7 @@ internal data class LibraryUiState(
     val fixProgress: Int = 0,
     val fixTotal: Int = 0,
     val gridColumns: Int = 3,
-    val sourceStripPosition: SourceStripPosition = SourceStripPosition.BelowCover,
+    val sourceStripPosition: SourceStripPosition = SourceStripPosition.InfoPanel,
     val showBottomSheet: Boolean = false,
     val readFilter: TernaryState = TernaryState.Inactive,
     val sortConfig: SortConfig = SortConfig.DEFAULT,

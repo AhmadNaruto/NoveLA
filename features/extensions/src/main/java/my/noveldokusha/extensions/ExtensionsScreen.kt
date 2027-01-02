@@ -278,7 +278,7 @@ private fun UnifiedExtensionsScreen(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth(),
-                        contentPadding = PaddingValues(bottom = 300.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp),
                     ) {
                         if (searchInstalledExtensions.isNotEmpty()) {
                             item(contentType = "header") {

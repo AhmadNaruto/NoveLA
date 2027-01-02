@@ -21,6 +21,9 @@ class NoveldokushaAndroidComposeBestPracticesConventionPlugin : Plugin<Project> 
             extensions.configure(ComposeCompilerGradlePluginExtension::class.java) {
                 reportsDestination.set(layout.buildDirectory.dir("compose_reports"))
                 metricsDestination.set(layout.buildDirectory.dir("compose_metrics"))
+                stabilityConfigurationFiles.add(
+                    rootProject.layout.projectDirectory.file("compose_stability.conf")
+                )
             }
 
             extension.apply {

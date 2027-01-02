@@ -1,6 +1,7 @@
 package my.noveldokusha.settings
 
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import my.noveldokusha.core.AppLogFiles
@@ -12,6 +13,7 @@ import my.noveldokusha.core.appPreferences.NovelPromptData
 
 enum class CleanConfirmationType { DATABASE, IMAGES_FOLDER, NOVEL_CACHE, LOGS }
 
+@Stable
 data class SettingsScreenState(
     val databaseSize: MutableState<String>,
     val imageFolderSize: MutableState<String>,
@@ -69,6 +71,7 @@ data class SettingsScreenState(
     val cleanConfirmationType: MutableState<CleanConfirmationType?>,
     val appVersion: String = "",
 ) {
+    @Stable
     data class UpdateApp(
         val currentAppVersion: String,
         val appUpdateCheckerEnabled: MutableState<Boolean>,
@@ -76,6 +79,7 @@ data class SettingsScreenState(
         val checkingForNewVersion: MutableState<Boolean>,
     )
 
+    @Stable
     data class LibraryAutoUpdate(
         val autoUpdateEnabled: MutableState<Boolean>,
         val autoUpdateIntervalHours: MutableState<Int>,

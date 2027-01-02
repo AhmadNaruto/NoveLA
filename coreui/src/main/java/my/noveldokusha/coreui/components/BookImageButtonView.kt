@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -30,17 +32,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import my.noveldokusha.core.appPreferences.SourceStripPosition
@@ -62,11 +63,11 @@ fun BookImageButtonView(
     topRightBadge: (@Composable () -> Unit)? = null,
     sourceStripUnreadCount: Int? = null,
     sourceStripSourceName: String? = null,
-    sourceStripPosition: SourceStripPosition = SourceStripPosition.BelowCover,
+    sourceStripPosition: SourceStripPosition = SourceStripPosition.InfoPanel,
     forceCache: Boolean = false,
     // Готовый заголовок Referer для загрузки обложки; null → из хоста картинки.
     referer: String? = null,
-    fadeInDurationMillis: Int = 250,
+    fadeInDurationMillis: Int = 150,
     onClick: () -> Unit,
     onLongClick: () -> Unit = { },
 ) {
@@ -77,12 +78,12 @@ fun BookImageButtonView(
     val showStrip = stripUnreadCount != null || stripSourceName != null
     val isOnCover = sourceStripPosition == SourceStripPosition.OnCover
     val isInfoPanel = sourceStripPosition == SourceStripPosition.InfoPanel
-    val titleBottomPadding = if (showStrip && isOnCover) 32.dp else 8.dp
+    val titleBottomPadding = if (showStrip && isOnCover) 28.dp else 8.dp
 
     Column(modifier = modifier.testTag(AppTestTags.BOOK_IMAGE_BUTTON_VIEW)) {
         Box(
             Modifier
-                .padding(2.dp)
+                .padding(3.dp)
                 .clip(ImageBorderShape)
                 .fillMaxWidth()
                 .aspectRatio(1 / 1.45f)
@@ -118,49 +119,59 @@ fun BookImageButtonView(
                 Box(modifier = Modifier.align(Alignment.TopEnd)) { it() }
             }
 
-            // Gradient title overlay — always show unless InfoPanel
-            if (!isInfoPanel) {
-                val gradientContainer = MaterialTheme.colorScheme.primaryContainer
-                val titleGradient = remember(gradientContainer) {
-                    Brush.verticalGradient(
-                        0f to gradientContainer.copy(alpha = 0.0f),
-                        0.4f to gradientContainer.copy(alpha = 0.2f),
-                        1f to gradientContainer.copy(alpha = 0.4f),
-                    )
+            // Editorial clean: in InfoPanel mode, show only a compact unread pill on top-left when no custom badge is set
+            if (isInfoPanel && stripUnreadCount != null && topLeftBadge == null) {
+                Surface(
+                    shape = RoundedCornerShape(bottomEnd = 8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.align(Alignment.TopStart),
+                ) {
+                    if (stripUnreadCount == 0) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                                .size(11.dp),
+                        )
+                    } else {
+                        Text(
+                            text = stripUnreadCount.toString(),
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 10.sp
+                            ),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
                 }
-                val titleStroke = remember {
-                    Stroke(
-                        miter = 4f,
-                        width = 4f,
-                        join = StrokeJoin.Miter
+            }
+
+            // Gradient title overlay — only for legacy overlay modes when title is non-blank
+            if (!isInfoPanel && title.isNotBlank()) {
+                val titleGradient = remember {
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.45f to Color.Black.copy(alpha = 0.25f),
+                        1f to Color.Black.copy(alpha = 0.68f),
                     )
                 }
                 Text(
                     text = title,
                     textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .background(titleGradient)
-                        .padding(top = 30.dp, bottom = titleBottomPadding)
+                        .padding(top = 24.dp, bottom = titleBottomPadding)
                         .padding(horizontal = 8.dp),
                     style = MaterialTheme.typography.bodySmall.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.inverseSurface,
-                        drawStyle = titleStroke
-                    )
-                )
-                Text(
-                    text = title,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .padding(top = 30.dp, bottom = titleBottomPadding)
-                        .padding(horizontal = 8.dp),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
                     )
                 )
             }
@@ -178,7 +189,7 @@ fun BookImageButtonView(
             }
         }
 
-        // Below-cover: source strip or InfoPanel
+        // Below-cover: legacy source strip
         if (!isOnCover && showStrip && !isInfoPanel) {
             SourceStrip(
                 unreadCount = stripUnreadCount,
@@ -186,78 +197,55 @@ fun BookImageButtonView(
                 onCover = false,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 2.dp)
+                    .padding(horizontal = 3.dp)
                     .clip(RoundedCornerShape(6.dp))
             )
         }
 
-        // InfoPanel below cover — fixed 2-line height, centered
-        if (isInfoPanel) {
-            val twoLines = with(LocalDensity.current) { (16.sp * 2f).toDp() }
+        // Clean editorial typography below cover (InfoPanel)
+        if (isInfoPanel && (title.isNotBlank() || showStrip)) {
+            val twoLines = with(LocalDensity.current) { (17.sp * 2f).toDp() }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 2.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(twoLines),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = title,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 16.sp,
-                            lineHeightStyle = LineHeightStyle(
-                                alignment = LineHeightStyle.Alignment.Center,
-                                trim = LineHeightStyle.Trim.Both,
-                            ),
-                            lineBreak = LineBreak.Heading,
-                            hyphens = Hyphens.Auto,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                if (showStrip) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
+                if (title.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(twoLines),
+                        contentAlignment = Alignment.TopStart,
                     ) {
-                        if (stripUnreadCount != null) {
-                            Text(
-                                text = stripUnreadCount.toString(),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.sp
+                        Text(
+                            text = title,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 17.sp,
+                                lineHeightStyle = LineHeightStyle(
+                                    alignment = LineHeightStyle.Alignment.Top,
+                                    trim = LineHeightStyle.Trim.Both,
                                 ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (stripSourceName != null) {
-                                Text(
-                                    text = " · ",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (stripSourceName != null) {
-                            Text(
-                                text = stripSourceName,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                                lineBreak = LineBreak.Heading,
+                                hyphens = Hyphens.Auto,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
+                }
+                if (!stripSourceName.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stripSourceName,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }

@@ -82,30 +82,27 @@ fun parseBookRating(raw: String?): ParsedBookRating? {
 fun BookRatingBadge(rating: String?, modifier: Modifier = Modifier) {
     val parsed = remember(rating) { parseBookRating(rating) } ?: return
     Surface(
-        // Скруглённая плашка «уголок» в правом верхнем углу обложки.
-        // Полупрозрачный primary (эффект «стекла») — контент onPrimary контрастен в обеих темах.
-        shape = RoundedCornerShape(topStart = 6.dp, topEnd = 0.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+        shape = RoundedCornerShape(bottomStart = 8.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         modifier = modifier,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
         ) {
             Icon(
                 imageVector = if (parsed.type == BookRatingType.Rank) Icons.Filled.EmojiEvents else Icons.Filled.Star,
                 contentDescription = null,
-                modifier = Modifier.size(8.dp),
-                tint = MaterialTheme.colorScheme.onPrimary
+                modifier = Modifier.size(9.dp),
             )
             Spacer(modifier = Modifier.width(2.dp))
             Text(
                 text = parsed.value,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 8.sp
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 9.sp
                 ),
-                color = MaterialTheme.colorScheme.onPrimary
             )
         }
     }

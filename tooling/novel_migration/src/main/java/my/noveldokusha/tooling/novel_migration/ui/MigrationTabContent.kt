@@ -61,7 +61,7 @@ fun MigrationTabContent(
     } else {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(bottom = 300.dp),
+            contentPadding = PaddingValues(bottom = 16.dp),
         ) {
             item {
                 Text(
