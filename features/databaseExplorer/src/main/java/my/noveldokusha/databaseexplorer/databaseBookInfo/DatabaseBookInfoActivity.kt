@@ -16,7 +16,7 @@ import my.noveldokusha.databaseexplorer.databaseSearch.DatabaseSearchExtras
 import my.noveldokusha.core.utils.Extra_String
 import my.noveldokusha.navigation.NavigationRoutes
 import my.noveldokusha.scraper.SearchGenre
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 import javax.inject.Inject
 
 @AndroidEntryPoint

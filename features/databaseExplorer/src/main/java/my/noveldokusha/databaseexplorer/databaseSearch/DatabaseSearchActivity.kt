@@ -14,7 +14,7 @@ import my.noveldokusha.coreui.theme.Theme
 import my.noveldokusha.databaseexplorer.R
 import my.noveldokusha.databaseexplorer.databaseBookInfo.DatabaseBookInfoActivity
 import my.noveldokusha.core.utils.Extra_Parcelable
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 
 
 sealed interface DatabaseSearchExtras : Parcelable {

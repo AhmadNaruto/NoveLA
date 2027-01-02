@@ -33,7 +33,7 @@ import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.utils.StateExtra_String
 import my.noveldokusha.core.utils.asMutableStateOf
 import my.noveldokusha.core.utils.normalizeBookUrl
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 import my.noveldokusha.feature.local_database.DAOs.BookTranslationDao
 import my.noveldokusha.feature.local_database.tables.BookTranslation
 import my.noveldokusha.core.cloudflare.CloudflareBypassSignal

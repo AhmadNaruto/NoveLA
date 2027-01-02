@@ -1,4 +1,4 @@
-package my.noveldokusha.settings
+package my.noveldokusha.regexrules
 
 import android.content.Context
 import android.content.Intent

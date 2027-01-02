@@ -10,7 +10,7 @@ import dagger.hilt.components.SingletonComponent
 import my.noveldokusha.App
 import my.noveldokusha.AppNavigationRoutes
 import my.noveldokusha.BuildConfig
-import my.noveldokusha.ExtensionRepository
+import my.noveldokusha.data.ExtensionRepository
 import my.noveldokusha.core.AppInternalState
 import my.noveldokusha.core.ExtensionManager
 import my.noveldokusha.core.Toasty

@@ -4,8 +4,8 @@ import my.noveldokusha.core.PagedList
 import my.noveldokusha.core.Response
 import my.noveldokusha.core.syncMap
 import my.noveldokusha.core.utils.normalizeBookUrl
-import my.noveldokusha.feature.local_database.BookMetadata
-import my.noveldokusha.feature.local_database.ChapterMetadata
+import my.noveldokusha.core.domain.BookMetadata
+import my.noveldokusha.core.domain.ChapterMetadata
 import my.noveldokusha.scraper.domain.BookResult
 import my.noveldokusha.scraper.domain.ChapterResult
 

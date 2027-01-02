@@ -6,6 +6,9 @@ plugins {
 
 android {
     namespace = "my.noveldokusha.core"
+    androidResources {
+        resourcePrefix = ""
+    }
 }
 
 dependencies {

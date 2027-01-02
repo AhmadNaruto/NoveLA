@@ -13,7 +13,7 @@ import my.noveldokusha.core.utils.StateExtra_String
 import my.noveldokusha.feature.local_database.DAOs.BookTranslationDao
 import my.noveldokusha.scraper.DatabaseInterface
 import my.noveldokusha.scraper.Scraper
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 import timber.log.Timber
 import javax.inject.Inject
 

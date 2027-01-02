@@ -1,4 +1,4 @@
-package my.noveldokusha
+package my.noveldokusha.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -8,10 +8,8 @@ import my.noveldokusha.core.Extension
 import my.noveldokusha.core.ExtensionManager
 import my.noveldokusha.core.utils.parseJsonObjectMap
 import my.noveldokusha.feature.local_database.AppDatabase
-import my.noveldokusha.scraper.configs.HtmlSelectors
 import my.noveldokusha.scraper.isValidExtensionId
 import timber.log.Timber
-import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -90,11 +88,6 @@ class ExtensionRepository @Inject constructor(
 
     override suspend fun updateExtensionSettings(extensionId: String, settings: String) {
         extensionDao.updateSettings(extensionId, settings)
-    }
-
-    suspend fun loadExtensionConfig(extension: my.noveldokusha.feature.local_database.tables.Extension): HtmlSelectors? {
-        Timber.w("loadExtensionConfig not implemented yet for ${extension.name}")
-        return null
     }
 
     override suspend fun isExtensionInstalled(extensionId: String): Boolean {

@@ -19,10 +19,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import my.noveldokusha.coreui.states.NotificationsCenter
-import my.noveldokusha.coreui.states.removeProgressBar
-import my.noveldokusha.coreui.states.text
-import my.noveldokusha.coreui.states.title
+import my.noveldokusha.core.NotificationsCenter
+import my.noveldokusha.core.removeProgressBar
+import my.noveldokusha.core.text
+import my.noveldokusha.core.title
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.backup.SettingsBackupCodec
 import my.noveldokusha.core.isCoverValid

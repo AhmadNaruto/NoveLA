@@ -1,4 +1,4 @@
-package my.noveldokusha.settings
+package my.noveldokusha.regexrules
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.SavedStateHandle

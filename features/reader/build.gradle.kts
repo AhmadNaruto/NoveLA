@@ -17,7 +17,7 @@ dependencies {
     implementation(projects.coreui)
     implementation(projects.data)
     implementation(projects.scraper)
-    implementation(projects.features.settings)
+    implementation(projects.features.regexRules)
     implementation(projects.navigation)
     implementation(projects.tooling.localDatabase)
     implementation(projects.tooling.textTranslator.domain)

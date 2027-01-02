@@ -15,9 +15,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import my.noveldokusha.coreui.states.NotificationsCenter
-import my.noveldokusha.coreui.states.text
-import my.noveldokusha.coreui.states.title
+import my.noveldokusha.core.NotificationsCenter
+import my.noveldokusha.core.text
+import my.noveldokusha.core.title
 import my.noveldokusha.core.appPreferences.AppPreferences
 import my.noveldokusha.core.tryAsResponse
 import my.noveldokusha.core.utils.Extra_Boolean

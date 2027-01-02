@@ -26,7 +26,7 @@ import my.noveldokusha.core.utils.asMutableListStateOf
 import my.noveldokusha.core.utils.asMutableStateOf
 import my.noveldokusha.scraper.Scraper
 import my.noveldokusha.scraper.domain.BookResult
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 import javax.inject.Inject
 
 interface DatabaseSearchStateBundle {

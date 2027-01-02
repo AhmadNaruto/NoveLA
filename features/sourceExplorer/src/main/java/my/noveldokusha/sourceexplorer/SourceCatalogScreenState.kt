@@ -7,7 +7,7 @@ import my.noveldokusha.coreui.states.PagedListIteratorState
 import my.noveldokusha.core.appPreferences.ListLayoutMode
 import my.noveldokusha.core.appPreferences.SortOrder
 import my.noveldokusha.core.appPreferences.SourceStripPosition
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 import my.noveldokusha.scraper.ActiveFilters
 import my.noveldokusha.scraper.LuaFilter
 

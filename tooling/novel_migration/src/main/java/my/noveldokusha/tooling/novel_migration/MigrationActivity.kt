@@ -35,7 +35,7 @@ import my.noveldokusha.coreui.components.BookImageButtonView
 import my.noveldokusha.core.appPreferences.SourceStripPosition
 import my.noveldokusha.coreui.theme.Theme
 import my.noveldokusha.data.ScraperRepository
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 import my.noveldokusha.navigation.NavigationRoutes
 import my.noveldokusha.feature.local_database.tables.Book
 import my.noveldokusha.scraper.SourceInterface

@@ -31,7 +31,7 @@ import my.noveldokusha.core.appPreferences.SourceStripPosition
 import my.noveldokusha.core.domain.CloudfareVerificationBypassFailedException
 import my.noveldokusha.core.domain.WebViewCookieManagerInitializationFailedException
 import my.noveldokusha.core.rememberResolvedBookImagePath
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 
 @Composable
 fun BooksVerticalView(

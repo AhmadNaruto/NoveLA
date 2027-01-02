@@ -4,15 +4,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import my.noveldokusha.coreui.icons.filled.FilterList
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import my.noveldokusha.coreui.theme.colorAccent
 import com.github.anaruto.lua.LuaValue
 
 /**
@@ -153,11 +152,12 @@ fun LuaSettingsScreen(
 
                     val currentLabel = setting.options.find { it.value == current }?.label ?: current
 
+                    val accentColor = MaterialTheme.colorScheme.primary
                     Column {
                         Text(
                             text = setting.label,
                             style = MaterialTheme.typography.titleSmall,
-                            color = colorAccent(),
+                            color = accentColor,
                         )
                         Spacer(Modifier.height(10.dp))
 
@@ -177,11 +177,11 @@ fun LuaSettingsScreen(
                                             prefs.edit().putString(setting.key, opt.value).apply()
                                         },
                                         shape = RoundedCornerShape(14.dp),
-                                        color = if (selected) colorAccent().copy(alpha = 0.12f)
+                                        color = if (selected) accentColor.copy(alpha = 0.12f)
                                         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                         border = BorderStroke(
                                             width = if (selected) 1.5.dp else 1.dp,
-                                            color = if (selected) colorAccent()
+                                            color = if (selected) accentColor
                                             else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
                                         ),
                                         modifier = Modifier.weight(1f).fillMaxHeight()
@@ -196,7 +196,7 @@ fun LuaSettingsScreen(
                                                 text = opt.label,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = if (selected) colorAccent()
+                                                color = if (selected) accentColor
                                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
@@ -209,16 +209,16 @@ fun LuaSettingsScreen(
                                 OutlinedButton(
                                     onClick = { expanded = true },
                                     shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.5.dp, colorAccent().copy(alpha = 0.6f)),
+                                    border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.6f)),
                                     colors = ButtonDefaults.outlinedButtonColors(
                                         contentColor = MaterialTheme.colorScheme.onSurface,
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.FilterList,
+                                        imageVector = Icons.Filled.ArrowDropDown,
                                         contentDescription = null,
-                                        tint = colorAccent(),
+                                        tint = accentColor,
                                         modifier = Modifier.padding(end = 8.dp)
                                     )
                                     Text(
@@ -239,14 +239,14 @@ fun LuaSettingsScreen(
                                                 Text(
                                                     text = opt.label,
                                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                    color = if (selected) colorAccent()
+                                                    color = if (selected) accentColor
                                                     else MaterialTheme.colorScheme.onSurface,
                                                 )
                                             },
                                             trailingIcon = if (selected) ({
                                                 Icon(
                                                     Icons.Filled.Check, null,
-                                                    tint = colorAccent()
+                                                    tint = accentColor
                                                 )
                                             }) else null,
                                             onClick = {

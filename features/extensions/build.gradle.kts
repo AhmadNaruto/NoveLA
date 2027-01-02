@@ -16,7 +16,6 @@ dependencies {
     implementation(projects.scraper)
     implementation(projects.data)
     implementation(projects.strings)
-    implementation(projects.tooling.localDatabase)
     implementation(projects.tooling.textTranslator.domain)
     implementation(libs.kotlinx.serialization.json)
 

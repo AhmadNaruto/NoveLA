@@ -40,7 +40,7 @@ import my.noveldokusha.scraper.DatabaseInterface
 import my.noveldokusha.scraper.DatabaseInterface.BookData
 import my.noveldokusha.scraper.SearchGenre
 import my.noveldokusha.scraper.domain.BookResult
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

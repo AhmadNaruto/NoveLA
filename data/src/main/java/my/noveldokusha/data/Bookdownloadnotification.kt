@@ -10,7 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import my.noveldokusha.coreui.states.NotificationsCenter
+import my.noveldokusha.core.NotificationsCenter
 import java.util.concurrent.atomic.AtomicInteger
 
 /**

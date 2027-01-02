@@ -59,7 +59,7 @@ import my.noveldokusha.strings.R
 import my.noveldokusha.coreui.R as CoreUiR
 import my.noveldokusha.mappers.mapToBookMetadata
 import my.noveldokusha.scraper.SearchGenre
-import my.noveldokusha.feature.local_database.BookMetadata
+import my.noveldokusha.core.domain.BookMetadata
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

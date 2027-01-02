@@ -18,8 +18,8 @@ import my.noveldokusha.coreui.theme.DarkMode
 import my.noveldokusha.features.reader.ui.settingDialogs.MoreSettingDialog
 import my.noveldokusha.features.reader.ui.settingDialogs.StyleSettingDialog
 import my.noveldokusha.features.reader.ui.settingDialogs.TranslatorSettingDialog
-import my.noveldokusha.settings.RegexCleanupSettingsScreen
-import my.noveldokusha.settings.RegexCleanupSettingsViewModel
+import my.noveldokusha.regexrules.RegexCleanupSettingsScreen
+import my.noveldokusha.regexrules.RegexCleanupSettingsViewModel
 
 @Composable
 internal fun ReaderScreenBottomBarDialogs(

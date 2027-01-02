@@ -112,6 +112,7 @@ dependencies {
     implementation(projects.features.libraryExplorer)
     implementation(projects.features.historyExplorer)
     implementation(projects.features.settings)
+    implementation(projects.features.regexRules)
     implementation(projects.features.webview)
 
     implementation(projects.data)

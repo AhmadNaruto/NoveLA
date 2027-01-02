@@ -1,14 +1,12 @@
-package my.noveldokusha.coreui.states
+package my.noveldokusha.core
 
 import android.annotation.SuppressLint
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
-import my.noveldokusha.coreui.R
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.reflect.KProperty
